@@ -41,3 +41,21 @@ func TestVendorImports(t *testing.T) {
 		}
 	}
 }
+
+func TestApplicationImportsGantryWSAfterTurbo(t *testing.T) {
+	src, err := os.ReadFile("js/application.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turboLoc := regexp.MustCompile(`(?m)^\s*import\s+"@hotwired/turbo"\s*$`).FindIndex(src)
+	if turboLoc == nil {
+		t.Fatalf("js/application.js does not import @hotwired/turbo:\n%s", src)
+	}
+	wsLoc := regexp.MustCompile(`(?m)^\s*import\s+"@gantry/ws"\s*$`).FindIndex(src)
+	if wsLoc == nil {
+		t.Fatalf("js/application.js does not import @gantry/ws:\n%s", src)
+	}
+	if wsLoc[0] <= turboLoc[0] {
+		t.Errorf("js/application.js must import @gantry/ws after @hotwired/turbo:\n%s", src)
+	}
+}

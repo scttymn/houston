@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scttymn/gantry/turbo"
+
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/systemstatus"
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
@@ -13,7 +15,6 @@ import (
 type Board struct {
 	Page       layout.Page
 	Live       templ.Component
-	Resources  string
 	Base       string
 	Version    string
 	Rows       []Row
@@ -79,7 +80,8 @@ templ stat(label, value string, none bool) {
 templ BoardPage(b Board) {
 	@layout.Layout(b.Page) {
 		@b.Live
-		<main class="page board" data-controller="resources" data-resources-url-value={ templ.SafeURL(b.Resources) }>
+		@turbo.WebSocketSource(ResourcesPath, turbo.WebSocketOptions{DisableTerminalCodes: true})
+		<main class="page board">
 			<div class="board__top">
 				<div class="board__title">
 					<div class="board__version">

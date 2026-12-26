@@ -1,9 +1,11 @@
 package app_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +45,8 @@ func reachable(t *testing.T, a *app.App) {
 	a.SystemStatus.PingURL = func(string) string { return ping.URL }
 }
 
+const resourceStreamSource = `<gantry-turbo-stream-source src="/ws/resources" terminal-codes=""></gantry-turbo-stream-source>`
+
 func TestFlightBoardEmpty(t *testing.T) {
 	a, b := signedIn(t)
 	reachable(t, a)
@@ -50,13 +54,14 @@ func TestFlightBoardEmpty(t *testing.T) {
 	must(t, a, `INSERT INTO storage_locations (name, kind, is_default, acknowledged_at) VALUES ('nas', 'nfs', TRUE, CURRENT_TIMESTAMP)`)
 	page := b.do("GET", "/", nil).Body.String()
 	contains(t, page, "<title>Projects · Mission Control</title>", `<meta name="turbo-refresh-method" content="morph">`,
-		`<turbo-stream-source src="/live?s=`, `<main class="page board" data-controller="resources" data-resources-url-value="ws://mc.local/ws/resources">`,
+		`<turbo-stream-source src="/live?s=`, resourceStreamSource,
+		`<main class="page board">`,
 		"FLIGHT BOARD · SVNMNS.COM · DEV", "Nothing on the pad yet",
 		`<span><span>Tunnel houston-svnmns</span><small>Can&#39;t check: not connected to Cloudflare</small></span>`, `<span class="mono state state--unknown">?</span>`,
 		`<span>*.svnmns.com</span><small>New apps get a subdomain automatically</small>`,
 		`<span>Backup storage nas</span><small>Default · password saved</small>`,
 		`<span class="disp stat__value stat__value--none">—</span>`)
-	for _, unwanted := range []string{`data-controller="stats"`, `data-stats-url-value`, `data-stats-every-value`, `"/resources"`, `<turbo-stream-source src="ws`} {
+	for _, unwanted := range []string{`data-controller="stats"`, `data-stats-url-value`, `data-stats-every-value`, `data-controller="resources"`, `data-resources-url-value`, `controllers/resources_controller`, `"/resources"`, `<turbo-stream-source src="ws`} {
 		if strings.Contains(page, unwanted) {
 			t.Errorf("unexpected %s in\n%s", unwanted, page)
 		}
@@ -112,7 +117,8 @@ func TestFlightBoard(t *testing.T) {
 		t.Errorf("a flag that isn't:\n%s\n%s", cartRow, estherRow)
 	}
 	contains(t, page,
-		`<main class="page board" data-controller="resources" data-resources-url-value="ws://mc.local/ws/resources">`,
+		resourceStreamSource,
+		`<main class="page board">`,
 		`<span class="mono eyebrow">NEXT BACKUP</span> <span class="disp stat__value">`+nextBackup.In(denver).Format("15:04 MST")+`</span>`,
 		`<a class="mono board__pill" href="/settings#releases">v9.9.9 available</a>`,
 		`<span class="mono eyebrow">IN FLIGHT</span> <span class="disp stat__value">1</span>`,
@@ -132,7 +138,7 @@ func TestFlightBoard(t *testing.T) {
 		`<span>Never deployed</span>`, `<small class="">main</small>`,
 		`<article class="flight-card flight-card--in-flight" data-card="shop">`)
 
-	for _, unwanted := range []string{`data-controller="stats"`, `data-stats-url-value`, `data-stats-every-value`, `"/resources"`, `<turbo-stream-source src="ws`} {
+	for _, unwanted := range []string{`data-controller="stats"`, `data-stats-url-value`, `data-stats-every-value`, `data-controller="resources"`, `data-resources-url-value`, `controllers/resources_controller`, `"/resources"`, `<turbo-stream-source src="ws`} {
 		if strings.Contains(page, unwanted) {
 			t.Errorf("unexpected %s in\n%s", unwanted, page)
 		}
@@ -142,48 +148,105 @@ func TestFlightBoard(t *testing.T) {
 	}
 }
 
-func TestFlightBoardResourceSocketURL(t *testing.T) {
+func TestFlightBoardResourceSource(t *testing.T) {
 	a, b := signedIn(t)
 	a.TunnelHost = "172.18.0.3"
 	firstRunDone(t, a)
 	must(t, a, `UPDATE installations SET base_domain = 'svnmns.com' WHERE id = 1`)
-	b.h = a.Handler()
+	h := a.Handler()
 
-	b.host = "192.168.0.56:3000"
-	page := b.do("GET", "/", nil).Body.String()
-	contains(t, page, `data-controller="resources" data-resources-url-value="ws://192.168.0.56:3000/ws/resources"`)
-
-	untrusted := http.Header{"Accept": {"text/html"}, "X-Forwarded-Proto": {"https"}}
-	for _, c := range b.jar {
-		untrusted.Add("Cookie", c.Name+"="+c.Value)
-	}
-	w := request(b.h, "GET", "192.168.0.56:3000", "/", "192.168.0.20", untrusted)
-	if w.Code != http.StatusOK {
-		t.Fatalf("untrusted GET / = %d", w.Code)
-	}
-	contains(t, w.Body.String(), `data-controller="resources" data-resources-url-value="ws://192.168.0.56:3000/ws/resources"`)
-	if strings.Contains(w.Body.String(), `wss://192.168.0.56:3000/ws/resources`) {
-		t.Errorf("untrusted X-Forwarded-Proto promoted socket scheme:\n%s", w.Body.String())
-	}
-
-	tb := &browser{t: t, h: a.Handler(), addr: "172.18.0.3", host: "admin.svnmns.com", tunnel: true}
+	tb := &browser{t: t, h: h, addr: "172.18.0.3", host: "admin.svnmns.com", tunnel: true}
 	if sw := tb.signIn("one@example.com", password); sw.Code != http.StatusFound {
 		t.Fatalf("tunnel sign-in = %d", sw.Code)
 	}
-	trusted := http.Header{
-		"Accept":            {"text/html"},
-		"Cf-Ray":            {"8f-MCI"},
-		"Cf-Connecting-Ip":  {"203.0.113.1"},
-		"X-Forwarded-Proto": {"https"},
+
+	cases := []struct {
+		name   string
+		host   string
+		peer   string
+		jar    []*http.Cookie
+		header http.Header
+	}{
+		{
+			name:   "direct with untrusted X-Forwarded-Proto",
+			host:   "192.168.0.56:3000",
+			peer:   "192.168.0.20",
+			jar:    b.jar,
+			header: http.Header{"Accept": {"text/html"}, "X-Forwarded-Proto": {"https"}},
+		},
+		{
+			name: "trusted tunnel",
+			host: "admin.svnmns.com",
+			peer: "172.18.0.3",
+			jar:  tb.jar,
+			header: http.Header{
+				"Accept":            {"text/html"},
+				"Cf-Ray":            {"8f-MCI"},
+				"Cf-Connecting-Ip":  {"203.0.113.1"},
+				"X-Forwarded-Proto": {"https"},
+			},
+		},
 	}
-	for _, c := range tb.jar {
-		trusted.Add("Cookie", c.Name+"="+c.Value)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hdr := tc.header.Clone()
+			for _, c := range tc.jar {
+				hdr.Add("Cookie", c.Name+"="+c.Value)
+			}
+			w := request(h, "GET", tc.host, "/", tc.peer, hdr)
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET / = %d", w.Code)
+			}
+			body := w.Body.String()
+			contains(t, body, resourceStreamSource)
+			for _, unwanted := range []string{`data-controller="resources"`, `data-resources-url-value`, `ws://`, `wss://`} {
+				if strings.Contains(body, unwanted) {
+					t.Errorf("unexpected %s in\n%s", unwanted, body)
+				}
+			}
+		})
 	}
-	tw := request(tb.h, "GET", "admin.svnmns.com", "/", "172.18.0.3", trusted)
-	if tw.Code != http.StatusOK {
-		t.Fatalf("trusted tunnel GET / = %d", tw.Code)
+}
+
+func TestFlightBoardGantryWSAsset(t *testing.T) {
+	a, b := signedIn(t)
+	firstRunDone(t, a)
+	must(t, a, `UPDATE installations SET base_domain = 'svnmns.com' WHERE id = 1`)
+	b.h = a.Handler()
+
+	page := b.do("GET", "/", nil).Body.String()
+	match := regexp.MustCompile(`<script type="importmap">(.*?)</script>`).FindStringSubmatch(page)
+	if match == nil {
+		t.Fatalf("no importmap script on flight board:\n%s", page)
 	}
-	contains(t, tw.Body.String(), `data-controller="resources" data-resources-url-value="wss://admin.svnmns.com/ws/resources"`)
+	var parsed struct {
+		Imports map[string]string `json:"imports"`
+	}
+	if err := json.Unmarshal([]byte(match[1]), &parsed); err != nil {
+		t.Fatalf("parse importmap JSON: %v", err)
+	}
+	wsURL := parsed.Imports["@gantry/ws"]
+	if !regexp.MustCompile(`^/assets/gantry/ws-[0-9a-f]+\.js$`).MatchString(wsURL) {
+		t.Fatalf("importmap @gantry/ws = %q, want fingerprinted /assets/gantry/ws-<hex>.js", wsURL)
+	}
+	if _, ok := parsed.Imports["controllers/resources_controller"]; ok {
+		t.Errorf("importmap still pins deleted controllers/resources_controller: %v", parsed.Imports)
+	}
+	contains(t, page, `<link rel="modulepreload" href="`+wsURL+`">`)
+
+	req := httptest.NewRequest("GET", "http://mc.local"+wsURL, nil)
+	rec := httptest.NewRecorder()
+	b.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d, want 200", wsURL, rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Errorf("GET %s Content-Type = %q, want javascript", wsURL, ct)
+	}
+	if !strings.Contains(rec.Body.String(), "gantry-turbo-stream-source") {
+		t.Errorf("GET %s body does not register gantry-turbo-stream-source", wsURL)
+	}
 }
 
 func TestFlightBoardRoutes(t *testing.T) {
