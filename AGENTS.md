@@ -11,8 +11,8 @@ For agents working **on Houston's code**. To *use* Houston (set up an app, deplo
 
 ## Build and test (everything runs in Docker)
 ```sh
-bin/go test ./...                                   # Go tests, in the toolchain container
-docker compose --progress quiet run --rm cli gofmt -l internal cmd mission_control/{app,cmd,config,test}   # must print nothing
+bin/test                                            # Go tests (including Gantry Strict and repo-wide no-comments), in Docker
+docker compose --progress quiet run --rm cli gofmt -l strict_test.go internal cmd mission_control/{app,cmd,config,test}   # must print nothing
 bin/test-integration                                # Go tests that drive real Docker
 cd mission_control && gantry test                   # Mission Control's tests, as its image builds them
 install/test/install-version.sh                     # the installer's release path, in a container
@@ -37,6 +37,7 @@ install/test/install-ssh-key.sh                     # houston's SSH key, in a co
 - **DNS:** Houston changes only records commented `managed-by:houston project:<name>`, and never anything else.
 - **Fail closed, and before changing anything.** Installers and destructive commands check everything first. A failed deploy or restore leaves the running version serving.
 - **Mission Control never waits on the outside world at render time.** GitHub, Cloudflare and registries are checked by jobs or timeouts, and failures are logged, never raised to the page.
+- **No comments and Gantry Strict.** `bin/test` runs `TestHoustonPassesStrict` (`strict_test.go`), which enforces all Gantry `devcheck` rules on `mission_control/` and the `comments` rule across the whole repo. Express intent in names, types, and tests. Keep only tool directives (`//go:`, `-- name:`, `-- migrate:up`, `-- migrate:down`, and line-1 shebangs). Any non-comment exception for `mission_control/` goes in `mission_control/.gantry-check.json` with an issue or plan link, and `comments` takes no exceptions.
 
 ## Releasing
 Tag `vX.Y.Z` and push the tag, only when a human asks. The workflow must go green; then a server updates to it (the latest) with:

@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Build step 5's restic spike (spec §14): pins the restic behaviour Houston's
-# backups lean on, with the pinned image against throwaway volumes. Needs only
-# Docker; changes nothing outside its own volumes.
-#
-#   install/test/restic-spike.sh
-# shellcheck disable=SC2015 # ok/bad return 0
 set -uo pipefail
 
 image="restic/restic:0.19.1"

@@ -25,18 +25,15 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// GitHubDown is what a check says when GitHub didn't answer.
 const GitHubDown = "Couldn't reach GitHub just now; try again in a minute."
 
-// followEvery is how often a running update is followed.
 const followEvery = 5 * time.Second
 
-// Controller is Settings'.
 type Controller struct {
 	DB         *db.DB
 	Signer     sign.Signer
 	Live       *live.Hub
-	Board      string // the flight board's stream
+	Board      string
 	Version    string
 	Docker     dockercmd.Runner
 	Status     *systemstatus.Status
@@ -47,14 +44,11 @@ type Controller struct {
 	Follow     interface {
 		EnqueueIn(ctx context.Context, a models.UpdateArgs, d time.Duration) (int64, error)
 	}
-	// MissionControl is the tunnel's address for Mission Control.
 	MissionControl string
 }
 
 func (c Controller) flash() web.Flash { return web.Flash{Signer: c.Signer} }
 
-// page is the Settings page as it is now; a form's handler fills in what it
-// adds (an error, a new token, checks) before drawing it.
 func (c Controller) page(w http.ResponseWriter, r *http.Request) (Show, error) {
 	ctx, now := r.Context(), time.Now()
 	q := models.New(c.DB.Read)
@@ -111,7 +105,6 @@ func (c Controller) render(w http.ResponseWriter, r *http.Request, status int, s
 	return web.Render(w, r, status, ShowPage(s))
 }
 
-// Show is GET /settings.
 func (c Controller) Show(w http.ResponseWriter, r *http.Request) error {
 	s, err := c.page(w, r)
 	if err != nil {
@@ -120,7 +113,6 @@ func (c Controller) Show(w http.ResponseWriter, r *http.Request) error {
 	return c.render(w, r, http.StatusOK, s)
 }
 
-// to is a redirect to a section of Settings.
 func to(section string) func(w http.ResponseWriter, r *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		http.Redirect(w, r, "/settings#"+section, http.StatusFound)
@@ -128,15 +120,12 @@ func to(section string) func(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-// General, Tokens and Storage are the old sections' pages: Settings now.
 var (
 	General = to("cloudflare")
 	Tokens  = to("tokens")
 	Storage = to("storage")
 )
 
-// SetTimeZone is PATCH /settings/general {time_zone}: Houston's time zone,
-// the one backup schedules run in.
 func (c Controller) SetTimeZone(w http.ResponseWriter, r *http.Request) error {
 	zone := r.PostFormValue("time_zone")
 	if !models.ValidTimeZone(zone) {
@@ -154,8 +143,6 @@ func (c Controller) SetTimeZone(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// NewToken is POST /settings/tokens {name}: a personal token, shown on the
-// page this once.
 func (c Controller) NewToken(w http.ResponseWriter, r *http.Request) error {
 	token, row, err := models.IssueToken(r.Context(), models.New(c.DB.Write), r.PostFormValue("name"))
 	var refused models.Refused
@@ -174,7 +161,6 @@ func (c Controller) NewToken(w http.ResponseWriter, r *http.Request) error {
 	return c.render(w, r, http.StatusOK, s)
 }
 
-// RevokeToken is DELETE /settings/tokens/{id}.
 func (c Controller) RevokeToken(w http.ResponseWriter, r *http.Request) error {
 	n, err := models.New(c.DB.Write).DeleteToken(r.Context(), web.ID(r, "id"))
 	if err != nil {
@@ -187,8 +173,6 @@ func (c Controller) RevokeToken(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// CloudflareLive is GET /settings/cloudflare: the live panel, asked now
-// (loaded after the page: Cloudflare can be slow).
 func (c Controller) CloudflareLive(w http.ResponseWriter, r *http.Request) error {
 	inst, err := models.New(c.DB.Read).CurrentInstallation(r.Context())
 	if err != nil {
@@ -198,8 +182,6 @@ func (c Controller) CloudflareLive(w http.ResponseWriter, r *http.Request) error
 	return web.Render(w, r, http.StatusOK, Live(c.Cloudflare.Fetch(r.Context(), inst, now), now.In(web.Zone(r)), c.MissionControl))
 }
 
-// CloudflareToken is PATCH /settings/cloudflare/token {api_token}: the new
-// token checked, then saved; the checks shown when it doesn't pass.
 func (c Controller) CloudflareToken(w http.ResponseWriter, r *http.Request) error {
 	inst, err := models.New(c.DB.Read).CurrentInstallation(r.Context())
 	if err != nil {
@@ -219,8 +201,6 @@ func (c Controller) CloudflareToken(w http.ResponseWriter, r *http.Request) erro
 	return c.render(w, r, http.StatusUnprocessableEntity, s)
 }
 
-// RepairCloudflare is POST /settings/cloudflare/repair: routes and
-// records put back, and what was done.
 func (c Controller) RepairCloudflare(w http.ResponseWriter, r *http.Request) error {
 	inst, err := models.New(c.DB.Read).CurrentInstallation(r.Context())
 	if err != nil {
@@ -242,9 +222,6 @@ func (c Controller) RepairCloudflare(w http.ResponseWriter, r *http.Request) err
 	return c.render(w, r, http.StatusOK, s)
 }
 
-// SetPort is PATCH /settings/port {open}: port 3000 opened to the network
-// or closed. Closing it from the port itself goes on to admin.<base>
-// first, so the page isn't the one that disappears.
 func (c Controller) SetPort(w http.ResponseWriter, r *http.Request) error {
 	open := r.PostFormValue("open") == "1"
 	err := c.Port.Set(r.Context(), open)
@@ -272,8 +249,6 @@ func (c Controller) SetPort(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// CheckRelease is POST /settings/updates/check: GitHub asked now; what it
-// said, as a toast.
 func (c Controller) CheckRelease(w http.ResponseWriter, r *http.Request) error {
 	tag, changed, err := c.Release.Check(r.Context(), c.DB, time.Now())
 	if err != nil {
@@ -291,8 +266,6 @@ func (c Controller) CheckRelease(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// StartUpdate is POST /settings/updates {version}: this server updated,
-// then the update's page.
 func (c Controller) StartUpdate(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	u, err := c.Updater.Start(ctx, r.PostFormValue("version"), time.Now())
@@ -313,8 +286,6 @@ func (c Controller) StartUpdate(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// ShowUpdate is GET /settings/updates/{id}: an update's steps and log,
-// refreshing itself while it runs.
 func (c Controller) ShowUpdate(w http.ResponseWriter, r *http.Request) error {
 	u, err := models.New(c.DB.Read).UpdateByID(r.Context(), web.ID(r, "id"))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -338,13 +309,10 @@ func (c Controller) storagePage(r *http.Request, title string) layout.Page {
 	return page
 }
 
-// NewStorage is GET /settings/storage/new.
 func (c Controller) NewStorage(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, NewStoragePage(c.storagePage(r, "Add storage · Settings"), storage.Setup{Kind: "nfs"}, storage.Saved{}))
 }
 
-// CreateStorage is POST /settings/storage: the location tested (restic
-// writes there) and saved, then its password to save.
 func (c Controller) CreateStorage(w http.ResponseWriter, r *http.Request) error {
 	setup := StorageForm(r)
 	saved, err := setup.Save(r.Context(), c.DB, c.Docker, time.Now())
@@ -358,8 +326,6 @@ func (c Controller) CreateStorage(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// StorageForm is the storage form's fields (Fields'), as typed: this
-// page's and first-run setup's.
 func StorageForm(r *http.Request) storage.Setup {
 	f := func(name string) string { return strings.TrimSpace(r.PostFormValue("storage[" + name + "]")) }
 	return storage.Setup{Kind: f("kind"), Name: f("name"), NFSServer: f("nfs_server"), NFSExport: f("nfs_export"), LocalPath: f("local_path"),
@@ -367,10 +333,8 @@ func StorageForm(r *http.Request) storage.Setup {
 		B2Bucket: f("b2_bucket"), B2KeyID: f("b2_key_id"), B2ApplicationKey: r.PostFormValue("storage[b2_application_key]")}
 }
 
-// unconfirmed is the location the request names, while its password page
-// exists: verified, and not yet confirmed. Otherwise, back to Settings.
 func (c Controller) unconfirmed(w http.ResponseWriter, r *http.Request) (*models.StorageLocation, error) {
-	w.Header().Set("Cache-Control", "no-store") // it shows the restic password
+	w.Header().Set("Cache-Control", "no-store")
 	l, err := models.New(c.DB.Read).StorageLocationByName(r.Context(), r.PathValue("name"))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, web.Status(http.StatusNotFound, errors.New("no storage location "+r.PathValue("name")))
@@ -385,7 +349,6 @@ func (c Controller) unconfirmed(w http.ResponseWriter, r *http.Request) (*models
 	return &l, nil
 }
 
-// ShowStorage is GET /settings/storage/{name}: its password, shown once.
 func (c Controller) ShowStorage(w http.ResponseWriter, r *http.Request) error {
 	l, err := c.unconfirmed(w, r)
 	if err != nil || l == nil {
@@ -394,7 +357,6 @@ func (c Controller) ShowStorage(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, StoragePage(c.storagePage(r, l.Name+" · Storage · Settings"), *l, false))
 }
 
-// StoragePassword is GET /settings/storage/{name}/password.txt.
 func (c Controller) StoragePassword(w http.ResponseWriter, r *http.Request) error {
 	l, err := c.unconfirmed(w, r)
 	if err != nil || l == nil {
@@ -406,8 +368,6 @@ func (c Controller) StoragePassword(w http.ResponseWriter, r *http.Request) erro
 	return err
 }
 
-// AcknowledgeStorage is POST /settings/storage/{name}/acknowledge {saved}:
-// the password saved, the location ready.
 func (c Controller) AcknowledgeStorage(w http.ResponseWriter, r *http.Request) error {
 	l, err := c.unconfirmed(w, r)
 	if err != nil || l == nil {
@@ -427,7 +387,6 @@ func (c Controller) AcknowledgeStorage(w http.ResponseWriter, r *http.Request) e
 	return nil
 }
 
-// MakeDefault is POST /settings/storage/{name}/default.
 func (c Controller) MakeDefault(w http.ResponseWriter, r *http.Request) error {
 	l, err := models.New(c.DB.Read).StorageLocationByName(r.Context(), r.PathValue("name"))
 	if errors.Is(err, sql.ErrNoRows) {

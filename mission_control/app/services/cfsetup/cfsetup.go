@@ -1,6 +1,3 @@
-// Package cfsetup is setup's Cloudflare step: the API token checked (reads only), then the tunnel,
-// its routes and the *.<base> wildcard made. Every step reuses what's
-// there, so a rerun finishes whatever an earlier try didn't.
 package cfsetup
 
 import (
@@ -16,39 +13,29 @@ import (
 
 	"github.com/scttymn/gantry/crypt"
 	"github.com/scttymn/gantry/db"
-	"github.com/scttymn/gantry/web"
 
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/cloudflare"
 	"github.com/scttymn/houston/mission_control/app/services/dns"
 )
 
-// Setup connects Cloudflare.
 type Setup struct {
-	DB *db.DB
-	// API is Cloudflare's address ("": Cloudflare's own); HTTP calls it.
-	API  string
-	HTTP *http.Client
-	// Services are where the tunnel sends what it routes.
-	Services dns.Services
-	// TokenPath is where cloudflared reads the tunnel's token
-	// (HOUSTON_TUNNEL_TOKEN_PATH): writing it is all it takes to connect.
-	// "": nowhere (development).
+	DB        *db.DB
+	API       string
+	HTTP      *http.Client
+	Services  dns.Services
 	TokenPath string
 }
 
-// Form is what the admin typed.
 type Form struct {
 	BaseDomain, APIToken string
 }
 
-// Normal is the form as it's used: the base domain lowercase, trimmed.
 func (f Form) Normal() Form {
 	f.BaseDomain = strings.ToLower(strings.TrimSpace(f.BaseDomain))
 	return f
 }
 
-// TunnelName is the tunnel Houston makes for base: houston-<its first label>.
 func TunnelName(base string) string {
 	first, _, _ := strings.Cut(base, ".")
 	if first == "" {
@@ -59,8 +46,8 @@ func TunnelName(base string) string {
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-func (f Form) check() web.Invalid {
-	errs := web.Invalid{}
+func (f Form) check() models.FieldErrors {
+	errs := models.FieldErrors{}
 	if strings.TrimSpace(f.APIToken) == "" {
 		errs["api_token"] = []string{"can't be blank"}
 	}
@@ -75,28 +62,22 @@ func (f Form) check() web.Invalid {
 	return errs
 }
 
-// Check is one of the token's checks, or a step that failed, in words.
 type Check struct {
 	OK    bool
 	Label string
 }
 
-// run is one try: its checks so far and the client.
 type run struct {
 	c      cloudflare.Client
 	base   string
 	checks []Check
 }
 
-// errStop is a try that stopped: its checks say why.
 var errStop = errors.New("stopped")
 
 func (r *run) pass(label string) { r.checks = append(r.checks, Check{OK: true, Label: label}) }
 func (r *run) fail(label string) { r.checks = append(r.checks, Check{Label: label}) }
 
-// step does one write; when Cloudflare says no it's a failed check, with
-// denied instead when that's for lack of a permission (the read-only
-// checks can't prove edit rights).
 func (r *run) step(doing, denied string, do func() error) error {
 	err := do()
 	var cf *cloudflare.Error
@@ -111,10 +92,6 @@ func (r *run) step(doing, denied string, do func() error) error {
 	return errStop
 }
 
-// Save checks the token and, when it passes, makes the tunnel and its DNS,
-// saves the installation connected, and hands the tunnel's token to
-// cloudflared. Its checks say what passed and what didn't; web.Invalid is
-// the form's own errors.
 func (s Setup) Save(ctx context.Context, f Form, now time.Time) (bool, []Check, error) {
 	f = f.Normal()
 	if errs := f.check(); len(errs) > 0 {
@@ -131,7 +108,7 @@ func (s Setup) Save(ctx context.Context, f Form, now time.Time) (bool, []Check, 
 func (s Setup) save(ctx context.Context, r *run, now time.Time) error {
 	account, rejected := r.checkAccount(ctx)
 	if rejected {
-		return errStop // every other check would fail the same way
+		return errStop
 	}
 	r.checkTunnels(ctx, account)
 	zone := r.checkZone(ctx)
@@ -175,8 +152,6 @@ func (s Setup) save(ctx context.Context, r *run, now time.Time) error {
 	return s.handToCloudflared(token)
 }
 
-// checkAccount is the one account the token sees, and whether Cloudflare
-// rejected the token itself.
 func (r *run) checkAccount(ctx context.Context) (string, bool) {
 	var accounts []struct{ ID, Name string }
 	err := r.c.Get(ctx, "/accounts", url.Values{"per_page": {"50"}}, &accounts)
@@ -215,9 +190,6 @@ func (r *run) checkTunnels(ctx context.Context, account string) {
 	r.pass("Account · Cloudflare Tunnel")
 }
 
-// checkZone is the zone holding the base domain (itself, or a parent when
-// Houston lives on a subdomain like next.example.com), when the token can
-// read its DNS.
 func (r *run) checkZone(ctx context.Context) string {
 	zone, err := r.c.ZoneOf(ctx, r.base)
 	if err == nil && zone == nil {
@@ -263,11 +235,6 @@ func (r *run) findOrMakeTunnel(ctx context.Context, account string) (string, err
 	return id, err
 }
 
-// pointDNS owns *.<base> when it's free (or Houston's already): "wildcard".
-// When another server owns it (a move between servers in progress),
-// Houston leaves it and makes admin. and hooks. its own instead:
-// "per_host" (each app's name is added when it's first deployed). Every
-// name is looked at before anything's written.
 func (r *run) pointDNS(ctx context.Context, zone, tunnel string) (string, error) {
 	records := cloudflare.Records{Client: r.c, Zone: zone}
 	find := func(name string) (*cloudflare.Record, error) {
@@ -317,8 +284,6 @@ func (r *run) pointDNS(ctx context.Context, zone, tunnel string) (string, error)
 	return "per_host", nil
 }
 
-// handToCloudflared writes the tunnel's token where cloudflared reads it
-// (`tunnel run --token-file`, on a volume they share), whole or not at all.
 func (s Setup) handToCloudflared(token string) error {
 	if s.TokenPath == "" {
 		return nil

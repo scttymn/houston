@@ -4,17 +4,13 @@ import (
 	"regexp"
 	"strconv"
 	"time"
-	_ "time/tzdata" // every zone, whatever the image has
+	_ "time/tzdata"
 )
 
 var release = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
 
-// IsRelease is whether version is a release's tag, vX.Y.Z.
 func IsRelease(version string) bool { return release.MatchString(version) }
 
-// NewerRelease is latest when it's a newer release than current (both
-// vX.Y.Z, compared by number), else "": a server built from a checkout, or
-// dev, is told of none.
 func NewerRelease(current, latest string) string {
 	c, l := release.FindStringSubmatch(current), release.FindStringSubmatch(latest)
 	if c == nil || l == nil {
@@ -33,8 +29,6 @@ func NewerRelease(current, latest string) string {
 	return ""
 }
 
-// ValidTimeZone is whether zone is an IANA time zone's name (not "" or
-// "Local", which Go's time package also takes).
 func ValidTimeZone(zone string) bool {
 	if zone == "" || zone == "Local" {
 		return false

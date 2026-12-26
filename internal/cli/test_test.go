@@ -20,7 +20,6 @@ func testArgs(project, dir, path string, tail ...string) []string {
 	return append(base, tail...)
 }
 
-// byCommand makes the fake return different results for `run` and `down`.
 func byCommand(run, down func() (int, error)) func([]string) (int, error) {
 	return func(args []string) (int, error) {
 		for _, a := range args {
@@ -234,8 +233,6 @@ func contains(list []string, s string) bool {
 }
 
 func TestTest_KeepsDockersOwnEnvironment(t *testing.T) {
-	// A dev-only bind mount like ${HOME}/.ssh must not make houston test hand
-	// docker a random HOME (it would lose ~/.docker and its context).
 	withHome := strings.Replace(phoenixWithTest, "    depends_on: [db]\n", "    volumes: [\"${HOME}/.ssh:/root/.ssh:ro\"]\n    depends_on: [db]\n", 1)
 	withHome = strings.Replace(withHome, "      LOG_LEVEL: ${LOG_LEVEL:-info}\n", "      LOG_LEVEL: ${LOG_LEVEL:-info}\n      DOCKER_CTX: ${DOCKER_CONTEXT}\n", 1)
 	t.Setenv("HOME", "/home/tester")
@@ -257,9 +254,6 @@ func TestTest_KeepsDockersOwnEnvironment(t *testing.T) {
 	}
 }
 
-// houston test runs the repo's build with only what Docker needs from this
-// environment: a runner's HOUSTON_TOKEN (or anything else) never reaches a
-// build arg or a service (security fixes, batch 1).
 func TestTestEnvKeepsOnlyWhatDockerNeeds(t *testing.T) {
 	env := envMap(testEnv([]string{"PATH=/usr/bin", "HOME=/home/houston", "DOCKER_HOST=unix:///var/run/docker.sock",
 		"DOCKER_CONFIG=/var/lib/houston/runners/houston-runner-1/.docker", "HOUSTON_TOKEN=runner-secret", "HOUSTON_URL=http://mission-control:80",
@@ -276,8 +270,6 @@ func TestTestEnvKeepsOnlyWhatDockerNeeds(t *testing.T) {
 	}
 }
 
-// A repo that commits .houston as a symlink can't have houston test (or
-// dev) write outside the checkout (docs/plans/security-fixes.md, L9).
 func TestTest_RefusesASymlinkedHoustonDir(t *testing.T) {
 	dir, path := newProject(t, phoenixWithTest, nil)
 	outside := t.TempDir()
@@ -297,8 +289,6 @@ func TestTest_RefusesASymlinkedHoustonDir(t *testing.T) {
 	}
 }
 
-// --no-cache (a rebuild's step 00) builds the test service without Docker's
-// layer cache, then runs as ever.
 func TestTestNoCache(t *testing.T) {
 	dir, path := newProject(t, phoenixWithTest, nil)
 	d := &fakeDocker{runResult: byCommand(ok(0), ok(0))}
@@ -315,7 +305,6 @@ func TestTestNoCache(t *testing.T) {
 	if want := testArgs(name, dir, path, "run", "--rm", "--build", "app", "sh", "-c", "mix test"); !reflect.DeepEqual(d.runs[1], want) {
 		t.Errorf("run =\n%q\nwant\n%q", d.runs[1], want)
 	}
-	// A failed build is the tests' failure, and still cleans up.
 	failing := &fakeDocker{runResult: func(args []string) (int, error) {
 		for _, a := range args {
 			if a == "build" {

@@ -1,7 +1,4 @@
--- A project's deletion: its final snapshot, then its removal, step by
--- step. It outlives the project (project_id goes NULL): its name, repo and
--- final snapshot stay. One active a project.
--- +goose Up
+-- migrate:up
 CREATE TABLE project_deletions (
   id INTEGER PRIMARY KEY,
   project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
@@ -17,7 +14,6 @@ CREATE TABLE project_deletions (
   snapshot_location_id INTEGER REFERENCES storage_locations (id),
   heartbeat_at DATETIME NOT NULL,
   started_at DATETIME,
-  -- Set once removal begins: from then on, asking again resumes it.
   removing_at DATETIME,
   finished_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -27,5 +23,5 @@ CREATE INDEX project_deletions_name ON project_deletions (name);
 CREATE INDEX project_deletions_project ON project_deletions (project_id);
 CREATE UNIQUE INDEX project_deletions_one_active ON project_deletions (project_id) WHERE status IN ('queued', 'running');
 
--- +goose Down
+-- migrate:down
 DROP TABLE project_deletions;

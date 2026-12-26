@@ -11,13 +11,8 @@ import (
 	"time"
 )
 
-// houston dev at <name>.localhost through houston-dev-proxy
-// (docs/plans/dev-localhost.md, rows 3–6 and 11).
-
 var devEnv = map[string]string{".env": "POSTGRES_PASSWORD=x\nSECRET_KEY_BASE=y\n"}
 
-// proxyState answers `docker inspect houston-dev-proxy` with running, image
-// and host port, or as missing.
 func proxyState(state string) func([]string) ([]byte, error, bool) {
 	return func(args []string) ([]byte, error, bool) {
 		switch {
@@ -104,9 +99,6 @@ func TestDevPortTaken(t *testing.T) {
 	}
 }
 
-// Rootless Docker can't bind a port under 1024 until the kernel allows it
-// (docs/plans/dev-localhost.md, row 14): the message leads with that one-time
-// fix, which keeps <name>.localhost portless, and names HOUSTON_DEV_PORT after.
 func TestDevPrivilegedPort(t *testing.T) {
 	_, path := newProject(t, phoenix, devEnv)
 	taken := proxyState("")
@@ -171,8 +163,6 @@ func TestDevUnhealthyApp(t *testing.T) {
 		t.Errorf("exit %d: %q", code, stderr)
 	}
 
-	// compose ends before the app is healthy: houston dev returns at once,
-	// the wait stops, and nothing claims the route failed.
 	d = &fakeDocker{outputFn: proxyState("true " + devProxyImage + " 80"), runExit: 1,
 		streamFn: func(ctx context.Context, args []string) (int, error) { <-ctx.Done(); return 1, ctx.Err() }}
 	done := make(chan struct{})
@@ -200,10 +190,6 @@ func TestDevNameInUse(t *testing.T) {
 	}
 }
 
-// A host check that refuses the instance's name (a branch's
-// feature1.equip.localhost, say) is named at once, not after the proxy's
-// 10-minute wait: Houston checks the health path itself once, with the name
-// the proxy uses (docs/plans/dev-localhost.md, row 6).
 func TestDevSaysWhenTheAppRefusesItsName(t *testing.T) {
 	defer func(d time.Duration) { devCheckNameAfter = d }(devCheckNameAfter)
 	devCheckNameAfter = 10 * time.Millisecond

@@ -14,8 +14,6 @@ import (
 	"github.com/scttymn/houston/mission_control/test"
 )
 
-// setUp is a project shop with volume data, and two storage locations: nas
-// (NFS) and disk (a folder).
 func setUp(t *testing.T) (*db.DB, models.Project) {
 	t.Helper()
 	d := test.DB(t)
@@ -48,7 +46,6 @@ func placedAt(t *testing.T, d *db.DB) bool {
 	return placed
 }
 
-// On local disk: a plain Docker volume, made when missing.
 func TestPlaceOnLocalDisk(t *testing.T) {
 	d, p := setUp(t)
 	docker := &dockercmdtest.Fake{}
@@ -63,8 +60,6 @@ func TestPlaceOnLocalDisk(t *testing.T) {
 	}
 }
 
-// On NFS: the location's own volume first, the directory made in it, then
-// a volume pointing into it; a restore's generation has names of its own.
 func TestPlaceOnNFS(t *testing.T) {
 	d, p := setUp(t)
 	chosen(t, d, 1)
@@ -86,7 +81,6 @@ func TestPlaceOnNFS(t *testing.T) {
 	}
 }
 
-// In a folder: a bind into it.
 func TestPlaceInAFolder(t *testing.T) {
 	d, p := setUp(t)
 	chosen(t, d, 2)
@@ -106,8 +100,6 @@ func TestPlaceInAFolder(t *testing.T) {
 	}
 }
 
-// A volume that exists is checked, never moved: where it is must be where
-// it was chosen to live.
 func TestPlaceChecksWhatExists(t *testing.T) {
 	d, p := setUp(t)
 	chosen(t, d, 1)
@@ -118,7 +110,6 @@ func TestPlaceChecksWhatExists(t *testing.T) {
 		t.Errorf("where it should be: %v %v", err, docker.Ran())
 	}
 
-	// On local disk, chosen for the NAS.
 	d2, p2 := setUp(t)
 	chosen(t, d2, 1)
 	local := &dockercmdtest.Fake{}
@@ -129,8 +120,6 @@ func TestPlaceChecksWhatExists(t *testing.T) {
 		t.Errorf("on local disk: %v", err)
 	}
 
-	// Elsewhere on NFS, or the right path but not NFS: refused too, each
-	// named as best it can be.
 	for have, where := range map[string]string{
 		`{"device":":/volume1/elsewhere/shop/data","type":"nfs"}`:        ":/volume1/elsewhere/shop/data",
 		`{"device":":/volume1/houston/volumes/shop/data","type":"none"}`: "nas",
@@ -145,7 +134,6 @@ func TestPlaceChecksWhatExists(t *testing.T) {
 		}
 	}
 
-	// On the NAS, chosen for local disk: named by its location.
 	d3, p3 := setUp(t)
 	nas := &dockercmdtest.Fake{}
 	nas.On(dockercmdtest.OK(`{"device":":/volume1/houston/volumes/shop/data","type":"nfs"}`), "volume", "inspect")
@@ -155,7 +143,6 @@ func TestPlaceChecksWhatExists(t *testing.T) {
 	}
 }
 
-// Docker's refusals are the sync's, in Docker's words.
 func TestPlaceFails(t *testing.T) {
 	for _, c := range []struct {
 		location int

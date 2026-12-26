@@ -10,19 +10,16 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// PerPage is how many deploys a page of the history has.
 const PerPage = 10
 
-// VolumeRow is one of the app's volumes with where it lives.
 type VolumeRow struct {
 	Volume models.Volume
 	Placed bool
-	Where  string // its location's name, or local disk
-	Chosen string // the chosen location's name ("": local disk)
+	Where  string
+	Chosen string
 	NFS    bool
 }
 
-// Show is what the project page shows.
 type Show struct {
 	Page          layout.Page
 	P             models.Project
@@ -36,7 +33,7 @@ type Show struct {
 	Variables     []models.Variable
 	Missing       []string
 	SecretErrors  map[string]string
-	Replace       string // the secret being replaced
+	Replace       string
 	HooksRoute    *systemstatus.Route
 	Storage       *models.StorageLocation
 	Backup        *models.BackupRun
@@ -44,7 +41,7 @@ type Show struct {
 	Live          []models.StorageLocation
 	Volumes       []VolumeRow
 	CopyActive    *models.ProjectCopy
-	CopyActiveTo  int64 // its deploy's number
+	CopyActiveTo  int64
 	CopyFailed    *models.ProjectCopy
 	CopyTo        *models.ProjectCopy
 	CopiedFrom    *models.ProjectCopy
@@ -57,7 +54,6 @@ type Show struct {
 	Now           time.Time
 }
 
-// StateChip is a status as a chip.
 templ StateChip(status string) {
 	<span class={ "mono state state--" + Dasherize(status) }>{ StateLabel(status) }</span>
 }
@@ -164,7 +160,6 @@ templ ShowPage(s Show) {
 						@maintenancePanel(s, path)
 					}
 					@secretsPanel(s, path)
-					// The head renders with the page; the list is a lazy frame, since reading a repository can take seconds.
 					<section class="panel snapshots" id="snapshots">
 						<div class="panel__head">
 							<h2 class="disp panel__title">Snapshots</h2>
@@ -531,8 +526,6 @@ templ dangerPanel(s Show, path string) {
 	</section>
 }
 
-// BackupRun is the project's latest backup run, under Create in the
-// Snapshots panel.
 templ BackupRun(run *models.BackupRun, now time.Time) {
 	<p class="backup-run" data-backup={ runStatus(run) }>
 		switch runState(run, now) {

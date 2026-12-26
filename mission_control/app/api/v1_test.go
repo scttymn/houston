@@ -12,7 +12,6 @@ import (
 
 const personal = "hou_personal-token-for-tests"
 
-// remote is the app with setup finished and a personal token, "laptop".
 func remote(t *testing.T) (*app.App, http.Handler) {
 	t.Helper()
 	a, h := synced(t)
@@ -20,7 +19,6 @@ func remote(t *testing.T) (*app.App, http.Handler) {
 	return a, h
 }
 
-// v1 sends a request to the personal API with token (none: "").
 func v1(h http.Handler, method, path, token, body string, header http.Header) *httptest.ResponseRecorder {
 	if header == nil {
 		header = http.Header{}
@@ -44,8 +42,6 @@ func v1(h http.Handler, method, path, token, body string, header http.Header) *h
 	return w
 }
 
-// The personal API answers a hou_ token, through the tunnel too, once
-// setup is done; a token's use is recorded at most once a minute.
 func TestV1Door(t *testing.T) {
 	a, h := remote(t)
 	for _, token := range []string{"", "hou_wrong", "not-hou_" + personal, personal[len("hou_"):], testRunnerToken()} {
@@ -79,7 +75,6 @@ func TestV1Door(t *testing.T) {
 	is(t, v1(h, "GET", "/me", personal, "", nil), 409, `{"error":"finish setup in Mission Control first"}`)
 }
 
-// Which token, which server, which Houston, and a newer release.
 func TestMe(t *testing.T) {
 	for _, c := range []struct {
 		version, latest, want string
@@ -98,7 +93,6 @@ func TestMe(t *testing.T) {
 	}
 }
 
-// Which Houston this is, from what the image was built with.
 func TestHoustonVersion(t *testing.T) {
 	for _, c := range []struct{ tag, sha, want string }{
 		{"v0.4.27", "", "v0.4.27"},

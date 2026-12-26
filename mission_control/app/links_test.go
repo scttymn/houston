@@ -29,8 +29,6 @@ x-houston:
   domains: [shop.example.com]
 `
 
-// repo is a git that can read a repo when access is on: ls-remote shows
-// main, a checkout of the compose file writes compose into it.
 func repo(t *testing.T, a *app.App, compose string, access bool) {
 	t.Helper()
 	a.Git = gitremote.Git{KnownHosts: "/data/known_hosts", TempDir: t.TempDir(), Run: func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
@@ -74,7 +72,6 @@ func TestAddProject(t *testing.T) {
 	key := page[strings.Index(page, "ssh-ed25519 "):]
 	key = key[:strings.Index(key, "<")]
 
-	// Access granted: the same draft (the same key).
 	repo(t, a, shopCompose, true)
 	b.h = a.Handler()
 	page = b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/shop.git"}}).Body.String()
@@ -123,26 +120,23 @@ func TestAddProject(t *testing.T) {
 		}
 	}
 
-	// Again, for the project that's there now: it's updated, then deployed.
 	b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/shop.git"}})
 	page = b.do("POST", "/link/read", url.Values{"branch": {"main"}, "compose_path": {"compose.yml"}}).Body.String()
 	shopRow, _ := models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
 	projectSecret := shopRow.WebhookSecret.Reveal()
 	contains(t, page, `<span class="mono">UPDATE</span>`, `<a href="/projects/shop">shop</a> is already a project.`,
-		`data-webhook-secret data-clipboard-target="source">`+projectSecret+`</span>`) // its own, so its webhook keeps working
+		`data-webhook-secret data-clipboard-target="source">`+projectSecret+`</span>`)
 	w = b.do("POST", "/link", url.Values{"deploy": {"1"}})
 	if w.Code != 303 || location(w) != "/projects/shop/deploys/1" {
 		t.Fatalf("deploy = %d %v", w.Code, w.Header())
 	}
 
-	// Opening the page again ends a draft.
 	b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/wiki.git"}})
 	b.do("GET", "/link", nil)
 	if n := count(t, a, "repo_links"); n != 0 {
 		t.Errorf("%d drafts after opening the page again", n)
 	}
 
-	// Cancel ends the draft.
 	b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/blog.git"}})
 	if w := b.do("POST", "/link", url.Values{"_method": {"delete"}}); w.Code != 303 || location(w) != "/" || count(t, a, "repo_links") != 0 {
 		t.Errorf("cancel = %d %v, %d drafts", w.Code, w.Header(), count(t, a, "repo_links"))

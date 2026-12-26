@@ -21,7 +21,6 @@ func claim(h http.Handler, body string) *httptest.ResponseRecorder {
 	return post(h, "POST", "/api/runner/jobs/claim", body, nil)
 }
 
-// queue queues a deploy of project, created at when.
 func queue(t *testing.T, a *app.App, project string, number int, kind string, when time.Time) int64 {
 	t.Helper()
 	res, err := a.DB.Write.Exec(`INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at, created_at)
@@ -48,8 +47,6 @@ func claimed(t *testing.T, w *httptest.ResponseRecorder) job {
 	return j
 }
 
-// A runner asks for work: the oldest queued deploy it may have, with what
-// it needs to fetch, test and deploy it; the runner is seen either way.
 func TestClaim(t *testing.T) {
 	a, h := synced(t)
 	known := filepath.Join(t.TempDir(), "known_hosts")
@@ -103,9 +100,6 @@ func jsonEqual(a, b string) bool {
 	return string(xb) == string(yb)
 }
 
-// A project with a live deploy keeps its queued one back; a silent one is
-// finished first and the queued one goes, saying which it took over. The
-// oldest queued goes first; none while the registry is cleaned.
 func TestClaimOrder(t *testing.T) {
 	a, h := synced(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}}), nil)
@@ -131,8 +125,6 @@ func TestClaimOrder(t *testing.T) {
 	}
 }
 
-// A restore builds the next generation beside the serving one, and is told
-// what of the serving one to remove after its switch.
 func TestClaimRestore(t *testing.T) {
 	a, h := synced(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "services": []string{"web", "db", "cache"},
@@ -152,8 +144,6 @@ func TestClaimRestore(t *testing.T) {
 	}
 }
 
-// The claim waits up to wait seconds for work, and answers as soon as some
-// is queued.
 func TestClaimWaits(t *testing.T) {
 	a, h := synced(t)
 	go func() {
@@ -179,7 +169,6 @@ func TestClaimRefuses(t *testing.T) {
 	}
 }
 
-// A claim tells the deploy's page: in flight now, on its runner.
 func TestClaimTellsThePage(t *testing.T) {
 	a, h := synced(t)
 	id := queue(t, a, "shop", 1, "deploy", time.Now())

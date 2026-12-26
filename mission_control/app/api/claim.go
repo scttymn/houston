@@ -17,12 +17,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/knownhosts"
 )
 
-// MaxWait is the longest a claim waits for work, in seconds.
 const MaxWait = 25
 
-// Claim is POST /api/runner/jobs/claim {runner, wait}: a long poll for the
-// next queued deploy. 200 with what the runner needs to fetch, test and
-// deploy it; 204 when there was nothing within wait seconds.
 func (c Controller) Claim(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, MaxBody)
 	if err != nil {
@@ -98,9 +94,6 @@ type jobDeploy struct {
 	Copy                *copyJob `json:"copy,omitempty"`
 }
 
-// copyJob is a copy's deploy's: it leaves the hosts the old project serves
-// for the handover, and keeps a placeholder so its service is never
-// kamal-proxy's catch-all.
 type copyJob struct {
 	From         string   `json:"from"`
 	Placeholder  string   `json:"placeholder"`
@@ -121,10 +114,6 @@ type job struct {
 	KnownHosts []string   `json:"known_hosts"`
 }
 
-// job is what a runner needs for a claimed deploy. For a restore, the
-// serving generation as the config that serves has it (a restore's check
-// sync stores nothing on the project): its accessory containers, and what
-// of it a snapshot holds, all of which the runner removes after the switch.
 func (c Controller) job(ctx context.Context, claimed models.Started) (job, error) {
 	d := claimed.Deploy
 	project, err := models.New(c.DB.Read).ProjectByID(ctx, d.ProjectID)

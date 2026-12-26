@@ -12,15 +12,10 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// tokenKey is the personal token a /api/v1 request came with.
 var tokenKey = web.NewKey[models.ApiToken]("api_token")
 
-// V1Door is what every personal API request passes: a hou_ token, and setup finished. It works
-// through the tunnel, and it never answers a secret's value or a deploy
-// key: those stay on the runner API, which personal tokens can't use.
 type V1Door struct{ DB *db.DB }
 
-// Pipeline is the door's filters, in order.
 func (d V1Door) Pipeline() web.Pipeline {
 	return web.Pipeline{web.AcceptJSON, d.authenticate, Door{DB: d.DB}.requireSetup}
 }
@@ -44,16 +39,11 @@ func (d V1Door) authenticate(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// V1 is the personal API's endpoints.
 type V1 struct {
 	Controller
-	// Version is which Houston this is (app.HoustonVersion).
 	Version string
 }
 
-// Me is GET /api/v1/me: which token this is, on which server, running which
-// Houston (houston login checks it; houston status shows the version, and
-// an update running).
 func (c V1) Me(w http.ResponseWriter, r *http.Request) error {
 	token, _ := web.Get(r, tokenKey)
 	inst, err := models.New(c.DB.Read).CurrentInstallation(r.Context())

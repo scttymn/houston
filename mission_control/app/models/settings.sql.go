@@ -77,7 +77,6 @@ type FinishStorageSetupParams struct {
 	Now sql.NullTime
 }
 
-// Its password saved: the location confirmed, and the default.
 func (q *Queries) FinishStorageSetup(ctx context.Context, arg FinishStorageSetupParams) error {
 	_, err := q.db.ExecContext(ctx, finishStorageSetup, arg.ID, arg.Now)
 	return err
@@ -133,8 +132,6 @@ type ResetLocationParams struct {
 	ID          int64
 }
 
-// A location set up again before it was confirmed: its password stays, so
-// what an earlier try created can still be opened.
 func (q *Queries) ResetLocation(ctx context.Context, arg ResetLocationParams) (StorageLocation, error) {
 	row := q.db.QueryRowContext(ctx, resetLocation,
 		arg.Kind,
@@ -180,8 +177,6 @@ const setupCandidate = `-- name: SetupCandidate :one
 SELECT id, name, kind, settings, credentials, restic_password, is_default, acknowledged_at, verified_at, pruned_at, prune_error, created_at, updated_at FROM storage_locations WHERE acknowledged_at IS NULL AND verified_at IS NOT NULL ORDER BY id DESC LIMIT 1
 `
 
-// The location setup's storage step made: tested, its password not yet
-// confirmed saved.
 func (q *Queries) SetupCandidate(ctx context.Context) (StorageLocation, error) {
 	row := q.db.QueryRowContext(ctx, setupCandidate)
 	var i StorageLocation

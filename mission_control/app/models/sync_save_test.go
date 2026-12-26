@@ -36,9 +36,6 @@ func save(t *testing.T, d *db.DB, fields string) models.Project {
 
 const shop = `{"name":"shop","app_service":"web","services":["web","db"],"domains":[],"variables":[],"health":"/up","port":3000}`
 
-// Catching up to a restore that switched silently applies the compose.yml
-// it kept: the project's config, and the new generation's container names.
-// One that can't be applied is the adopt error, and the move forward stays.
 func TestCatchUp(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
@@ -59,13 +56,10 @@ func TestCatchUp(t *testing.T) {
 		t.Errorf("port %d, generation %d, names %q", port, generation, names)
 	}
 
-	// Already there: nothing moves, nothing's applied again.
 	if adopted, _, err := models.CatchUp(ctx, d, p, 2, "abc", time.Now()); adopted != nil || err != nil {
 		t.Errorf("again: %+v %v", adopted, err)
 	}
 
-	// A kept compose.yml another project's names clash with: not applied,
-	// the generation still moves.
 	other := save(t, d, strings.Replace(strings.Replace(shop, `"shop"`, `"other"`, 1), `["web","db"]`, `["web"]`, 1))
 	d.Write.Exec(`INSERT INTO project_hosts (project_id, name) VALUES (?, 'shop-db-g3')`, other.ID)
 	d.Write.Exec(`INSERT INTO deploys (project_id, number, kind, status, generation, sha, ref, heartbeat_at, sync_payload)

@@ -16,7 +16,6 @@ import (
 
 const token = "runner-token-for-tests-0123456789abcdef"
 
-// server answers like Mission Control's /api (mission_control/app/api).
 func server(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, body map[string]any)) *Client {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -248,8 +247,6 @@ func TestClientSnapshots(t *testing.T) {
 	}
 }
 
-// A 409 from a deploy's run (its snapshot, a restore's data) means the
-// deploy is no longer in flight: taken over, as a 409 on a report means.
 func TestDeployRunConflictIsTakenOver(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
 		w.WriteHeader(http.StatusConflict)
@@ -267,8 +264,6 @@ func TestDeployRunConflictIsTakenOver(t *testing.T) {
 	}
 }
 
-// A claimed restore comes through whole: found by the real run, where the
-// runner got a restore without its kind and ran it as a deploy.
 func TestClaimCarriesARestore(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
 		io.WriteString(w, `{"deploy":{"id":9,"number":3,"token":"tok","sha":"`+strings.Repeat("a", 40)+`","ref":"refs/restore/400d8788","took_over":null,
@@ -287,8 +282,6 @@ func TestClaimCarriesARestore(t *testing.T) {
 	}
 }
 
-// A restore's check sync proves it's the restore's (its token); a plain
-// sync carries no deploy token.
 func TestRestoreSyncCarriesItsToken(t *testing.T) {
 	var tokens []string
 	c := server(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
@@ -309,7 +302,6 @@ func TestRestoreSyncCarriesItsToken(t *testing.T) {
 	})
 	c.Sync(context.Background(), SyncRequest{Name: "shop", RestoreDeploy: 9, DeployToken: "tok"})
 	c.Sync(context.Background(), SyncRequest{Name: "shop"})
-	// A runner's claimed deploy proves its claim the same way (security fixes, batch 1).
 	c.Sync(context.Background(), SyncRequest{Name: "shop", ClaimedDeploy: 12, DeployToken: "claim-tok"})
 	if !reflect.DeepEqual(tokens, []string{"tok", "", "claim-tok"}) {
 		t.Errorf("tokens %q", tokens)

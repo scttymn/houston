@@ -28,7 +28,6 @@ var stats = func() string {
 		{"d1", "equip-db", "2.00%", "100MiB / 512MiB"},
 		{"d2", "equip-db-g2", "1.00%", "50MiB / 125.7GiB"},
 		{"c1", "cart-web-" + strings.Repeat("b", 40), "3.00%", "12MiB / 125.7GiB"},
-		// Not an app's: Houston's own, the proxy, a look-alike and an unknown service.
 		{"m1", "houston-mission-control-1", "50.00%", "900MiB / 125.7GiB"},
 		{"k1", "kamal-proxy", "1.00%", "20MiB / 125.7GiB"},
 		{"x1", "equip-web-web-" + strings.Repeat("c", 40), "9.00%", "9MiB / 125.7GiB"},
@@ -48,8 +47,6 @@ var projects = []models.Project{
 	{Name: "idle", AppService: "web", Services: models.Names{V: []string{"web"}}},
 }
 
-// docker answers: limits are each container's memory and nano CPUs; a
-// command's answer replaced in answers ("stats", "system", "info").
 func docker(limits map[string][2]int64, answers map[string]dockercmd.Result) *dockercmdtest.Fake {
 	fake := &dockercmdtest.Fake{}
 	for cmd, r := range answers {
@@ -89,26 +86,25 @@ func TestContainersAddUp(t *testing.T) {
 	s, _ := newStats(100 * gib)
 	sample(s, docker(nil, nil), time.Now())
 	equip := s.For("equip")
-	// web 12.5% + db 2% + the restored db 1%, of one core each.
 	if !near(equip.CPUCores, 0.155) || equip.MemoryBytes != 450*mib {
 		t.Errorf("equip %+v", equip)
 	}
 	if cart := s.For("cart"); !near(cart.CPUCores, 0.03) || cart.MemoryBytes != 12*mib {
 		t.Errorf("cart %+v", cart)
 	}
-	if s.For("idle") != nil { // nothing running, nothing read
+	if s.For("idle") != nil {
 		t.Error("idle read")
 	}
 }
 
 func TestLimits(t *testing.T) {
 	s, _ := newStats(100 * gib)
-	some := map[string][2]int64{"w1": {gib, 2_000_000_000}, "d1": {512 * mib, 1_000_000_000}} // the restored db has none
+	some := map[string][2]int64{"w1": {gib, 2_000_000_000}, "d1": {512 * mib, 1_000_000_000}}
 	sample(s, docker(some, nil), time.Now())
 	if r := s.For("equip"); r.MemoryLimit != nil || r.CPULimit != nil {
 		t.Errorf("some: %+v", r)
 	}
-	sample(s, docker(map[string][2]int64{"d2": {gib, 2_000_000_000}}, nil), time.Now()) // the last only
+	sample(s, docker(map[string][2]int64{"d2": {gib, 2_000_000_000}}, nil), time.Now())
 	if r := s.For("equip"); r.MemoryLimit != nil || r.CPULimit != nil {
 		t.Errorf("the last only: %+v", r)
 	}
@@ -122,8 +118,6 @@ func TestLimits(t *testing.T) {
 	}
 }
 
-// Without a limit, a share is of the host's cores, memory and disk; a limit
-// wins when every container has one.
 func TestShares(t *testing.T) {
 	s, _ := newStats(100 * gib)
 	now := time.Now()
@@ -139,12 +133,10 @@ func TestShares(t *testing.T) {
 	cart := s.For("cart")
 	cpu, _ = cart.CPUPercent()
 	memory, _ = cart.MemoryPercent()
-	if cart.CPUOfHost() || cart.MemoryOfHost() || !near(cpu, 100*0.03/0.5) || !near(memory, 100.0*12/64) { // its limit, not the host
+	if cart.CPUOfHost() || cart.MemoryOfHost() || !near(cpu, 100*0.03/0.5) || !near(memory, 100.0*12/64) {
 		t.Errorf("cart %+v", cart)
 	}
 
-	// The host's cores and memory are read each time; when Docker can't
-	// say, what was read stays, and before anything was, no share.
 	sample(s, docker(nil, map[string]dockercmd.Result{"info": dockercmdtest.OK(fmt.Sprintf("16 %d", 32*gib))}), now.Add(30*time.Second))
 	if w := s.For("equip").CPUWhole(); w != 16 {
 		t.Errorf("each sample: %v", w)
@@ -160,8 +152,6 @@ func TestShares(t *testing.T) {
 	}
 }
 
-// The disk's size is read with the volumes, every 5 minutes, or at once
-// when a reading has none.
 func TestHostDisk(t *testing.T) {
 	s, _ := newStats(100 * gib)
 	now := time.Now()
@@ -171,12 +161,12 @@ func TestHostDisk(t *testing.T) {
 	if n := sample(s, docker(nil, nil), now.Add(time.Second)); n != 0 {
 		t.Errorf("the volumes read: %d", n)
 	}
-	if w := s.For("equip").DiskWhole(); w != 200*gib { // the missing size is read now
+	if w := s.For("equip").DiskWhole(); w != 200*gib {
 		t.Errorf("= %v", w)
 	}
 	s.DiskSize = func() int64 { return 300 * gib }
 	sample(s, docker(nil, nil), now.Add(time.Minute))
-	if w := s.For("equip").DiskWhole(); w != 200*gib { // kept until the volumes are read again
+	if w := s.For("equip").DiskWhole(); w != 200*gib {
 		t.Errorf("= %v", w)
 	}
 	sample(s, docker(nil, nil), now.Add(6*time.Minute))
@@ -200,7 +190,6 @@ func TestDisk(t *testing.T) {
 	}
 }
 
-// A failed sample keeps what was read.
 func TestFailedSample(t *testing.T) {
 	s, logs := newStats(100 * gib)
 	now := time.Now()
@@ -210,16 +199,12 @@ func TestFailedSample(t *testing.T) {
 	if r := s.For("equip"); r.MemoryBytes != 450*mib || r.Stale(now.Add(time.Minute)) || !strings.Contains(logs.String(), "couldn't read the apps' stats (docker stats)") {
 		t.Errorf("%+v %s", r, logs)
 	}
-	// Past 5 minutes, CPU and memory read fine and disk doesn't: disk keeps
-	// what it had.
 	sample(s, docker(nil, map[string]dockercmd.Result{"system": dockercmdtest.Fail(1, "timed out")}), now.Add(6*time.Minute))
 	if r := s.For("equip"); r.DiskBytes != 48_200_000+1_500_000_000 || !r.Stale(now.Add(9*time.Minute)) {
 		t.Errorf("%+v", r)
 	}
 }
 
-// Fresh reads Docker only when the reading is over 25 seconds old, one
-// read at a time.
 func TestFresh(t *testing.T) {
 	s, _ := newStats(100 * gib)
 	now := time.Now()
@@ -246,7 +231,7 @@ func TestFresh(t *testing.T) {
 	}
 	s.sampling.Lock()
 	defer s.sampling.Unlock()
-	if n := reads(now.Add(time.Minute)); n != 0 { // another is reading: it doesn't wait for it
+	if n := reads(now.Add(time.Minute)); n != 0 {
 		t.Errorf("while another reads: %d", n)
 	}
 }

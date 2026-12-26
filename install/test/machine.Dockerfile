@@ -1,5 +1,3 @@
-# A throwaway Linux server for the installer's tests: the distro's image
-# (BASE) with systemd as its init, as on a real server.
 ARG BASE=ubuntu:24.04
 FROM ${BASE}
 RUN if command -v apt-get >/dev/null; then \

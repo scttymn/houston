@@ -15,7 +15,6 @@ func report(h http.Handler, id int64, token, body string) *httptest.ResponseReco
 	return post(h, "PATCH", fmt.Sprintf("/api/deploys/%d", id), body, http.Header{"X-Houston-Deploy-Token": {token}})
 }
 
-// next is the next message on a live stream, or "" after a second.
 func next(messages <-chan string) string {
 	select {
 	case m := <-messages:
@@ -25,8 +24,6 @@ func next(messages <-chan string) string {
 	}
 }
 
-// houston deploy reports its steps, its log and how it ended; open pages
-// are told: the deploy's gets the log, the flight board a refresh.
 func TestReport(t *testing.T) {
 	a, h := synced(t)
 	board, stopBoard := a.Live.Listen(api.FlightBoard)
@@ -39,7 +36,6 @@ func TestReport(t *testing.T) {
 	defer stopPage()
 
 	is(t, report(h, s.ID, s.Token, `{"step":"Build","log":"<b>built</b>\n"}`), 200, `{"number":1,"status":"in_flight"}`)
-	// The log appended, and the head and steps again for the new step.
 	if m := next(page); !strings.HasPrefix(m, `<turbo-stream action="append" target="deploy_log"><template>&lt;b&gt;built&lt;/b&gt;`+"\n"+`</template></turbo-stream>`) ||
 		!strings.Contains(m, `<turbo-stream action="replace" target="deploy_status"><template><div id="deploy_status"`) ||
 		!strings.Contains(m, `<li data-step="Build" data-state="current">`) {
@@ -54,7 +50,7 @@ func TestReport(t *testing.T) {
 	}
 
 	is(t, report(h, s.ID, s.Token, `{"log":"more\n"}`), 200, `{"number":1,"status":"in_flight"}`)
-	if m := next(page); m != `<turbo-stream action="append" target="deploy_log"><template>more`+"\n"+`</template></turbo-stream>` { // the log alone
+	if m := next(page); m != `<turbo-stream action="append" target="deploy_log"><template>more`+"\n"+`</template></turbo-stream>` {
 		t.Errorf("the page got %q", m)
 	}
 	is(t, report(h, s.ID, s.Token, `{"status":"no_go","error":"the health check failed"}`), 200, `{"number":1,"status":"no_go"}`)
@@ -74,7 +70,6 @@ func TestReport(t *testing.T) {
 	is(t, report(h, 999, s.Token, `{"step":"x"}`), 404, `{"error":"no such deploy"}`)
 }
 
-// What a report may say, and in what words it's refused.
 func TestReportRefuses(t *testing.T) {
 	_, h := synced(t)
 	s := start(t, h, "shop")
@@ -94,20 +89,17 @@ func TestReportRefuses(t *testing.T) {
 	}
 	is(t, report(h, s.ID, s.Token, `{"status":"hold","proposed_name":"shop-2"}`), 200, `{"number":1,"status":"hold"}`)
 
-	// A log chunk is at most 256 KiB; the body a little more.
 	t2 := start(t, h, "shop")
 	is(t, report(h, t2.ID, t2.Token, `{"log":"`+strings.Repeat("l", 256<<10+1)+`"}`), 413, `{"error":"a log chunk can be at most 256 KiB"}`)
 	is(t, report(h, t2.ID, t2.Token, `{"log":"`+strings.Repeat("l", 256<<10)+`","error":"`+strings.Repeat("e", 5<<10)+`"}`), 413,
 		`{"error":"the request is larger than 260 KiB"}`)
 }
 
-// Houston keeps the first 4 MiB of a deploy's log: a chunk that crosses it
-// is cut (never mid-character) and marked; later ones are dropped.
 func TestReportCapsTheLog(t *testing.T) {
 	a, h := synced(t)
 	s := start(t, h, "shop")
 	exec(t, a, `UPDATE deploys SET log = ? WHERE id = ?`, strings.Repeat("x", 4<<20-4), s.ID)
-	report(h, s.ID, s.Token, `{"log":"aéé"}`) // room for a (1), é (2) and half the next é
+	report(h, s.ID, s.Token, `{"log":"aéé"}`)
 	is(t, report(h, s.ID, s.Token, `{"log":"dropped"}`), 200, `{"number":1,"status":"in_flight"}`)
 	d := deployRow(t, a, s.ID)
 	if tail := d.Log[4<<20-4:]; tail != "aé\n[log truncated: Houston keeps the first 4 MiB of a deploy's log]\n" {
@@ -115,9 +107,6 @@ func TestReportCapsTheLog(t *testing.T) {
 	}
 }
 
-// A restore's switch (its Clean up step, or a GO whose switch report was
-// lost) moves the project to its generation and applies the compose.yml it
-// kept, once.
 func TestReportRestoreSwitch(t *testing.T) {
 	a, h := synced(t)
 	id := deploy(t, a, "shop", 2, "restore", "in_flight", 2, sha1, "rt", 0)
@@ -144,7 +133,6 @@ func TestReportRestoreSwitch(t *testing.T) {
 		t.Error("the kept compose.yml was applied again")
 	}
 
-	// A GO whose switch report was lost switches it.
 	lost := deploy(t, a, "shop", 3, "restore", "in_flight", 3, sha1, "lost", 0)
 	report(h, lost, "lost", `{"status":"go"}`)
 	if project(); generation != 3 || !deployRow(t, a, lost).SwitchedAt.Valid {
@@ -152,9 +140,6 @@ func TestReportRestoreSwitch(t *testing.T) {
 	}
 }
 
-// A deploy records the switch when Kamal has moved traffic (the Clean up
-// step, or a GO whose switch report was lost), and does not move the
-// project's data generation: that's a restore's.
 func TestReportDeploySwitch(t *testing.T) {
 	a, h := synced(t)
 	s := start(t, h, "shop")
@@ -184,7 +169,6 @@ func TestReportDeploySwitch(t *testing.T) {
 	}
 }
 
-// A project's first GO points its names; later ones leave them to sync.
 func TestReportFirstGoPointsDNS(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)

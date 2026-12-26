@@ -2,7 +2,6 @@
 SELECT EXISTS (SELECT 1 FROM users) AS present;
 
 -- name: LiveRunners :one
--- Runners heard from in the last minute.
 SELECT count(*) FROM runners WHERE last_seen_at >= ?;
 
 -- name: DefaultStorageReady :one
@@ -18,7 +17,6 @@ DELETE FROM setup_codes;
 INSERT INTO setup_codes (code_digest) VALUES (?);
 
 -- name: UseSetupCode :execrows
--- Exactly one request can use a code: the one whose delete removes it.
 DELETE FROM setup_codes WHERE id = ?;
 
 -- name: AddUser :one

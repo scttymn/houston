@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// A deletion is asked for: confirmed, with nothing else underway; one
-// stopped partway resumes; the project says so while it's held, and
-// nothing new starts for it.
 func TestV1DeleteProject(t *testing.T) {
 	a, h := remote(t)
 	is(t, v1(h, "DELETE", "/projects/shop", personal, `{"confirm":"nope"}`, nil), 422, `{"error":"type shop to confirm"}`)
@@ -39,7 +36,6 @@ func TestV1DeleteProject(t *testing.T) {
 		t.Errorf("the project's deleting: %v", got["deleting"])
 	}
 
-	// Held: sync, a deploy, a backup, a restore, the claim.
 	is(t, post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil), 409, `{"error":"shop is being deleted"}`)
 	is(t, post(h, "POST", "/api/projects/shop/deploys", `{"sha":"`+sha1+`","ref":"main"}`, nil), 409, `{"error":"shop is being deleted"}`)
 	is(t, v1(h, "POST", "/projects/shop/backups", personal, "", nil), 422, `{"error":"shop is being deleted"}`)
@@ -49,8 +45,7 @@ func TestV1DeleteProject(t *testing.T) {
 		t.Errorf("claimed a deleting project's deploy: %d", w.Code)
 	}
 
-	// Stopped during removal: held still; asking again resumes it.
-	exec(t, a, `UPDATE deploys SET status = 'no_go' WHERE number = 2`) // a queued deploy would be in the way
+	exec(t, a, `UPDATE deploys SET status = 'no_go' WHERE number = 2`)
 	exec(t, a, `UPDATE project_deletions SET status = 'no_go', removing_at = CURRENT_TIMESTAMP, error = 'stopped at volumes: x'`)
 	is(t, post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil), 409, `{"error":"shop is being deleted"}`)
 	w = v1(h, "DELETE", "/projects/shop", personal, `{"confirm":"shop"}`, nil)

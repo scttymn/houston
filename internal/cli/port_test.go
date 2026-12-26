@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// houston port / port open / port close: Settings › Security
-// (docs/plans/security-fixes.md, H3).
 func TestPortShow(t *testing.T) {
 	answer := `{"open":true,"address":"0.0.0.0","saved":"open"}`
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){"/api/v1/port": func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answer) }})

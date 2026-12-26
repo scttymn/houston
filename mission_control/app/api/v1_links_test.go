@@ -26,8 +26,6 @@ x-houston:
   domains: [shop.example.com]
 `
 
-// repo is a git that can read a repo: ls-remote shows main, a clone's
-// checkout of the compose file writes compose into it.
 func repo(t *testing.T, a *app.App, compose string, access bool) {
 	t.Helper()
 	a.Git = gitremote.Git{KnownHosts: "/data/known_hosts", TempDir: t.TempDir(), Run: func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
@@ -48,8 +46,6 @@ func repo(t *testing.T, a *app.App, compose string, access bool) {
 	}}
 }
 
-// Add project: a deploy key for the repo, access checked, the compose file
-// read, then the project saved from it and linked.
 func TestV1AddProject(t *testing.T) {
 	a, _ := remote(t)
 	repo(t, a, shopCompose, false)
@@ -97,7 +93,6 @@ func TestV1AddProject(t *testing.T) {
 	}
 	is(t, v1(h, "POST", path("read"), personal, "", nil), 404, `{"error":"no link `+strconv.Itoa(id)+` (drafts last a day)"}`)
 
-	// A compose file with problems: they're what the read answers.
 	w = v1(h, "POST", "/links", personal, `{"repo_url":"git@github.com:scttymn/other.git"}`, nil)
 	other := int(answer(t, w)["id"].(float64))
 	repo(t, a, "name: Bad Name\n", true)
@@ -107,15 +102,12 @@ func TestV1AddProject(t *testing.T) {
 		t.Errorf("problems %v", got)
 	}
 
-	// Another repo can't link a project that's linked.
 	repo(t, a, shopCompose, true)
 	h = a.Handler()
 	v1(h, "POST", "/links/"+strconv.Itoa(other)+"/read", personal, "", nil)
 	is(t, v1(h, "POST", "/links/"+strconv.Itoa(other)+"/save", personal, "", nil), 422, `{"error":"shop is already linked to git@github.com:scttymn/shop.git"}`)
 }
 
-// Relink: the repo's new address, read with the same key, naming the
-// same project.
 func TestV1MoveRepo(t *testing.T) {
 	a, _ := remote(t)
 	exec(t, a, `UPDATE projects SET repo_url = 'git@github.com:scttymn/shop.git', compose_path = 'compose.yml', branch = 'main'`)

@@ -22,10 +22,6 @@ func TestDevProduction_RunsCompose(t *testing.T) {
 		if code != 5 {
 			t.Errorf("exit = %d, want compose's 5 (stderr: %s)", code, stderr)
 		}
-		// Its own project, so its own volumes: dev's were made by the dev
-		// stage (often root), and a production image running as a user
-		// can't write them. A fresh volume is seeded from the image, with
-		// the image's ownership, as on the server.
 		want := []string{"compose", "-p", "phoenixapp-production", "--project-directory", dir, "-f", path,
 			"-f", filepath.Join(dir, ".houston", "compose.production.yml"), "up", "--build"}
 		if len(d.runs) != 1 || !reflect.DeepEqual(d.runs[0], want) {
@@ -45,8 +41,6 @@ func TestDevProduction_RunsCompose(t *testing.T) {
 			t.Errorf("exit = %d, stderr = %s", code, stderr)
 		}
 	})
-	// Generic (docs/plans/init-generic.md): an optional variable left blank
-	// may be what the production image needs (a key dev falls back without).
 	t.Run("blank optional variables note", func(t *testing.T) {
 		app := "name: demo\nservices:\n  app:\n    build: .\n    ports: [\"3000:3000\"]\n    environment:\n      APP_KEY: ${APP_KEY:-}\n      MODE: ${MODE:-dev}\n      TOKEN: ${TOKEN}\nx-houston:\n  health: /up\n  app_port: 80\n"
 		_, path := newProject(t, app, map[string]string{".env": "APP_KEY=\nTOKEN=t\n"})
@@ -74,8 +68,6 @@ func TestDevProduction_RunsCompose(t *testing.T) {
 	})
 }
 
-// Guard, not TDD: these already fail as unknown flags before --production
-// exists; they keep it from leaking onto other commands.
 func TestCLI_ProductionOnlyOnDev(t *testing.T) {
 	_, path := newProject(t, phoenixWithConsole, nil)
 	for _, cmd := range []string{"test", "console", "logs", "init"} {

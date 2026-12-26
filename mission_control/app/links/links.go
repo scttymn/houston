@@ -21,22 +21,17 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// draftCookie holds the draft's id while the page steps through its
-// forms; opening the page again, Cancel and Save all end it.
 const draftCookie = "repo_link"
 
-// Controller is Add project's.
 type Controller struct {
 	DB     *db.DB
 	Signer sign.Signer
 	Git    gitremote.Git
 	Live   *live.Hub
 	Refs   models.RefReader
-	// Board is the flight board's live stream.
-	Board string
+	Board  string
 }
 
-// draft is the draft the cookie names, if it's still there.
 func (c Controller) draft(r *http.Request) *models.RepoLink {
 	id, ok := web.SignedCookie(r, c.Signer, draftCookie)
 	if !ok {
@@ -54,8 +49,6 @@ func (c Controller) keep(w http.ResponseWriter, r *http.Request, l models.RepoLi
 	web.SetCookie(w, r, draftCookie, c.Signer.Sign(draftCookie, strconv.FormatInt(l.ID, 10)), 24*time.Hour)
 }
 
-// discard ends the draft: destroyed, not just forgotten (it holds a
-// private key).
 func (c Controller) discard(w http.ResponseWriter, r *http.Request) error {
 	if l := c.draft(r); l != nil {
 		if err := models.New(c.DB.Write).DeleteLink(r.Context(), l.ID); err != nil {
@@ -66,7 +59,6 @@ func (c Controller) discard(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// page is Add project for the draft l (nil: none yet).
 func (c Controller) page(r *http.Request, l *models.RepoLink) (Page, error) {
 	ctx := r.Context()
 	q := models.New(c.DB.Read)
@@ -89,8 +81,6 @@ func (c Controller) page(r *http.Request, l *models.RepoLink) (Page, error) {
 	return pg, nil
 }
 
-// New is GET /link: always empty, a draft from an earlier visit isn't
-// carried over.
 func (c Controller) New(w http.ResponseWriter, r *http.Request) error {
 	if err := c.discard(w, r); err != nil {
 		return err
@@ -102,8 +92,6 @@ func (c Controller) New(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, NewPage(pg))
 }
 
-// Access is POST /link/access {repo_url}: a draft with a deploy key for
-// the repo, and whether Houston can read it yet.
 func (c Controller) Access(w http.ResponseWriter, r *http.Request) error {
 	url := strings.TrimSpace(r.PostFormValue("repo_url"))
 	if problem := models.RepoURLProblem(url); problem != "" {
@@ -136,8 +124,6 @@ func (c Controller) Access(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, NewPage(pg))
 }
 
-// Read is POST /link/read {branch, compose_path}: the compose file read at
-// the branch, what Houston found shown.
 func (c Controller) Read(w http.ResponseWriter, r *http.Request) error {
 	l := c.draft(r)
 	if l == nil {
@@ -179,8 +165,6 @@ func (c Controller) Read(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, status, NewPage(pg))
 }
 
-// Create is POST /link: Save, or Deploy (save, then deploy the head the
-// deploy rule matches).
 func (c Controller) Create(w http.ResponseWriter, r *http.Request) error {
 	l := c.draft(r)
 	if l == nil {
@@ -230,7 +214,6 @@ func (c Controller) Create(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// Cancel is DELETE /link: the draft ended, back to the board. Idempotent.
 func (c Controller) Cancel(w http.ResponseWriter, r *http.Request) error {
 	if err := c.discard(w, r); err != nil {
 		return err

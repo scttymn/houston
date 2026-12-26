@@ -14,8 +14,6 @@ import (
 	"github.com/scttymn/houston/mission_control/config"
 )
 
-// A task reads what the server does, its encrypted columns too: the
-// installer asks `task port` on a server whose Cloudflare token is saved.
 func TestTaskReadsEncrypted(t *testing.T) {
 	ctx := context.Background()
 	key := crypt.NewKey()

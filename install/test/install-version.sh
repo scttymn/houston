@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-# Installing a released version (docs/plans/releases.md, rows 4-6), in a
-# Debian container: install.sh loaded as a library (HOUSTON_INSTALL_LIB=1)
-# against a fake GitHub (release JSON and assets, logging every request's
-# Authorization header), with docker stubbed. Nothing here needs the network.
-#   - neither HOUSTON_VERSION nor HOUSTON_SOURCE: the latest release; no
-#     latest release to be found stops before anything changes
-#   - both, a malformed version and an unknown one are refused before
-#     anything changes
-#   - a release's CLI is installed, checked against SHA256SUMS
-#   - the token is sent when given, and nothing when not (a public repo)
-#   - a checksum mismatch stops the install, and the old CLI stays
-#   - the images are pulled by the digests in the release's IMAGES, checked
-#     against SHA256SUMS; an IMAGES that doesn't match, or names other
-#     images, stops the install before anything is pulled; a release from
-#     before IMAGES is pulled by tag
-#   - the token reaches docker login only on stdin, and is logged out after;
-#     without one, no login at all
-#
-#   install/test/install-version.sh
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -29,9 +10,6 @@ failures=0
 ok() { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 
-# The fake GitHub: /repos/scttymn/houston/releases/tags/<tag> for v0.1.0
-# (also the latest) and v0.0.9 (from before IMAGES), and their assets by id.
-# Compact JSON, as the real API sends.
 mkdir -p /fake/assets
 printf 'houston v0.1.0 linux amd64\n' > /fake/assets/houston-linux-amd64
 printf '#!/bin/sh\necho installer\n' > /fake/assets/install.sh
@@ -68,23 +46,18 @@ http.server.HTTPServer(("127.0.0.1", PORT), H).serve_forever()
 PY
 python3 /fake/server.py 8765 & sleep 1
 
-# docker is a stub that logs its arguments, and what it reads on stdin for
-# a login (the CLI step also pulls Kamal's image).
-mkdir -p /stub && cat > /stub/docker <<'SH' && chmod 755 /stub/docker
-#!/bin/sh
+mkdir -p /stub && { printf '#!/bin/sh\n'; cat <<'SH'; } > /stub/docker && chmod 755 /stub/docker
 echo "docker $*" >> /fake/docker.log
 [ "$1" = login ] && echo "stdin: $(cat)" >> /fake/docker.log
-# KILL_ON_PULL: the install is interrupted (TERM) while pulling.
 [ "$1" = pull ] && [ -n "${KILL_ON_PULL:-}" ] && kill -TERM "$PPID" && sleep 1
 exit 0
 SH
 export PATH="/stub:$PATH"
 
-# lib <env...> -- <commands>: install.sh's functions in a fresh subshell.
 lib() { env HOUSTON_INSTALL_LIB=1 HOUSTON_GITHUB_API=http://127.0.0.1:8765 "$@" sh -c '. /install/install.sh; arch=amd64; '"$LIB_CMD"; }
 
 echo "== refusals, before anything changes"
-refused() { # refused <want> <env...>
+refused() {
   local want=$1; shift
   out=$(LIB_CMD='check_release; echo "not refused"' lib "$@" 2>&1); code=$?
   [ "$code" = 1 ] && printf '%s' "$out" | grep -qF "$want" && ok "exit 1: $(printf '%s' "$out" | tail -1)" || bad "wanted \"$want\", got exit $code: $out"
@@ -145,7 +118,7 @@ out=$(LIB_CMD='check_release && fetch_images' lib HOUSTON_VERSION=v0.1.0 HOUSTON
 [ "$code" != 0 ] && [ "$(tail -1 /fake/docker.log)" = "docker logout ghcr.io" ] && ok "a TERM mid-pull logs out (exit $code)" || bad "exit $code: $(cat /fake/docker.log)"
 
 echo "== an IMAGES that doesn't check out stops the install before anything is pulled"
-refused_images() { # refused_images <want>
+refused_images() {
   : > /fake/docker.log
   out=$(LIB_CMD='check_release && fetch_images; echo "not refused"' lib HOUSTON_VERSION=v0.1.0 HOUSTON_SOURCE= 2>&1); code=$?
   [ "$code" = 1 ] && printf '%s' "$out" | grep -qF "$1" && ! grep -q "docker pull" /fake/docker.log &&

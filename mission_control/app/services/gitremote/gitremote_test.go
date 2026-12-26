@@ -9,7 +9,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// fake answers git's commands by their verb, and keeps what each saw.
 type fake struct {
 	answers map[string]dockercmd.Result
 	seen    [][]string
@@ -40,8 +39,6 @@ func git(f *fake, t *testing.T) Git {
 	return Git{Run: f.run, KnownHosts: "/data/known_hosts", TempDir: t.TempDir()}
 }
 
-// Refs: every branch and tag, the key only in a file of its own, gone
-// after; ssh never asks, and accepts only a host it knows or a new one.
 func TestRefs(t *testing.T) {
 	f := &fake{answers: map[string]dockercmd.Result{"ls-remote": {OK: true, Output: strings.Repeat("a", 40) + "\trefs/heads/main\n" +
 		strings.Repeat("b", 40) + "\trefs/tags/v1\n" + strings.Repeat("c", 40) + "\trefs/tags/v1^{}\nnot a line\n"}}}
@@ -66,7 +63,6 @@ func TestRefs(t *testing.T) {
 	}
 }
 
-// git's no, in one line, with what to do about the usual ones.
 func TestExplain(t *testing.T) {
 	g := Git{KnownHosts: "/data/known_hosts"}
 	for out, want := range map[string]string{
@@ -85,7 +81,6 @@ func TestExplain(t *testing.T) {
 	}
 }
 
-// Check: can Houston read the repo, and does it have the branch?
 func TestCheck(t *testing.T) {
 	f := &fake{answers: map[string]dockercmd.Result{"ls-remote": {OK: true, Output: strings.Repeat("a", 40) + "\trefs/heads/main\n"}}}
 	if ok, msg := git(f, t).Check(context.Background(), link); !ok || msg != "Houston can read the repo" {
@@ -102,7 +97,6 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// Commit: the repo still has it, or why not.
 func TestCommit(t *testing.T) {
 	sha := strings.Repeat("d", 40)
 	f := &fake{answers: map[string]dockercmd.Result{"rev-parse": {OK: true, Output: sha + "\n"}}}

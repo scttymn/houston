@@ -8,25 +8,21 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/appstats"
 )
 
-// StatePill is a status as the design's pill: a dot and the word, on its
-// colour.
 templ StatePill(status string) {
 	<span class={ "mono state state-pill state--" + Dasherize(status) }><span class="state-pill__dot"></span>{ StateLabel(status) }</span>
 }
 
-// Row is a project as the board shows it.
 type Row struct {
 	Project     models.Project
-	Status      string // its latest deploy's, or standby
+	Status      string
 	Latest      *models.Deploy
 	Running     *models.Deploy
-	Backup      *models.BackupRun // its last good one
+	Backup      *models.BackupRun
 	FailedBackup, Deleting bool
 	Hostnames   []string
 	Stats       *appstats.Reading
 }
 
-// runningSha is what's serving, and what's next or what rule deploys.
 templ runningSha(row Row) {
 	<span class="mono">
 		if row.Running != nil {
@@ -45,7 +41,6 @@ templ runningSha(row Row) {
 	}
 }
 
-// domains are a project's hostnames, each with its DNS state.
 templ domains(row Row) {
 	for _, host := range row.Hostnames {
 		{{ state := row.Project.DomainStates.V[host] }}
@@ -59,7 +54,6 @@ templ domains(row Row) {
 	}
 }
 
-// lastDeploy is a project's latest deploy, in words.
 templ lastDeploy(row Row, now time.Time) {
 	if d := row.Latest; d == nil {
 		<span>Never deployed</span><small>Deploy on its page, or run houston deploy</small>
@@ -88,7 +82,6 @@ templ lastDeploy(row Row, now time.Time) {
 	}
 }
 
-// lastBackup is a project's last good backup.
 templ lastBackup(b *models.BackupRun, zone *time.Location) {
 	if b != nil {
 		<span>{ ShortTime(b.FinishedAt.Time.In(zone)) }</span>
@@ -98,8 +91,6 @@ templ lastBackup(b *models.BackupRun, zone *time.Location) {
 	}
 }
 
-// Resources are an app's CPU, memory and disk, read while the board is
-// open: tick gauges against each limit, or the host's without one.
 templ Resources(stats *appstats.Reading, now time.Time) {
 	if s := stats; s != nil {
 		{{ cpu, cpuOK := s.CPUPercent() }}
@@ -116,8 +107,6 @@ templ Resources(stats *appstats.Reading, now time.Time) {
 	}
 }
 
-// usage is one figure: its label, ten ticks lit up to the share used, the
-// percentage, and the amount used.
 templ usage(kind, label, amount, limit string, percent float64, ok, ofHost bool) {
 	<span class={ "usage", "usage--" + kind, templ.KV("usage--near", ok && percent >= near) } title={ UsageTitle(label, amount, limit, percent, ok, ofHost) }>
 		<span class="mono usage__label">{ label }</span>

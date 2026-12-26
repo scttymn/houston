@@ -16,16 +16,9 @@ import (
 	"github.com/scttymn/houston/internal/mission"
 )
 
-// restore is a claimed restore (docs/plans/restore.md, Batch 6): the
-// snapshot's commit, and its data put back into data generation g+1 beside
-// g, which keeps serving until Kamal switches traffic. Until the switch, a
-// failure removes g+1 and leaves g as it was. After it, Mission Control makes
-// g+1 the project's generation, and only then is g removed.
 func (r *run) restore() int {
 	claim := r.report.deploy
 	if r.generation < 2 || claim.PreviousGeneration != r.generation-1 {
-		// A claim from a Mission Control that doesn't know generations, or one
-		// that doesn't add up: never build over, or clean up, the wrong one.
 		return r.noGo(fmt.Sprintf("the restore's generations don't add up (from %d to %d); nothing was touched", claim.PreviousGeneration, r.generation))
 	}
 	switch serving, known := routed(r.d.Docker, r.p.Name); {
@@ -50,8 +43,6 @@ func (r *run) restore() int {
 		}
 	}
 
-	// The commit's image is usually still in Houston's registry; a pruned
-	// one is built again from the commit.
 	r.report.step("Image")
 	if code, err := r.d.Docker.Stream(r.ctx, r.dir, nil, r.report, "pull", r.image); err != nil || code != 0 {
 		if r.ctx.Err() != nil {
@@ -68,7 +59,6 @@ func (r *run) restore() int {
 		if code, err := r.kamal("accessory", "boot", "all", "--version", r.sha); err != nil || code != 0 {
 			return r.restoreFailed(fmt.Sprintf("the accessories didn't boot (exit %d%s)", code, errText(err)))
 		}
-		// Left from a restore that died: booted with another config.
 		if msg := r.rebootChangedAccessories(); msg != "" {
 			return r.restoreFailed(msg)
 		}
@@ -80,14 +70,11 @@ func (r *run) restore() int {
 	}
 	r.report.logf("ok  data restored into generation %d\n", r.generation)
 
-	// The version that's serving, as it is just before the switch: the way
-	// back if the restore was the wrong one.
 	r.report.step("Safety snapshot")
 	s, err := r.await(r.d.Mission.Snapshot, r.d.Mission.SnapshotStatus, "the safety snapshot")
 	if err != nil {
 		return r.restoreAwaitFailed("its safety snapshot", err)
 	}
-	// Generation g goes after the switch only if this snapshot holds it.
 	safe := s.Status == "go"
 	if safe {
 		r.logSnapshot(s)
@@ -98,8 +85,6 @@ func (r *run) restore() int {
 	r.report.step("Switch")
 	code, err := r.kamalDeploy()
 	if err != nil || code != 0 {
-		// Whatever the exit, the switch happened only if kamal-proxy routes
-		// to g+1. Kamal's container goes first: a killed docker CLI leaves it.
 		r.removeKamal()
 		switch next, known := r.routedToNext(); {
 		case !known:
@@ -121,11 +106,6 @@ func (r *run) restore() int {
 	return r.finishRestore("go", "")
 }
 
-// routedToNext settles whether kamal-proxy routes to g+1 after a switch
-// that didn't finish cleanly. A killed Kamal doesn't cancel the proxy's own
-// deploy, which may still switch once g+1's app passes its health check: so
-// g+1's app is stopped (it can't pass any more), and the proxy read again.
-// If it switched in between, the app is started again: it's serving.
 func (r *run) routedToNext() (next, known bool) {
 	serving, known := routed(r.d.Docker, r.p.Name)
 	if !known || serving.generation == r.generation {
@@ -141,7 +121,6 @@ func (r *run) routedToNext() (next, known bool) {
 		r.d.Docker.Output(append([]string{"stop"}, apps...)...)
 	}
 	serving, known = routed(r.d.Docker, r.p.Name)
-	// Switched in between, or can't say now (it may have): start it again.
 	if (!known || serving.generation == r.generation) && len(apps) > 0 {
 		r.d.Docker.Output(append([]string{"start"}, apps...)...)
 		r.report.logf("kamal-proxy switched to generation %d while Houston checked, or can't say; its app is started again.\n", r.generation)
@@ -149,9 +128,6 @@ func (r *run) routedToNext() (next, known bool) {
 	return known && serving.generation == r.generation, known
 }
 
-// warnUnsaved says which of this commit's accessories keep data no backup
-// holds (Houston backs up the app's volumes and Postgres): in g+1 they
-// start empty, and g's copies are kept.
 func (r *run) warnUnsaved() {
 	postgres := map[string]bool{}
 	for _, db := range mission.RequestFor(r.p).Databases {
@@ -175,11 +151,6 @@ func (r *run) warnUnsaved() {
 	}
 }
 
-// switched is past the switch: Mission Control is told (the Clean up step,
-// which makes g+1 the project's generation and applies the restore's
-// compose.yml, kept since its check sync), then, if clean, g is removed.
-// g goes only once that report is confirmed: before it, the next deploy
-// would boot g.
 func (r *run) switched(clean bool) {
 	previous := r.report.deploy.PreviousGeneration
 	if !r.report.stepConfirmed("Clean up") {
@@ -191,8 +162,6 @@ func (r *run) switched(clean bool) {
 	}
 }
 
-// finishRestore finishes past the switch: the restore is serving, so only a
-// takeover stops the report, which is retried as the Clean up step was.
 func (r *run) finishRestore(status, msg string) int {
 	if errors.Is(context.Cause(r.ctx), errTakenOver) {
 		return r.stop()
@@ -221,7 +190,6 @@ func (r *run) restoreAwaitFailed(what string, err error) int {
 	return r.restoreFailed(fmt.Sprintf("restore failed at %s: %v; the old version keeps serving", what, err))
 }
 
-// restoreFailed ends a restore before the switch: g+1 goes, g stays.
 func (r *run) restoreFailed(msg string) int {
 	if r.ctx.Err() != nil {
 		return r.restoreStopped()
@@ -230,9 +198,6 @@ func (r *run) restoreFailed(msg string) int {
 	return r.noGo(msg)
 }
 
-// restoreStopped ends a restore whose context ended. A taken-over restore
-// is someone else's, g+1 included. Otherwise Kamal's container goes first
-// (cancelling only killed the docker CLI), then g+1.
 func (r *run) restoreStopped() int {
 	if !errors.Is(context.Cause(r.ctx), errTakenOver) {
 		r.removeKamal()
@@ -243,8 +208,6 @@ func (r *run) restoreStopped() int {
 
 func (r *run) removeKamal() { r.d.Docker.Output("rm", "-f", "houston-kamal-"+r.p.Name) }
 
-// dropNext removes g+1, unless kamal-proxy routes to it (or can't say).
-// Nothing in g+1 is only there: it's a snapshot's data, or empty.
 func (r *run) dropNext() {
 	if next, known := r.routedToNext(); !known || next {
 		r.report.logf("kamal-proxy routes to generation %d, or can't say; both data generations are kept. Check which one serves before restoring or deploying again.\n", r.generation)
@@ -261,9 +224,6 @@ func (r *run) dropNext() {
 	r.removeVolumes(volumes, true)
 }
 
-// removePrevious removes g after the switch, but only what a snapshot
-// holds: its accessories' containers, its app volumes, and its Postgres
-// containers' volumes. Any other g volume is kept, and logged.
 func (r *run) removePrevious() {
 	claim := r.report.deploy
 	r.report.logf("Removing generation %d.\n", claim.PreviousGeneration)
@@ -284,7 +244,6 @@ func (r *run) removePrevious() {
 				r.report.logf("kept %s: no backup holds it; remove it by hand when you're sure\n", v)
 			}
 		}
-		// Only what's there (a volume the serving config named may never have been made).
 		volumes = slices.DeleteFunc(volumes, func(v string) bool { return !slices.Contains(all, v) })
 	}
 	r.removeVolumes(volumes, false)
@@ -299,8 +258,6 @@ func (r *run) removeContainers(containers []string) {
 	}
 }
 
-// volumesWith lists the volumes whose names begin with prefix (docker's
-// name filter matches anywhere in the name).
 func (r *run) volumesWith(prefix string) ([]string, error) {
 	out, err := r.d.Docker.Output("volume", "ls", "-q", "--filter", "name="+prefix)
 	if err != nil {
@@ -315,10 +272,6 @@ func (r *run) volumesWith(prefix string) ([]string, error) {
 	return volumes, nil
 }
 
-// removeVolumes removes the containers holding each volume (Kamal keeps old
-// app versions, which pin them; all of them for g+1, only stopped ones for
-// g), empties it (a volume placed on a storage location keeps its data
-// there otherwise), and removes it. Best effort: what's left is logged.
 func (r *run) removeVolumes(volumes []string, running bool) {
 	var free []string
 	for _, v := range volumes {
@@ -330,8 +283,6 @@ func (r *run) removeVolumes(volumes []string, running bool) {
 		if ids := strings.Fields(string(held)); len(ids) > 0 {
 			r.d.Docker.Output(append([]string{"rm", "-f"}, ids...)...)
 		}
-		// Anything still holding it (a console someone opened) keeps it:
-		// emptying goes around docker volume rm's own in-use check.
 		if still, err := r.d.Docker.Output("ps", "-aq", "--filter", "volume="+v); err != nil || strings.TrimSpace(string(still)) != "" {
 			r.report.logf("kept %s: in use (%s); remove it by hand\n", v, strings.Join(strings.Fields(string(still)), ", "))
 			continue
@@ -350,21 +301,14 @@ func (r *run) removeVolumes(volumes []string, running bool) {
 	}
 }
 
-// stepConfirmed reports step and says whether Mission Control took it.
 func (r *reporter) stepConfirmed(step string) bool {
 	return r.confirmed(mission.Progress{Step: step})
 }
 
-// confirmed sends p until Mission Control takes it, retryEvery apart, for
-// as long as the fence allows (after that, the deploy may be taken over).
-// A final status closes the reporter, as finish does.
 func (r *reporter) confirmed(p mission.Progress) bool {
 	return r.confirmedUntil(p, r.fenceAfter)
 }
 
-// confirmedUntil is confirmed with a given retry window. A GO after the
-// switch uses StaleAfter. Reports use the caller's context, which a fence
-// or deadline does not cancel, so the retry can still get through.
 func (r *reporter) confirmedUntil(p mission.Progress, window time.Duration) bool {
 	if p.Status != "" {
 		defer func() {
@@ -379,7 +323,7 @@ func (r *reporter) confirmedUntil(p mission.Progress, window time.Duration) bool
 			return true
 		}
 		if r.isClosed() || time.Now().After(until) {
-			return false // taken over, or Mission Control is gone
+			return false
 		}
 		select {
 		case <-r.ctx.Done():

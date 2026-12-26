@@ -10,8 +10,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app"
 )
 
-// withStorage is shop synced, with backup storage set up (nas, the
-// default) and a GO deploy: something to snapshot.
 func withStorage(t *testing.T) (*app.App, http.Handler) {
 	t.Helper()
 	a, h := synced(t)
@@ -33,8 +31,6 @@ func pendingJobs(t *testing.T, a *app.App) int {
 	return len(pending)
 }
 
-// A deploy asks for its snapshot while it's in flight: one per deploy, its
-// job queued once; it can ask where it stands.
 func TestSnapshots(t *testing.T) {
 	a, h := withStorage(t)
 	id := deploy(t, a, "shop", 2, "deploy", "in_flight", 1, sha1, "tok", 0)
@@ -53,13 +49,11 @@ func TestSnapshots(t *testing.T) {
 		t.Errorf("GET %v", got)
 	}
 
-	// Running and heard from: running.
 	exec(t, a, `UPDATE backup_runs SET status = 'running', heartbeat_at = ?`, time.Now())
 	if got := answer(t, ask(h, "GET", id, "snapshot", "tok")); got["status"] != "running" || got["error"] != nil {
 		t.Errorf("running %v", got)
 	}
 
-	// Silent while running: shown as the NO-GO it will be.
 	exec(t, a, `UPDATE backup_runs SET status = 'running', heartbeat_at = ?`, time.Date(2026, 9, 30, 8, 0, 0, 0, time.UTC))
 	if got := answer(t, ask(h, "GET", id, "snapshot", "tok")); got["status"] != "no_go" ||
 		got["error"] != "Mission Control stopped during the backup (no word since 2026-09-30T08:00:00Z)" {
@@ -71,15 +65,12 @@ func TestSnapshots(t *testing.T) {
 	exec(t, a, `UPDATE deploys SET status = 'no_go' WHERE id = ?`, id)
 	is(t, ask(h, "POST", id, "snapshot", "tok"), 409, `{"error":"deploy #2 is no longer in flight"}`)
 
-	// A restore's is its safety snapshot.
 	restore := deploy(t, a, "shop", 3, "restore", "in_flight", 2, sha1, "rt", 0)
 	if got := answer(t, ask(h, "POST", restore, "snapshot", "rt")); got["reason"] != "restore" || got["kind"] != "deploy" {
 		t.Errorf("a restore's %v", got)
 	}
 }
 
-// Before anything served there's nothing to hold (skipped, 200); without
-// backup storage, a snapshot can't be taken.
 func TestSnapshotsRefuse(t *testing.T) {
 	a, h := synced(t)
 	id := deploy(t, a, "shop", 1, "deploy", "in_flight", 1, sha1, "tok", 0)
@@ -89,7 +80,6 @@ func TestSnapshotsRefuse(t *testing.T) {
 	exec(t, a, `INSERT INTO storage_locations (id, name, kind, is_default) VALUES (1, 'nas', 'nfs', TRUE)`)
 	is(t, ask(h, "POST", id, "snapshot", "tok"), 422, `{"error":"no backup storage yet (finish setup's storage step)"}`)
 
-	// A project's own location, once set up, before the default.
 	exec(t, a, `UPDATE storage_locations SET acknowledged_at = ?`, time.Now())
 	exec(t, a, `INSERT INTO storage_locations (id, name, kind, acknowledged_at) VALUES (2, 'offsite', 's3', ?)`, time.Now())
 	exec(t, a, `UPDATE projects SET backup_location_id = 2`)
@@ -101,7 +91,6 @@ func TestSnapshotsRefuse(t *testing.T) {
 	}
 }
 
-// A restore asks for its data, from its snapshot's location, once.
 func TestRestoreData(t *testing.T) {
 	a, h := withStorage(t)
 	restore := deploy(t, a, "shop", 2, "restore", "in_flight", 2, sha1, "rt", 0)

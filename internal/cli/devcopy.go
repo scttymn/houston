@@ -10,15 +10,8 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// devCopyImage copies a volume's files (busybox, pinned by digest).
 const devCopyImage = "busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
 
-// copyMainData gives a branch instance its own copy of the main instance's
-// named volumes on its first run (docs/plans/dev-localhost.md): none of the
-// branch's volumes exist yet, or fresh asks to replace them. Main's running
-// containers are paused while it copies, so the copy is what a sudden stop
-// would leave, which Postgres and SQLite (and other databases) recover from.
-// They're unpaused whatever happens.
 func copyMainData(d docker.Runner, p *project.Project, n devNames, fresh bool, stderr io.Writer) error {
 	names := make([]string, 0, len(p.Compose.Volumes))
 	for name := range p.Compose.Volumes {
@@ -80,7 +73,6 @@ func copyMainData(d docker.Runner, p *project.Project, n devNames, fresh bool, s
 	}
 	for _, name := range from {
 		src, dst := n.Main+"_"+name, n.Project+"_"+name
-		// Compose's own labels, so compose takes the volume as its own.
 		if _, err := d.Output("volume", "create", "--label", "com.docker.compose.project="+n.Project, "--label", "com.docker.compose.volume="+name, dst); err != nil {
 			undo()
 			return fmt.Errorf("couldn't create %s: %v", dst, err)
@@ -94,13 +86,11 @@ func copyMainData(d docker.Runner, p *project.Project, n devNames, fresh bool, s
 	return nil
 }
 
-// running is the ids of a Compose project's running containers.
 func running(d docker.Runner, project string) []string {
 	out, _ := d.Output("ps", "-q", "--filter", "label=com.docker.compose.project="+project)
 	return strings.Fields(string(out))
 }
 
-// usageError is a refusal about how houston was asked (exit 2).
 type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }

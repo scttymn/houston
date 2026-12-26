@@ -6,19 +6,14 @@ import (
 	"strings"
 )
 
-// A use is one ${VAR} or $VAR occurrence in the file.
 type use struct {
 	name       string
 	path       string
-	required   bool   // no default, or :? / ?
-	hasDefault bool   // :- or -
-	def        string // the default text, when hasDefault
+	required   bool
+	hasDefault bool
+	def        string
 }
 
-// collectVariables finds every variable the file references outside
-// x-houston, classifies each by its uses, and checks <SERVICE>_HOST uses.
-// compose-go's ExtractVariables merges uses and can't tell ${V} from ${V:-},
-// so this scans the same syntax itself.
 func collectVariables(raw map[string]any, hosts map[string]string, ps *problems) []Variable {
 	var uses []use
 	for _, k := range sortedKeys(raw) {
@@ -68,9 +63,6 @@ func walk(v any, path string, uses *[]use) {
 	}
 }
 
-// scan reads compose's interpolation syntax: $$ (escaped), $NAME, and
-// ${NAME}, ${NAME:?msg}, ${NAME?msg}, ${NAME:-default}, ${NAME-default},
-// ${NAME:+alt}, ${NAME+alt}, with variables nested inside defaults.
 func scan(s, path string, uses *[]use) {
 	for i := 0; i < len(s); i++ {
 		if s[i] != '$' || i+1 >= len(s) {
@@ -82,7 +74,7 @@ func scan(s, path string, uses *[]use) {
 		case next == '{':
 			end := closingBrace(s, i+1)
 			if end < 0 {
-				return // unterminated; compose reports it when interpolating
+				return
 			}
 			scanBraced(s[i+2:end], path, uses)
 			i = end
@@ -113,17 +105,15 @@ func scanBraced(inner, path string, uses *[]use) {
 	case ":-", "-":
 		u.hasDefault, u.def = true, tail
 	case ":+", "+":
-		// the alternative is used only when NAME is set: optional
 	default:
 		return
 	}
 	*uses = append(*uses, u)
 	if !u.required {
-		scan(tail, path, uses) // variables inside the default or alternative, as compose-go reads them
+		scan(tail, path, uses)
 	}
 }
 
-// splitOperator splits ":-default" into ":-" and "default".
 func splitOperator(rest string) (op, tail string) {
 	for _, candidate := range []string{":?", ":-", ":+", "?", "-", "+"} {
 		if strings.HasPrefix(rest, candidate) {

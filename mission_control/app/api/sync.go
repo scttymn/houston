@@ -15,11 +15,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// syncBody is a sync's limit: room for a 512 KB maintenance page after JSON
-// escapes its < > & to six bytes each, plus the rest.
 const syncBody = 4 << 20
 
-// syncAnswer is what a sync that goes on answers.
 type syncAnswer struct {
 	Project    string                        `json:"project"`
 	Host       string                        `json:"host"`
@@ -28,17 +25,6 @@ type syncAnswer struct {
 	Generation int64                         `json:"generation"`
 }
 
-// Sync is POST /api/projects/sync: houston deploy sends what it read from
-// compose.yml. The project is saved first, so the admin can fill in
-// missing secrets even when the answer is HOLD; DNS is pointed on every
-// sync, so a retry after a Cloudflare failure finishes the job.
-//
-// A restore's sync (restore_deploy, with its token in
-// X-Houston-Deploy-Token) only checks: its snapshot's compose.yml is valid
-// and its required secrets have values. It's kept with the restore, which
-// applies it at its switch; nothing is stored on the project now. Either
-// way, serving_generation catches the project up after a restore that
-// switched but never said so.
 func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, syncBody)
 	if err != nil {
@@ -67,9 +53,6 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 		} else if deleting {
 			return web.Status(http.StatusConflict, fmt.Errorf("%s is being deleted", existing.Name))
 		}
-		// A restore owns the project's config until it's done: its safety
-		// snapshot and its cleanup read it. One gone silent doesn't: a hand
-		// houston deploy (which syncs first) is how it's taken over.
 		restoring, err := q.RestoreHolding(ctx, models.RestoreHoldingParams{ProjectID: existing.ID, Since: now.Add(-models.StaleAfter)})
 		if err == nil {
 			return web.Status(http.StatusConflict, fmt.Errorf("restore #%d is %s; wait for it", restoring.Number, restoring.StatusWords()))
@@ -123,12 +106,10 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	c.pushMaintenanceRoutes(ctx, inst, project)
-	c.Live.Refresh(FlightBoard, "") // saved, held or not
+	c.Live.Refresh(FlightBoard, "")
 	if missing, err := c.missingSecrets(ctx, project.ID, s.Variables); err != nil || len(missing) > 0 {
 		return hold(w, missing, err)
 	}
-	// Only a sync that goes on to deploy makes volumes: until then (a HOLD,
-	// say) where they live can still be chosen.
 	if err := c.placement().Place(ctx, project, project.DataGeneration, project.Volumes.V); errors.As(err, &refused) {
 		return web.Status(http.StatusUnprocessableEntity, refused)
 	} else if err != nil {
@@ -137,9 +118,6 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, syncAnswer{Project: project.Name, Host: project.Host(inst.BaseDomain), DNS: dns, Domains: domains, Generation: project.DataGeneration})
 }
 
-// claimMatches checks a runner's sync against the deploy it claimed: the
-// token must own it, it must still be in flight, and the repo's compose.yml
-// must name that deploy's project, so one repo can't sync as another project.
 func (c Controller) claimMatches(ctx context.Context, q *models.Queries, s models.Sync, token string) error {
 	claimed, err := q.DeployByID(ctx, *s.ClaimedDeploy)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -168,8 +146,6 @@ func (c Controller) claimMatches(ctx context.Context, q *models.Queries, s model
 	return nil
 }
 
-// check is a restore's sync: its compose.yml kept with it, the project
-// left as it is.
 func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync, body Body, token string) error {
 	ctx, now := r.Context(), time.Now()
 	q := models.New(c.DB.Read)
@@ -208,7 +184,6 @@ func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync,
 	if err != nil {
 		return err
 	}
-	// Ownership was checked above; "still in flight" is checked in the write.
 	n, err := models.New(c.DB.Write).KeepRestoreSync(ctx, models.KeepRestoreSyncParams{SyncPayload: sql.NullString{String: string(kept), Valid: true}, ID: restore.ID})
 	if err != nil {
 		return err
@@ -238,7 +213,6 @@ func (c Controller) missingSecrets(ctx context.Context, projectID int64, vars []
 	return models.MissingSecrets(vars, values), nil
 }
 
-// hold answers HOLD: required secrets without a value.
 func hold(w http.ResponseWriter, missing []string, err error) error {
 	if err != nil {
 		return err
@@ -247,7 +221,6 @@ func hold(w http.ResponseWriter, missing []string, err error) error {
 		"error": fmt.Sprintf("HOLD: set %s in Mission Control first", web.Sentence(missing)), "missing": missing})
 }
 
-// states is never nil: {} in JSON.
 func states(s map[string]models.DomainState) map[string]models.DomainState {
 	if s == nil {
 		return map[string]models.DomainState{}

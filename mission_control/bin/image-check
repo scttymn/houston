@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# The production image, run as the installer runs it: it serves on port 80
-# as uid 1000 (cloudflared's), first run's code and page work, and it's
-# its own tools image (sh, mkdir, git, ssh, docker, and /app
-# backup-sqlite). Build it first, from the module's root:
-#
-#   docker build -f mission_control/Dockerfile --target production -t houston/mission-control:local .
 set -euo pipefail
 image=${1:-houston/mission-control:local}
 name=mc-image-check-$$
@@ -19,7 +13,7 @@ fail() { echo "FAIL $*"; exit 1; }
 ok() { echo "ok   $*"; }
 
 docker run -d --name "$name" -p 127.0.0.1::80 -v "$name-data:/data" -e ENCRYPTION_KEYS="$(head -c 32 /dev/urandom | base64)" \
-	-e SECRET_KEY_BASE=image-check -e HOUSTON_RUNNER_TOKEN=image-check-runner-token-0123456789abcdef "$image" >/dev/null
+	-e SECRET_KEY_BASE=image-check-secret-key-0123456789abcdef -e HOUSTON_RUNNER_TOKEN=image-check-runner-token-0123456789abcdef "$image" >/dev/null
 port=$(docker port "$name" 80/tcp | head -1 | sed 's/.*://')
 for i in $(seq 60); do
 	curl -sf -o /dev/null "http://127.0.0.1:$port/up" && break

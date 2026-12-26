@@ -10,8 +10,6 @@ import (
 	"github.com/scttymn/houston/mission_control/test"
 )
 
-// A daily time in the installation's zone: due from it until the day's run
-// is made; the local day is the zone's.
 func TestSchedule(t *testing.T) {
 	denver, _ := time.LoadLocation("America/Denver")
 	s, err := models.ParseSchedule("daily 03:00", denver)
@@ -28,9 +26,9 @@ func TestSchedule(t *testing.T) {
 		due bool
 		day string
 	}{
-		{"2026-09-30T08:59:00Z", false, "2026-09-30"}, // 02:59 in Denver
-		{"2026-09-30T09:00:00Z", true, "2026-09-30"},  // 03:00
-		{"2026-10-01T05:00:00Z", true, "2026-09-30"},  // 23:00 the same local day
+		{"2026-09-30T08:59:00Z", false, "2026-09-30"},
+		{"2026-09-30T09:00:00Z", true, "2026-09-30"},
+		{"2026-10-01T05:00:00Z", true, "2026-09-30"},
 	} {
 		now, _ := time.Parse(time.RFC3339, c.utc)
 		if due, _ := s.Due(ctx, q, 1, now); due != c.due || s.Today(now) != c.day {
@@ -51,7 +49,6 @@ func TestSchedule(t *testing.T) {
 	_ = sql.ErrNoRows
 }
 
-// The next scheduled backup is today's, unless today's ran: then tomorrow's.
 func TestNextAt(t *testing.T) {
 	d := test.DB(t)
 	q := models.New(d.Read)

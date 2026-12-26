@@ -15,20 +15,12 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// change is one file init will write, with the line it prints afterwards.
 type change struct {
 	path    string
 	content string
 	message string
 }
 
-// runInit implements `houston init`: it upserts what Houston needs to run
-// and deploy the folder (a Dockerfile's stages, compose.yml with x-houston,
-// .env, .gitignore), with generic defaults that serve a static site. It knows
-// no frameworks: the developer changes the defaults for their project. What
-// exists is never replaced, only completed. Every change is planned and
-// checked before anything is written, and a rerun finishes what an
-// interrupted run started (docs/plans/init-generic.md).
 func runInit(file, name string, stdin io.Reader, stdout, stderr io.Writer) int {
 	composePath, err := filepath.Abs(file)
 	if err != nil {
@@ -41,7 +33,6 @@ func runInit(file, name string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 
-	// The compose file first: it says which Dockerfile the app builds.
 	var changes []change
 	compose, composeChange, code := planCompose(composePath, dir, name, stdin, stdout, stderr)
 	if code != 0 {
@@ -61,12 +52,8 @@ func runInit(file, name string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if composeChange != nil {
 		changes = append(changes, *composeChange)
 	}
-	// BuildKit reads <Dockerfile>.dockerignore instead of .dockerignore
-	// when there is one.
 	ignorePath := filepath.Join(contextDir, ".dockerignore")
 	if _, err := os.Stat(dockerfilePath + ".dockerignore"); err == nil || outside(dir, contextDir) {
-		// Beside the Dockerfile when there's one there, and when the context
-		// is above this folder: init writes only in this folder.
 		ignorePath = dockerfilePath + ".dockerignore"
 	}
 	ignoreDocker, err := planDockerignore(ignorePath, dir, defaultDockerignore(contextDir, composePath, dockerfilePath))
@@ -103,9 +90,6 @@ func runInit(file, name string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// buildFiles is where the app is built from, as deploy reads it: the build
-// context (default: the compose file's folder) and its Dockerfile (default:
-// Dockerfile in the context). init completes only local files.
 func buildFiles(p *project.Project, dir string) (contextDir, dockerfile string, err error) {
 	build := p.Compose.Services[p.AppService].Build
 	context, file := ".", "Dockerfile"
@@ -134,9 +118,6 @@ func buildFiles(p *project.Project, dir string) (contextDir, dockerfile string, 
 	if !filepath.IsAbs(file) {
 		file = filepath.Join(context, file)
 	}
-	// The Dockerfile is what init edits, so it's in this folder. The context
-	// may be above it, in the same checkout, which reading the compose file
-	// has already checked (docs/plans/build-in-a-monorepo.md).
 	for _, p := range []string{file} {
 		if rel, err := filepath.Rel(dir, p); err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 			return "", "", fmt.Errorf("the app's Dockerfile is %s, outside this folder; houston init only completes a Dockerfile in this folder", relName(p, dir))
@@ -145,9 +126,6 @@ func buildFiles(p *project.Project, dir string) (contextDir, dockerfile string, 
 	return context, file, nil
 }
 
-// planDockerfile writes the default Dockerfile where there's none, and adds
-// the stages Houston builds to one that lacks them. Messages name it
-// relative to dir.
 func planDockerfile(path, dir string) (*change, error) {
 	name := relName(path, dir)
 	src, err := os.ReadFile(path)
@@ -166,7 +144,6 @@ func planDockerfile(path, dir string) (*change, error) {
 	return &change{path, content, name + ": " + summary}, nil
 }
 
-// outside reports whether path is above dir.
 func outside(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err != nil || rel == ".." || strings.HasPrefix(rel, "../")
@@ -179,10 +156,6 @@ func relName(path, dir string) string {
 	return path
 }
 
-// defaultDockerignore keeps what the default production stage mustn't serve
-// out of the image: .git, .env, .houston, and the build files this project
-// uses (the compose file and Dockerfile, by their names in the context, and
-// the ignore files). A build file outside the context isn't in it anyway.
 func defaultDockerignore(contextDir string, buildFiles ...string) string {
 	b := strings.Builder{}
 	b.WriteString("# Kept out of the image: the default production stage copies this folder and\n" +
@@ -197,15 +170,12 @@ func defaultDockerignore(contextDir string, buildFiles ...string) string {
 	return b.String()
 }
 
-// dockerignoreHas: the patterns that already exclude each entry.
 var dockerignoreHas = map[string][]string{
 	".git":     {".git", ".git/", "/.git", "/.git/", ".git*", "/.git*"},
 	".env":     {".env", "/.env", ".env*", "/.env*"},
 	".houston": {".houston", ".houston/", "/.houston", "/.houston/"},
 }
 
-// planDockerignore writes the default .dockerignore (fresh is what it
-// would be), or appends the entries an existing one doesn't already exclude.
 func planDockerignore(path, dir, fresh string) (*change, error) {
 	name := relName(path, dir)
 	existing, err := os.ReadFile(path)
@@ -234,11 +204,6 @@ func planDockerignore(path, dir, fresh string) (*change, error) {
 	return &change{path, withNewline(string(existing)) + strings.Join(missing, "\n") + "\n", "added " + andList(missing) + " to " + name}, nil
 }
 
-// planCompose returns the project the compose file will describe, and the
-// change to make (nil when nothing's missing). The result is checked with
-// project.Parse before anything is written.
-// name is --name: the project's name, used without asking when compose.yml is
-// written, and required to match when it already exists ("" for neither).
 func planCompose(path, dir, name string, stdin io.Reader, stdout, stderr io.Writer) (*project.Project, *change, int) {
 	if name != "" {
 		if err := project.CheckName(name); err != nil {
@@ -250,7 +215,6 @@ func planCompose(path, dir, name string, stdin io.Reader, stdout, stderr io.Writ
 	var content, message string
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		// Another compose file here is the project's, not a blank slate.
 		if filepath.Base(path) == "compose.yml" {
 			for _, other := range []string{"compose.yaml", "docker-compose.yml", "docker-compose.yaml"} {
 				if _, err := os.Stat(filepath.Join(dir, other)); err == nil {
@@ -302,8 +266,6 @@ func planCompose(path, dir, name string, stdin io.Reader, stdout, stderr io.Writ
 
 var notNameChars = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// askName asks for the project name when stdin is a terminal, defaulting to
-// the folder name. Without a terminal the default is used as is.
 func askName(dir string, stdin io.Reader, stdout, stderr io.Writer) (string, bool) {
 	name := strings.Trim(notNameChars.ReplaceAllString(strings.ReplaceAll(strings.ToLower(filepath.Base(dir)), "_", "-"), ""), "-")
 	if stdinIsTerminal() {
@@ -320,8 +282,6 @@ func askName(dir string, stdin io.Reader, stdout, stderr io.Writer) (string, boo
 	return name, true
 }
 
-// planDotEnv adds a line for every secret the compose file references and
-// .env lacks, never touching existing values.
 func planDotEnv(path string, p *project.Project) (*change, error) {
 	var names []string
 	for _, v := range p.Variables {
@@ -356,7 +316,6 @@ func planDotEnv(path string, p *project.Project) (*change, error) {
 
 var envIgnored = map[string]bool{".env": true, "/.env": true, ".env*": true, "/.env*": true}
 
-// planGitignore makes sure .env is ignored.
 func planGitignore(path string) (*change, error) {
 	existing, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

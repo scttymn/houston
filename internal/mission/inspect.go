@@ -6,16 +6,11 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// Inspection is houston inspect --json: what Mission Control is told
-// (sync), and what its Add project page shows (preview). Mission Control
-// reads a linked repo's compose.yml with it, so compose is only ever
-// interpreted by one parser.
 type Inspection struct {
 	Sync    SyncRequest `json:"sync"`
 	Preview Preview     `json:"preview"`
 }
 
-// Preview is what the Add project page shows of a compose.yml.
 type Preview struct {
 	Services []PreviewService `json:"services"`
 	Port     int              `json:"port"`
@@ -26,14 +21,12 @@ type Preview struct {
 	Backups  PreviewBackups   `json:"backups"`
 }
 
-// PreviewService is one of its services.
 type PreviewService struct {
 	Name  string `json:"name"`
 	Image string `json:"image"`
 	App   bool   `json:"app"`
 }
 
-// PreviewBackups is what its backups hold.
 type PreviewBackups struct {
 	Schedule   string   `json:"schedule"`
 	KeepAuto   int      `json:"keep_auto"`
@@ -41,7 +34,6 @@ type PreviewBackups struct {
 	Volumes    []string `json:"volumes"`
 }
 
-// InspectionFor is p inspected.
 func InspectionFor(p *project.Project) Inspection {
 	return Inspection{Sync: RequestFor(p), Preview: previewOf(p)}
 }

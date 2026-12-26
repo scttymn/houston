@@ -13,8 +13,6 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// runLogin implements houston login [url]: checks the token against the
-// server (/api/v1/me) and only then saves it for --server commands.
 func runLogin(args []string, accessID, accessSecret, sshTarget string, stdin io.Reader, stdout, stderr io.Writer) int {
 	home, err := os.UserHomeDir()
 	if err != nil {

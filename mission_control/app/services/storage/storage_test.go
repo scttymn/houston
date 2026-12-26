@@ -22,8 +22,6 @@ func keys(t *testing.T) {
 
 var nfs = storage.Setup{Kind: "nfs", Name: "unas", NFSServer: "10.0.1.20", NFSExport: "/volume1/houston"}
 
-// An NFS share gets its Docker volume first; one that can't be made stops
-// there.
 func TestSaveNFS(t *testing.T) {
 	keys(t)
 	d := test.DB(t)
@@ -45,15 +43,13 @@ func TestSaveNFS(t *testing.T) {
 		!strings.Contains(ran, "-v houston-storage-unas:/repo") || !strings.Contains(ran, " init") {
 		t.Errorf("ran %s", ran)
 	}
-	there := &dockercmdtest.Fake{} // the volume's there: not made again
+	there := &dockercmdtest.Fake{}
 	nfs.Save(context.Background(), d, there, time.Now())
 	if strings.Contains(strings.Join(there.Ran(), "\n"), "volume create") {
 		t.Error("made the volume again")
 	}
 }
 
-// A repository already there opens with the location's password, or it's
-// someone else's.
 func TestSaveExistingRepository(t *testing.T) {
 	keys(t)
 	d := test.DB(t)

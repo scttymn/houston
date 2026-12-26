@@ -1,46 +1,27 @@
 #!/bin/sh
-# Houston server installer. Run as root on a Linux that installs packages
-# with apt (Debian, Ubuntu and their derivatives), dnf (Fedora and the RHEL
-# family) or pacman (Arch and its derivatives):
-#
-#   curl -fsSL <install-url>/install.sh | sudo sh
-#
-# Until Mission Control's image is published, it's built from a Houston
-# checkout on the server: HOUSTON_SOURCE=/path/to/houston sh install.sh
-#
-# Rerunning repairs and updates. Generated secrets are kept.
 set -eu
 
 HOUSTON_DIR="${HOUSTON_DIR:-/opt/houston}"
 HOUSTON_SOURCE="${HOUSTON_SOURCE:-}"
-# A release (docs/plans/releases.md): its images from the registry and its CLI
-# from the GitHub Release. The token is only needed while the repo is private.
 HOUSTON_VERSION="${HOUSTON_VERSION:-}"
 HOUSTON_REPO="${HOUSTON_REPO:-scttymn/houston}"
 HOUSTON_GITHUB_API="${HOUSTON_GITHUB_API:-https://api.github.com}"
 HOUSTON_GITHUB_TOKEN="${HOUSTON_GITHUB_TOKEN:-}"
 HOUSTON_REGISTRY="${HOUSTON_REGISTRY:-ghcr.io}"
 IMAGE="houston/mission-control:local"
-# Other projects' images, pinned by digest: a moved tag can't change what
-# runs. KAMAL_IMAGE is the one houston deploy runs (internal/deploy).
 CLOUDFLARED_IMAGE="cloudflare/cloudflared:2026.9.1@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4"
 KAMAL_IMAGE="ghcr.io/basecamp/kamal:v2.12.0@sha256:7b5be276aa17bbe122887f6a1ff12865f4848111989699b9786083be95d98415"
 REGISTRY_IMAGE="registry:3.1.2@sha256:c87f33837722a100572e95d7dc4bf539fc42cf68202b13c3bc03c0ff54c3a649"
 RUNNER_IMAGE="houston/runner:local"
 RUNNERS="${HOUSTON_RUNNERS:-2}"
-# Where Mission Control's port 3000 listens (an IPv4 address). Unset: the
-# choice saved in Settings › Security (open on a new install; choose_bind).
 HOUSTON_BIND="${HOUSTON_BIND:-}"
 
 say() { printf '%s\n' "$*"; }
-# compose: with the bind this run chose (choose_bind); compose.yml's default
-# is 127.0.0.1.
 compose() { HOUSTON_BIND="${bind:-}" docker compose -f "$HOUSTON_DIR/compose.yml" "$@"; }
 step() { printf '==> %s\n' "$*"; }
 fail() { printf 'houston install: %s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
-# Everything is checked before anything is changed.
 check_system() {
   [ "$(id -u)" = 0 ] || fail "run it as root (for example: sudo sh install.sh)"
   if has apt-get; then pm=apt
@@ -49,7 +30,6 @@ check_system() {
   else fail "Houston installs its prerequisites with apt, dnf or pacman; this system has none of them"
   fi
   ID="" ID_LIKE="" VERSION_CODENAME="" UBUNTU_CODENAME=""
-  # shellcheck disable=SC1091
   [ -r /etc/os-release ] && . /etc/os-release
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
@@ -70,9 +50,6 @@ check_bind() {
     fail "HOUSTON_BIND must be an IPv4 address, like 127.0.0.1 or 0.0.0.0 (not $HOUSTON_BIND)"
 }
 
-# check_release: a release (HOUSTON_VERSION, or the latest when it's unset) or
-# a checkout (HOUSTON_SOURCE), not both. A release must exist before anything
-# is changed.
 check_release() {
   [ -n "$HOUSTON_VERSION" ] && [ -n "$HOUSTON_SOURCE" ] && fail "set HOUSTON_VERSION or HOUSTON_SOURCE, not both"
   if [ -n "$HOUSTON_SOURCE" ]; then
@@ -80,10 +57,8 @@ check_release() {
     return 0
   fi
   has curl || fail "installing a release needs curl"
-  # Neither set: the latest release (GitHub's "latest" leaves prereleases out).
   if [ -z "$HOUSTON_VERSION" ]; then
     latest_json=$(github "$HOUSTON_GITHUB_API/repos/$HOUSTON_REPO/releases/latest") || latest_json=""
-    # shellcheck disable=SC2020 # each of , { and } becomes a newline, on purpose
     HOUSTON_VERSION=$(printf '%s' "$latest_json" | tr ',{}' '\n\n\n' | sed 's/^ *//; s/": *"/":"/' | sed -n 's/^"tag_name":"\([^"]*\)"$/\1/p' | head -1)
     [ -n "$HOUSTON_VERSION" ] ||
       fail "couldn't find Houston's latest release (set HOUSTON_VERSION to one, or HOUSTON_SOURCE to a checkout)"
@@ -98,8 +73,6 @@ check_release() {
   RUNNER_IMAGE="$HOUSTON_REGISTRY/$owner/houston-runner:$HOUSTON_VERSION"
 }
 
-# github <url> [accept]: a GitHub API request, with the token when there is
-# one. The token goes to curl on stdin, never on its command line.
 github() {
   if [ -n "$HOUSTON_GITHUB_TOKEN" ]; then
     printf 'header = "Authorization: Bearer %s"\n' "$HOUSTON_GITHUB_TOKEN" |
@@ -109,24 +82,18 @@ github() {
   fi
 }
 
-# asset_url <name>: the API URL of the release's asset called name.
 asset_url() {
-  # shellcheck disable=SC2020 # each of , { and } becomes a newline, on purpose
   printf '%s' "$release_json" | tr ',{}' '\n\n\n' | sed 's/^ *//; s/": *"/":"/' | awk -v want="\"name\":\"$1\"" '
     /^"url":"[^"]*\/releases\/assets\/[0-9]+"$/ { u = $0; sub(/^"url":"/, "", u); sub(/"$/, "", u) }
     $0 == want && u != "" { print u; exit }'
 }
 
-# fetch_asset <name> <dest>: downloads one of the release's assets.
 fetch_asset() {
   url=$(asset_url "$1")
   [ -n "$url" ] || fail "release $HOUSTON_VERSION has no $1"
   github "$url" application/octet-stream >"$2" || fail "couldn't download $1 of $HOUSTON_VERSION"
 }
 
-# release_images: IMAGE and RUNNER_IMAGE by digest, from the release's
-# IMAGES, checked against its SHA256SUMS. A release from before IMAGES
-# (v0.3.0 and older) is pulled by tag.
 release_images() {
   if [ -z "$(asset_url IMAGES)" ]; then
     step "$HOUSTON_VERSION lists no image digests; pulling by tag"
@@ -147,40 +114,27 @@ release_images() {
   IMAGE=$mc RUNNER_IMAGE=$runner
 }
 
-# by_digest <ref> <image>: ref must be image@sha256:<digest>.
 by_digest() {
   printf '%s' "$1" | grep -Eqx "$(printf '%s' "$2" | sed 's/[.]/[.]/g')@sha256:[0-9a-f]{64}" ||
     fail "IMAGES names $1, not $2 by digest; nothing was pulled"
 }
 
-# installed_version: what the flight board will say.
 installed_version() { if [ -n "$HOUSTON_VERSION" ]; then printf '%s' "$HOUSTON_VERSION"; else printf 'source %.7s' "$(source_sha)"; fi; }
 
-# source_sha: the checkout's commit, for the version a source build shows.
 source_sha() { git -C "$HOUSTON_SOURCE" rev-parse HEAD 2>/dev/null || echo unknown; }
 
-# pm_install installs packages with the system's package manager, quietly,
-# and on failure stops with the command to run by hand (dnf -q prints
-# nothing at all for a package it can't find).
 pm_install() {
   case "$pm" in
     apt) set -- env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" ;;
     dnf) set -- dnf install -y -q "$@" ;;
-    # Arch installs packages only as part of a full upgrade.
     pacman) set -- pacman -Syu --noconfirm --needed "$@" ;;
   esac
   "$@" >/dev/null || fail "this failed: $*; run it by hand to see why, then run this again"
 }
 
-# Docker from Docker's own repository on apt and dnf; Arch packages it. A
-# repository is only written once it's known to exist for this system, and
-# is removed again if installing from it fails: a broken one would break
-# every later update.
 install_docker_packages() {
   case "$pm" in
     apt)
-      # Docker publishes for debian and ubuntu; a derivative uses its parent's
-      # release (Mint and Pop!_OS say UBUNTU_CODENAME, LMDE DEBIAN_CODENAME).
       distro=$ID codename=$VERSION_CODENAME
       case "$ID" in debian | ubuntu) ;; *)
         case " $ID_LIKE " in
@@ -205,10 +159,6 @@ install_docker_packages() {
       fi
       ;;
     dnf)
-      # Fedora has its own repository and RHEL its own; the rest of the RHEL
-      # family (Rocky, Alma, CentOS Stream: ID_LIKE names rhel or centos) uses
-      # CentOS's. Fedora's derivatives (Amazon Linux: ID_LIKE=fedora) aren't
-      # Fedora releases, so Docker has nothing for them.
       case "$ID" in
         fedora) repo=fedora ;;
         rhel) repo=rhel ;;
@@ -245,8 +195,6 @@ install_prereqs() {
   if ! has docker || ! docker compose version >/dev/null 2>&1; then
     fail "Docker with Compose isn't working after installing it; see: docker compose version"
   fi
-  # The daemon, not only the client: a full upgrade (pacman -Syu) can replace
-  # the running kernel, and its modules with it, until a reboot.
   if ! docker info >/dev/null 2>&1; then
     [ -d "/usr/lib/modules/$(uname -r)" ] || fail "the kernel was upgraded while installing, and Docker can't start until this server reboots: reboot, then run this again"
     fail "the Docker daemon isn't running; see: systemctl status docker"
@@ -257,19 +205,12 @@ install_prereqs() {
     step "Installing OpenSSH server (Kamal deploys to this host over SSH)"
     case "$pm" in apt | dnf) pm_install openssh-server ;; pacman) pm_install openssh ;; esac
   fi
-  # The client too, for the check that houston can SSH here (dnf's server
-  # package doesn't bring it).
   if ! has ssh; then
     case "$pm" in apt) pm_install openssh-client ;; dnf) pm_install openssh-clients ;; pacman) pm_install openssh ;; esac
   fi
-  # Kamal SSHes to this host as houston, so the server must be running; not
-  # every distro starts it on install. Debian names the service ssh.
   systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || true
 }
 
-# Kamal reaches this host as houston over SSH: prove it before going on.
-# This host's key isn't pinned here (Kamal doesn't read houston's known_hosts
-# either), so a server whose host keys changed still passes.
 check_ssh() {
   home=$(getent passwd houston | cut -d: -f6)
   if ! out=$(su houston -c "ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -i '$home/.ssh/id_ed25519' houston@127.0.0.1 true" 2>&1); then
@@ -277,7 +218,6 @@ check_ssh() {
   fi
 }
 
-# The address to finish setup at: the first of this host's addresses.
 host_address() {
   hostname -I 2>/dev/null | awk '{print $1}' | grep . && return
   ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}'
@@ -297,9 +237,6 @@ create_user() {
   authorize_key "$home"
 }
 
-# authorize_key <home>: houston's own key may log in only from this server
-# (Kamal connects to 127.0.0.1), without agent or X11 forwarding. An older
-# install's plain line is replaced; other keys are kept.
 authorize_key() {
   pub=$(cat "$1/.ssh/id_ed25519.pub")
   entry="from=\"127.0.0.1,::1\",no-agent-forwarding,no-X11-forwarding $pub"
@@ -328,18 +265,15 @@ write_env() {
     } >"$HOUSTON_DIR/.env"
     umask 022
   fi
-  # Mission Control's encryption key (an install from before v0.5.0 has none).
   if ! grep -q '^ENCRYPTION_KEYS=' "$HOUSTON_DIR/.env"; then
     say "ENCRYPTION_KEYS=$(head -c 32 /dev/urandom | base64)" >>"$HOUSTON_DIR/.env"
   fi
-  # Installs from before build step 3 have no runner token yet.
   if ! grep -q '^HOUSTON_RUNNER_TOKEN=' "$HOUSTON_DIR/.env"; then
     say "HOUSTON_RUNNER_TOKEN=$(random)" >>"$HOUSTON_DIR/.env"
   fi
   chmod 600 "$HOUSTON_DIR/.env"
 }
 
-# houston deploy, run as the houston user, reads the runner token from here.
 write_runner_token() {
   home=$(getent passwd houston | cut -d: -f6)
   install -d -m 700 -o houston -g houston "$home/.config" "$home/.config/houston"
@@ -350,8 +284,6 @@ write_runner_token() {
   chmod 600 "$home/.config/houston/runner-token"
 }
 
-# The houston CLI: the release's binary, checked against its SHA256SUMS, or
-# built from the checkout. A mismatch installs nothing.
 install_cli() {
   out=$(mktemp -d)
   if [ -n "$HOUSTON_VERSION" ]; then
@@ -373,8 +305,6 @@ install_cli() {
   docker pull --quiet "$KAMAL_IMAGE" >/dev/null
 }
 
-# One service per runner. Paths the runner hands to the host's docker (its
-# workspace, houston's ~/.ssh) are mounted at the same path.
 runner_services() {
   i=1
   while [ "$i" -le "$RUNNERS" ]; do
@@ -391,7 +321,6 @@ runner_services() {
       HOME: $houston_home
       HOUSTON_URL: http://mission-control:80
       HOUSTON_TOKEN: \${HOUSTON_RUNNER_TOKEN}
-      # Only ~/.ssh is mounted under HOME, so docker keeps its state in the workspace.
       DOCKER_CONFIG: /var/lib/houston/runners/$name/.docker
     command: ["houston", "runner", "--name", "$name", "--workspace", "/var/lib/houston/runners/$name"]
     volumes:
@@ -407,11 +336,6 @@ RUNNER
   done
 }
 
-# choose_bind: where port 3000 listens this run. compose.yml binds
-# ${HOUSTON_BIND:-127.0.0.1}. A first install opens it to the network, for
-# setup in a browser. A rerun keeps the choice saved in Settings › Security
-# (open unless someone closed it). A rerun that can't ask binds 127.0.0.1,
-# and the report says how to open it. HOUSTON_BIND chooses for this run.
 choose_bind() {
   bind_unknown=""
   if [ -n "$HOUSTON_BIND" ]; then
@@ -427,15 +351,8 @@ choose_bind() {
   fi
 }
 
-# probe_address: where to check Mission Control answers.
 probe_address() { if [ "$bind" = 0.0.0.0 ]; then echo 127.0.0.1; else echo "$bind"; fi; }
 
-# front_cpus: the share of the machine the tunnel and kamal-proxy each get:
-# a quarter of its cores, at least one. Asked for more than an app can
-# answer, each spins on what it can't pass (cloudflared took 6.5 of 8 cores
-# once, passing next to nothing), and every other app on the server starves
-# (docs/plans/tunnel-cpus.md). At 1.5 cores the tunnel passed 7,000 requests
-# a second.
 front_cpus() {
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
   share=$((cores / 4))
@@ -443,9 +360,6 @@ front_cpus() {
   echo "$share"
 }
 
-# cap_proxy: kamal-proxy gets its share too. Kamal starts it (at an app's
-# first deploy), so it's set here when it's there, without restarting it,
-# and by every deploy after (internal/deploy, capProxy).
 cap_proxy() {
   docker inspect kamal-proxy >/dev/null 2>&1 || return 0
   docker update --cpus "$(front_cpus)" kamal-proxy >/dev/null 2>&1 || say "Couldn't set kamal-proxy's share of the cores; the next deploy will."
@@ -458,8 +372,8 @@ write_compose() {
   houston_home=$(getent passwd houston | cut -d: -f6)
   tunnel_cpus=$(front_cpus)
   step "Writing $HOUSTON_DIR/compose.yml"
-  cat >"$HOUSTON_DIR/compose.yml" <<EOF
-# Written by the Houston installer; rerunning it rewrites this file.
+  printf '%s\n' "# Written by the Houston installer; rerunning it rewrites this file." >"$HOUSTON_DIR/compose.yml"
+  cat >>"$HOUSTON_DIR/compose.yml" <<EOF
 name: houston
 
 services:
@@ -471,23 +385,17 @@ services:
       HOUSTON_TUNNEL_TOKEN_PATH: /houston/tunnel-token
       HOUSTON_RUNNERS: "$RUNNERS"
       HOUSTON_TOOLS_IMAGE: $IMAGE
-      # Settings › Security recreates Mission Control with the runner image
-      # (it has docker compose).
       HOUSTON_RUNNER_IMAGE: $RUNNER_IMAGE
-      # Deleting a project removes Kamal's files for it here (its env files
-      # hold secrets); the path is on the host, reached through a container.
       HOUSTON_KAMAL_HOME: $houston_home/.kamal
     ports:
       - "\${HOUSTON_BIND:-127.0.0.1}:3000:80"
     group_add:
       - "$docker_gid"
     volumes:
-      # Its database and the git hosts' keys.
       - mission-control-data:/data
       - houston-config:/houston
       - /var/run/docker.sock:/var/run/docker.sock
 
-  # Waits for the token Mission Control writes in setup step 2, then connects.
   cloudflared:
     image: $CLOUDFLARED_IMAGE
     restart: unless-stopped
@@ -506,7 +414,6 @@ services:
     ports:
       - "127.0.0.1:5000:5000"
     environment:
-      # Deleting a project deletes its images here, and garbage-collects them.
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
     volumes:
       - registry-data:/var/lib/registry
@@ -523,15 +430,11 @@ networks:
 EOF
 }
 
-# fetch_images: the release's images, or ones built from the checkout. Right
-# after Docker is installed and before anything is written, so a failed pull
-# or build changes nothing.
 fetch_images() {
   if [ -n "$HOUSTON_VERSION" ]; then
     release_images
     step "Pulling Houston $HOUSTON_VERSION"
     if [ -n "$HOUSTON_GITHUB_TOKEN" ]; then
-      # Interrupted or failed from here on, it still logs out.
       trap 'docker logout "$HOUSTON_REGISTRY" >/dev/null 2>&1 || true' EXIT
       trap 'exit 130' INT
       trap 'exit 143' TERM
@@ -540,7 +443,6 @@ fetch_images() {
     fi
     pulled=1
     docker pull --quiet "$IMAGE" >/dev/null && docker pull --quiet "$RUNNER_IMAGE" >/dev/null || pulled=0
-    # The token is only for this install: it isn't left in Docker's config.
     [ -z "$HOUSTON_GITHUB_TOKEN" ] || { docker logout "$HOUSTON_REGISTRY" >/dev/null 2>&1 || true; trap - EXIT INT TERM; }
     [ "$pulled" = 1 ] || fail "couldn't pull $IMAGE and $RUNNER_IMAGE"
   else
@@ -560,23 +462,17 @@ start() {
     i=$((i + 1))
   done
   compose create --quiet-pull >/dev/null 2>&1 || compose create
-  # Mission Control (uid 1000) writes the tunnel token for cloudflared here.
   docker run --rm --user root --entrypoint chown -v houston_houston-config:/houston "$IMAGE" 1000:1000 /houston
   step "Starting Houston"
   compose up -d --remove-orphans >/dev/null 2>&1 || compose up -d --remove-orphans
   cap_proxy
 
-  # The runners run the host's houston CLI, mounted as a file, and a running
-  # container keeps the binary it started with. So they're recreated to pick
-  # up this one. A deploy in flight on one is abandoned: NO-GO, and the old
-  # version keeps serving.
   runners=""
   i=1
   while [ "$i" -le "$RUNNERS" ]; do
     runners="$runners houston-runner-$i"
     i=$((i + 1))
   done
-  # shellcheck disable=SC2086 # one word per runner
   compose up -d --no-deps --force-recreate $runners >/dev/null 2>&1 || compose up -d --no-deps --force-recreate $runners
 
   tries=0
@@ -587,8 +483,6 @@ start() {
   done
 }
 
-# setup_left: what's left of first run once the admin exists, in words;
-# empty when it's done (or Mission Control can't say).
 setup_left() {
   case "$(compose exec -T mission-control /app task setup 2>/dev/null)" in
     cloudflare) echo "Cloudflare and backup storage" ;;
@@ -626,7 +520,6 @@ report() {
   fi
 }
 
-# HOUSTON_INSTALL_LIB=1 loads the functions without running them (tests).
 [ -n "${HOUSTON_INSTALL_LIB:-}" ] && return 0 2>/dev/null
 
 check_system

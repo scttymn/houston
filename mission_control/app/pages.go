@@ -16,27 +16,18 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Sessions end after 2 weeks unused, or 30 days after signing in.
 const (
 	SessionIdle     = 14 * 24 * time.Hour
 	SessionLifetime = 30 * 24 * time.Hour
 )
 
-// Sign-in failures from every address together through the tunnel, a
-// window: so many addresses can't guess without limit. The server itself
-// (ssh -L to the port) is never capped this way, so the admin can't be
-// locked out.
 const (
 	failuresEveryone = 50
 	failuresWindow   = 3 * time.Minute
 )
 
-// throughTunnel is a request that came through Cloudflare, which adds
-// Cf-Ray.
 func throughTunnel(r *http.Request) bool { return r.Header.Get("Cf-Ray") != "" }
 
-// signIn is sign-in: gantry's auth, its sessions bound to how they were made, so a cookie
-// from plain HTTP on the network can't be replayed at admin.<base>.
 func (a *App) signIn() *auth.Auth {
 	return &auth.Auth{DB: a.DB, Signer: a.Signer, Log: a.Log, Limits: &a.Limits, Cookie: "session_id",
 		Paths: auth.Paths{Login: "/sign-in", Logout: "/session", AfterLogin: "/"},
@@ -61,8 +52,6 @@ func (a *App) signIn() *auth.Auth {
 	}
 }
 
-// firstRun sends every page, sign-in's too, to first-run setup until the
-// admin exists.
 func (a *App) firstRun(w http.ResponseWriter, r *http.Request) error {
 	set, err := models.New(a.DB.Read).UserExists(r.Context())
 	if err != nil || set {
@@ -72,7 +61,6 @@ func (a *App) firstRun(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// nextStep takes the signed-in admin to setup's next unfinished step.
 func (a *App) nextStep(w http.ResponseWriter, r *http.Request) error {
 	step, err := setup.NextStep(r.Context(), a.DB)
 	if err != nil || step == "" {
@@ -82,13 +70,11 @@ func (a *App) nextStep(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// page is every page's filter after sign-in: times in the installation's
-// zone, and the top bar's contents.
 func (a *App) page(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	q := models.New(a.DB.Read)
 	inst, err := q.CurrentInstallation(ctx)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) { // none before setup
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	web.SetZone(r, inst.Zone())
@@ -96,7 +82,6 @@ func (a *App) page(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// chrome is the top bar: the systems' status once setup is done.
 func (a *App) chrome(ctx context.Context, r *http.Request, inst models.Installation) layout.Chrome {
 	c := layout.Chrome{SignedIn: true, Version: a.Version}
 	q := models.New(a.DB.Read)

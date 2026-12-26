@@ -13,20 +13,9 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// maxExec is the longest an exec may run.
 const maxExec = time.Hour
 
-// Exec is POST /api/v1/projects/{name}/exec {"command": [program, args...]}
-// (houston exec --server, docs/plans/exec-server.md): docker exec of that
-// argv in the project's running app container, no shell and no stdin. Its
-// stdout and stderr stream back in frames (internal/execstream), then its
-// exit code.
-//
-// The output is often a one-time credential (gantry's auth:setup-code), so
-// it goes only to the answer: never a log, a deploy log or the database.
 func (c V1) Exec(w http.ResponseWriter, r *http.Request) error {
-	// On every answer, errors too: a 404 without it is a server too old to
-	// have this route.
 	w.Header().Set(execstream.Header, "1")
 	w.Header().Set("Cache-Control", "no-store")
 	p, err := c.project(r)
@@ -51,15 +40,13 @@ func (c V1) Exec(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Type", execstream.ContentType)
 	w.WriteHeader(http.StatusOK)
 	frames := execstream.NewWriter(w, func() { http.NewResponseController(w).Flush() })
-	// argv as given: docker exec runs it without a shell. A client that goes
-	// away cancels ctx, which stops docker exec.
 	args := append([]string{"exec", container}, body.Command...)
 	res := c.DockerCLI.StreamApart(ctx, args, dockercmd.Opts{Timeout: maxExec}, frames.Stdout(), frames.Stderr())
 	code := res.Code
 	switch {
 	case res.OK:
 		code = 0
-	case code < 0: // docker itself didn't run
+	case code < 0:
 		io.WriteString(frames.Stderr(), "houston: Mission Control couldn't run docker exec\n")
 		code = 1
 	}

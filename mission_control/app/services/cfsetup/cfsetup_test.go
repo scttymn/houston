@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/scttymn/gantry/crypt"
-	"github.com/scttymn/gantry/web"
 
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/cfsetup"
@@ -21,8 +20,6 @@ import (
 	"github.com/scttymn/houston/mission_control/test"
 )
 
-// fresh is a server at setup's Cloudflare step, and a Cloudflare account
-// with svnmns.com in it.
 func fresh(t *testing.T) (cfsetup.Setup, *cloudflaretest.Fake) {
 	t.Helper()
 	keys, _ := crypt.ParseKeys(crypt.NewKey())
@@ -56,8 +53,6 @@ func installation(t *testing.T, s cfsetup.Setup) models.Installation {
 	return inst
 }
 
-// The token checked, the tunnel made with its routes, *.<base> pointed at
-// it, the installation connected, and cloudflared handed its token.
 func TestConnect(t *testing.T) {
 	s, fake := fresh(t)
 	now := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
@@ -95,8 +90,6 @@ func TestConnect(t *testing.T) {
 	}
 }
 
-// A rerun finishes what the last try made: the tunnel found by its name,
-// Houston's wildcard updated.
 func TestConnectAgain(t *testing.T) {
 	s, fake := fresh(t)
 	fake.TunnelDetails("acct", "tun9", map[string]any{"id": "tun9", "name": "houston-svnmns"})
@@ -117,9 +110,6 @@ func TestConnectAgain(t *testing.T) {
 	}
 }
 
-// Another server owns *.<base> (a move between servers): admin. and
-// hooks. are Houston's own instead; a name of its own there stops it
-// before anything's written.
 func TestConnectPerHost(t *testing.T) {
 	s, fake := fresh(t)
 	fake.Record("zbase", cloudflare.Record{Type: "CNAME", Name: "*.svnmns.com", Content: "other.cfargotunnel.com", Proxied: true})
@@ -148,14 +138,12 @@ func TestConnectPerHost(t *testing.T) {
 			names = append(names, r.Name)
 		}
 	}
-	// admin. was Houston's already: updated, not made again.
 	if !slices.Equal(names, []string{"admin.svnmns.com", "hooks.svnmns.com"}) || installation(t, s).DnsMode != "per_host" ||
 		fake.Records("zbase")[1].Content != installation(t, s).TunnelID+".cfargotunnel.com" {
 		t.Errorf("Houston's names %q, mode %q", names, installation(t, s).DnsMode)
 	}
 }
 
-// Each way it can fail says why, and saves nothing.
 func TestConnectRefused(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -208,13 +196,13 @@ func TestConnectRefused(t *testing.T) {
 	s, _ := fresh(t)
 	for base, field := range map[string]string{"https://svnmns.com": "base_domain", "*.svnmns.com": "base_domain", "svnmns": "base_domain", "": "base_domain"} {
 		_, _, err := s.Save(context.Background(), cfsetup.Form{BaseDomain: base, APIToken: "cf-token"}, time.Now())
-		var invalid web.Invalid
+		var invalid models.FieldErrors
 		if !errors.As(err, &invalid) || invalid[field] == nil {
 			t.Errorf("%q: %v", base, err)
 		}
 	}
 	_, _, err := s.Save(context.Background(), cfsetup.Form{BaseDomain: "svnmns.com", APIToken: " "}, time.Now())
-	if invalid, ok := errors.AsType[web.Invalid](err); !ok || invalid["api_token"] == nil {
+	if invalid, ok := errors.AsType[models.FieldErrors](err); !ok || invalid["api_token"] == nil {
 		t.Errorf("no token: %v", err)
 	}
 }
@@ -227,8 +215,6 @@ func TestTunnelName(t *testing.T) {
 	}
 }
 
-// Houston on a subdomain of a zone (a second server beside another in the
-// same zone): its own tunnel, and its names under its base, nothing else.
 func TestConnectSubdomain(t *testing.T) {
 	s, fake := fresh(t)
 	fake.TunnelDetails("acct", "tun9", map[string]any{"id": "tun9", "name": "houston-svnmns"})

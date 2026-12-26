@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# docs/plans/download-snapshot.md, Batch 3: downloading a snapshot for real,
-# on a fresh Houston server in an OrbStack machine, over port 3000 (the
-# tunnel's stage is download-through-tunnel.sh). The spike fixture has
-# Postgres (a hostile database name), a SQLite database held open in WAL
-# mode, a photo, and 1 GiB of random bytes, so a download takes long enough
-# to watch. It's downloaded from the page and from the CLI and opened; then
-# a streaming check, two at once, a client that leaves, and a download
-# broken mid-way. With EQUIP_SOURCE (a Houston-ready copy of equip, never
-# your repo), equip's SQLite databases too.
-#
-#   install/test/download-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-download-e2e"
@@ -108,7 +96,6 @@ vm rm -f /tmp/dl/page.zip /tmp/dl/cli.zip
 
 echo "== it streams: first bytes at once, Mission Control's memory flat"
 mc=$(vm docker compose -f /opt/houston/compose.yml ps -q mission-control)
-# Mission Control's memory in bytes (docker stats says "312.5MiB / 7.7GiB").
 mem() { vm docker stats --no-stream --format '{{.MemUsage}}' "$mc" | awk '{ v = $1 + 0; u = $1; gsub(/[0-9.]/, "", u)
   m = (u == "KiB") ? 1024 : (u == "MiB") ? 1048576 : (u == "GiB") ? 1073741824 : 1; printf "%d\n", v * m }'; }
 before=$(mem)
@@ -156,7 +143,7 @@ mc_log | grep -q 'download: admin@example.com spike' && mc_log | grep -q 'downlo
 if [ -n "${EQUIP_SOURCE:-}" ]; then
   echo "== equip (a copy): Rails' SQLite databases"
   mkdir -p "$repo/.houston"
-  stage="$(mktemp -d "$repo/.houston/e2e.XXXXXX")" # .houston ignores itself; the machine sees /Users
+  stage="$(mktemp -d "$repo/.houston/e2e.XXXXXX")"
   tar -C "$EQUIP_SOURCE" --exclude=./.houston --exclude=./.kamal --exclude=./.git --exclude=./.claude --exclude=./tmp --exclude=./log \
     --exclude=./storage --exclude=./node_modules --exclude=./.env --exclude=./config/master.key -cf - . | tar -C "$stage" -xf -
   for keep in storage/.keep tmp/.keep log/.keep; do

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs inside the spike's machine as root; see kamal-spike.sh.
-# shellcheck disable=SC2016,SC2015 # quoted strings expand in containers; ok/note always return 0
 set -uo pipefail
 
 repo="$1"
@@ -13,15 +11,10 @@ ok() { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 note() { printf '  note  %s\n' "$*"; }
 
-# The secret values Mission Control would supply. HOSTILE tries every way a
-# value could turn into a command in the Kamal container: if one works, a file
-# appears in the working directory, which is mounted from this machine.
 export HOUSTON_S_KAMAL_REGISTRY_PASSWORD="not-checked"
 export HOUSTON_S_POSTGRES_PASSWORD="spike-pw"
 export HOUSTON_S_APP__DATABASE_URL="postgres://postgres:spike-pw@spike-db/spike"
 hostile='$(touch /workdir/pwned-dollar) `touch /workdir/pwned-backtick` $HOME ${HOME} $$HOME '\''single'\'' "double" <%= 1 + 1 %> café'
-# What houston deploy passes for it (kamal.CarrierValue; TestCarrierValueSpikeFixture
-# pins this string): a backslash before each $ that isn't $(.
 export HOUSTON_S_HOSTILE='$(touch /workdir/pwned-dollar) `touch /workdir/pwned-backtick` \$HOME \${HOME} \$\$HOME '\''single'\'' "double" <%= 1 + 1 %> café'
 
 kamal() {
@@ -30,7 +23,6 @@ kamal() {
     -e HOUSTON_S_KAMAL_REGISTRY_PASSWORD -e HOUSTON_S_POSTGRES_PASSWORD -e HOUSTON_S_APP__DATABASE_URL -e HOUSTON_S_HOSTILE \
     "$kamal_image" "$@"
 }
-# A request through kamal-proxy from the kamal network, as cloudflared makes it.
 through_proxy() { docker run --rm --network kamal curlimages/curl:8.16.0 -s -H "Host: $1" "http://kamal-proxy$2"; }
 
 rm -rf "$work" && mkdir -p "$work/config" "$work/.kamal"
@@ -38,7 +30,6 @@ cp "$fixture/spike.deploy.yml" "$work/config/deploy.yml"
 cp "$fixture/spike.secrets" "$work/.kamal/secrets"
 
 echo "== image: built and pushed by Houston, not Kamal"
-# Kamal only deploys images labelled service=<name>; its own builder adds it.
 docker build -q --target production --label service=spike -t spike-build "$fixture/spike" >/dev/null
 for v in v1 v2 v3; do
   docker tag spike-build "127.0.0.1:5000/spike:$v" && docker push -q "127.0.0.1:5000/spike:$v" >/dev/null
@@ -47,7 +38,6 @@ docker pull -q "$kamal_image" >/dev/null
 docker pull -q curlimages/curl:8.16.0 >/dev/null
 
 echo "== accessories, then the first deploy"
-# Kamal's working directory isn't a git checkout, so every command gets --version.
 if kamal accessory boot all --version v1 >/tmp/spike-accessory-1.log 2>&1 && docker ps --format '{{.Names}}' | grep -qx spike-db; then
   ok "accessory spike-db booted"
 else
@@ -72,7 +62,7 @@ check_env() {
 }
 check_env HOSTILE "$hostile"
 check_env ERB '<%= 1 + 1 %>'
-check_env PLAIN 'a: b - c # {x} café'
+check_env PLAIN 'a: b - c '"#"' {x} café'
 check_env DOLLAR 'cost $5'
 check_env DB_HOST spike-db
 check_env DATABASE_URL "$HOUSTON_S_APP__DATABASE_URL"

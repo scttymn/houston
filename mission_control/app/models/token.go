@@ -8,11 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// TokenPrefix begins every personal token.
 const TokenPrefix = "hou_"
 
-// IssueToken makes a named personal token: the token itself, shown once,
-// and its row (only its digest is kept). A bad name is Refused, in words.
 func IssueToken(ctx context.Context, q *Queries, name string) (string, ApiToken, error) {
 	name = strings.TrimSpace(name)
 	var problems []string

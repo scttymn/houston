@@ -1,32 +1,19 @@
 #!/usr/bin/env bash
-# The deploy stage of install/test/orbstack.sh, on a machine whose Mission
-# Control is set up with the real Cloudflare tunnel (host-by-host mode on a
-# shared base domain). Deploys the spike fixture as houston-spike-test and,
-# with EQUIP_SOURCE (a Houston-ready copy of equip; never your repo), equip as
-# houston-equip-test, then checks both through Cloudflare from this Mac.
-#
-#   install/test/deploy-through-tunnel.sh <machine> <base domain>
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 machine="$1" base="$2"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-stage="$repo/.houston/e2e" # .houston ignores itself; the machine sees /Users
+stage="$repo/.houston/e2e"
 failures=0
 ok() { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 vm() { orb -m "$machine" -u root "$@"; }
 as_houston() { orb -m "$machine" -u houston bash -lc "$1"; }
-runner() { vm sh -c "$1"; } # a shell in the machine, for Mission Control's rails runner
+runner() { vm sh -c "$1"; }
 gitc='git -c user.name=houston-test -c user.email=test@houston.invalid'
 code_of() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1"; }
-# Cloudflare's edge can take a while to move a name off the other server's
-# wildcard onto the new record, so every first look waits up to 5 minutes.
-# shellcheck source=install/test/settle.sh
 . "$repo/install/test/settle.sh"
 
-# Never deploy over a name something already answers on: equip.svnmns.com is
-# a live app on the other server, which is why the test names are these.
 for app in houston-spike-test houston-equip-test; do
   got=$(code_of "https://$app.$base/")
   if [ "$got" != 404 ]; then
@@ -56,9 +43,6 @@ echo "== equip (a copy) as houston-equip-test"
 rm -rf "$stage" && mkdir -p "$stage/equip"
 tar -C "$EQUIP_SOURCE" --exclude=./.houston --exclude=./.kamal --exclude=./.git --exclude=./.claude --exclude=./tmp --exclude=./log \
   --exclude=./storage --exclude=./node_modules --exclude=./.env --exclude=./config/master.key -cf - . | tar -C "$stage/equip" -xf -
-# What git keeps of the excluded folders: their .keep files. Without
-# storage/.keep the image has no /rails/storage, the volume's mount point is
-# root's, and Rails (uid 1000) can't open its SQLite database.
 for keep in storage/.keep tmp/.keep log/.keep tmp/pids/.keep tmp/storage/.keep; do
   if [ -f "$EQUIP_SOURCE/$keep" ]; then mkdir -p "$stage/equip/$(dirname "$keep")" && cp "$EQUIP_SOURCE/$keep" "$stage/equip/$keep"; fi
 done
@@ -68,7 +52,6 @@ as_houston "rm -rf ~/equip && cp -r '$stage/equip' ~/equip && cd ~/equip &&
   git init -q -b main && git add -A && $gitc commit -qm equip"
 as_houston 'cd ~/equip && houston deploy' >/tmp/houston-equip-1.log 2>&1
 grep -q 'HOLD' /tmp/houston-equip-1.log && ok "the first deploy holds for RAILS_MASTER_KEY" || bad "HOLD: $(tail -2 /tmp/houston-equip-1.log)"
-# The key goes from the staged file straight into rails runner's environment.
 runner "V=\$(cat '$stage/master.key') docker compose -f /opt/houston/compose.yml exec -T -e V mission-control bin/rails runner 'Project.find_by!(name: \"houston-equip-test\").secrets.create!(key: \"RAILS_MASTER_KEY\", value: ENV.fetch(\"V\"))'" >/dev/null
 rm -f "$stage/master.key"
 if as_houston 'cd ~/equip && houston deploy' >/tmp/houston-equip-2.log 2>&1; then ok "GO"; else bad "deploy"; tail -30 /tmp/houston-equip-2.log; fi
@@ -90,6 +73,6 @@ as_houston 'cd ~/equip && houston deploy' >/tmp/houston-equip-4.log 2>&1; code=$
 [ "$(code_of "https://houston-equip-test.$base/up")" = 200 ] && ok "the previous version still answers 200" || bad "the previous version stopped answering"
 
 records=$(vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner '
-  Project.order(:name).each { |p| puts "#{p.name}: " + p.deploys.order(:number).map { |d| "##{d.number} #{d.status}" }.join(", ") }')
+  Project.order(:name).each { |p| puts p.name + ": " + p.deploys.order(:number).map { |d| "#" + d.number.to_s + " " + d.status }.join(", ") }')
 printf '%s\n' "$records" | sed 's/^/    /'
 exit "$((failures > 0))"

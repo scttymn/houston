@@ -107,7 +107,6 @@ type MarkTokenUsedParams struct {
 	Before sql.NullTime
 }
 
-// At most one write a minute, however busy the token is.
 func (q *Queries) MarkTokenUsed(ctx context.Context, arg MarkTokenUsedParams) error {
 	_, err := q.db.ExecContext(ctx, markTokenUsed, arg.Now, arg.ID, arg.Before)
 	return err

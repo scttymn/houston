@@ -9,9 +9,6 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// The instance comes from the git branch: the main one is <name>.localhost,
-// any other <branch>.<name>.localhost, each its own Compose project
-// (docs/plans/dev-localhost.md, row 9).
 func TestDevInstanceName(t *testing.T) {
 	repo := func(head string) string {
 		dir := t.TempDir()

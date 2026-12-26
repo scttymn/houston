@@ -32,7 +32,6 @@ type FirstBusyDeployRow struct {
 	Project string
 }
 
-// The oldest deploy an update would cut short.
 func (q *Queries) FirstBusyDeploy(ctx context.Context) (FirstBusyDeployRow, error) {
 	row := q.db.QueryRowContext(ctx, firstBusyDeploy)
 	var i FirstBusyDeployRow
@@ -56,7 +55,6 @@ type FirstBusyRunRow struct {
 	Project   string
 }
 
-// The oldest backup run an update would cut short.
 func (q *Queries) FirstBusyRun(ctx context.Context) (FirstBusyRunRow, error) {
 	row := q.db.QueryRowContext(ctx, firstBusyRun)
 	var i FirstBusyRunRow
@@ -140,7 +138,6 @@ type SettleUpdateParams struct {
 	ID     int64
 }
 
-// Once: only while it's running.
 func (q *Queries) SettleUpdate(ctx context.Context, arg SettleUpdateParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, settleUpdate,
 		arg.Status,

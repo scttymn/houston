@@ -15,8 +15,6 @@ import (
 	"github.com/scttymn/houston/mission_control/test/testapp"
 )
 
-// throughCloudflare is the app with setup finished, DNS host by host
-// through a fake Cloudflare (zones svnmns.com and example.com).
 func throughCloudflare(t *testing.T) (*app.App, http.Handler, *cloudflaretest.Fake) {
 	t.Helper()
 	f := cloudflaretest.New(t)
@@ -37,8 +35,6 @@ func names(records []cloudflare.Record) string {
 	return strings.Join(out, " ")
 }
 
-// Before its first GO a project's names stay where they are; after it,
-// every sync points them, and a dropped domain's record goes.
 func TestSyncPointsDNS(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	body := payload(map[string]any{"variables": []any{}})
@@ -67,7 +63,6 @@ func TestSyncPointsDNS(t *testing.T) {
 	is(t, post(h, "POST", "/api/projects/sync", body, nil), 502, `{"error":"Cloudflare said no while pointing shop.svnmns.com at the tunnel: Rate limited"}`)
 }
 
-// A host record Houston didn't make is someone else's: the sync is NO-GO.
 func TestSyncRefusesAnotherRecord(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	body := payload(map[string]any{"variables": []any{}})
@@ -78,8 +73,6 @@ func TestSyncRefusesAnotherRecord(t *testing.T) {
 		`{"error":"NO-GO: shop.svnmns.com already exists and Houston didn't create it (no managed-by:houston comment). Remove it in Cloudflare, then deploy again."}`)
 }
 
-// A project in maintenance keeps every hostname on the page, custom domains
-// a sync added included.
 func TestSyncPushesMaintenanceRoutes(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)
@@ -93,8 +86,6 @@ func TestSyncPushesMaintenanceRoutes(t *testing.T) {
 	}
 }
 
-// A sync that goes on makes the project's volumes; one that holds doesn't
-// (where they live can still be chosen), and Docker's no is the sync's.
 func TestSyncPlacesVolumes(t *testing.T) {
 	a := testapp.New(t)
 	docker := &dockercmdtest.Fake{}
@@ -119,8 +110,6 @@ func TestSyncPlacesVolumes(t *testing.T) {
 		`{"error":"couldn't create shop_logs: disk full"}`)
 }
 
-// A restore's check that catches its project up to a restore that switched
-// silently points what that restore's kept compose.yml names.
 func TestSyncRestoreCheckPointsAdopted(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.svnmns.com"}}), nil)

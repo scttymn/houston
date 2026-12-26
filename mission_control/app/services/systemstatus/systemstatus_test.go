@@ -82,8 +82,6 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-// A route answers as this install through Cloudflare; a miss is HOLD for
-// the switch-over's 10 minutes, then NO-GO, and is probed again sooner.
 func TestRoute(t *testing.T) {
 	answer, code := "me", 200
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,8 +131,6 @@ func TestRoute(t *testing.T) {
 	}
 }
 
-// Cloudflare's edge with no certificate for the name (a base on a
-// subdomain): the reason says so, and what fixes it.
 func TestRouteNoCertificate(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

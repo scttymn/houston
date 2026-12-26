@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// docs/plans/copy-project.md, Batch 5: houston copy.
 func TestCopy(t *testing.T) {
 	followEvery = time.Millisecond
 	t.Cleanup(func() { followEvery = 2 * time.Second })

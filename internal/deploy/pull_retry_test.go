@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// kamal deploy pulls the image first, before its deploy lock or any
-// container. When Docker's containerd store fails to unpack a layer (as it
-// did when three deploys pulled the same layers at once), the deploy tries
-// once more.
-
-// kamalPullFailed is kamal deploy's output when its docker pull failed,
-// as equip's deploy #7 logged it.
 const kamalPullFailed = "Pull app image...\n" +
 	"  INFO [58e0f178] Running docker login 127.0.0.1:5000 -u [REDACTED] -p [REDACTED] on 127.0.0.1\n" +
 	"  INFO [58e0f178] Finished in 0.145 seconds with exit status 0 (successful).\n" +
@@ -26,14 +19,12 @@ const kamalPullFailed = "Pull app image...\n" +
 	"failed call to UtimesNanoAt for /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/1588/fs/usr/local/bundle/ruby/3.4.0/build_info: no such file or directory\n" +
 	"\x1b[0m\n"
 
-// kamalValidateFailed: the pull worked, and the image's check didn't.
 const kamalValidateFailed = "Pull app image...\n" +
 	"  INFO [994388f1] Running docker pull 127.0.0.1:5000/shop:" + sha + " on 127.0.0.1\n" +
 	"  INFO [994388f1] Finished in 3.1 seconds with exit status 0 (successful).\n" +
 	"  INFO [aa11bb22] Running docker inspect -f '{{ .Config.Labels.service }}' 127.0.0.1:5000/shop:" + sha + " on 127.0.0.1\n" +
 	"  \x1b[31mERROR (SSHKit::Command::Failed): Exception while executing on host 127.0.0.1: docker exit status: 1\n"
 
-// kamalBootFailed: past the pull, Kamal had started changing things.
 const kamalBootFailed = "Pull app image...\n" +
 	"  INFO [994388f1] Running docker pull 127.0.0.1:5000/shop:" + sha + " on 127.0.0.1\n" +
 	"  INFO [994388f1] Finished in 3.1 seconds with exit status 0 (successful).\n" +
@@ -41,8 +32,6 @@ const kamalBootFailed = "Pull app image...\n" +
 	"  INFO [cc33dd44] Running docker pull basecamp/kamal-proxy:v0.9.2 on 127.0.0.1\n" +
 	"  \x1b[31mERROR (SSHKit::Command::Failed): Exception while executing on host 127.0.0.1: docker exit status: 1\n"
 
-// kamalDeploys makes kamal deploy write each of outputs in turn, exiting 1
-// for each ("" exits 0).
 func kamalDeploys(h *harness, outputs ...string) {
 	n := 0
 	h.docker.emit = func(what string) string {
@@ -117,7 +106,6 @@ func TestRestoreRetriesAFailedPullOnce(t *testing.T) {
 	}
 }
 
-// Stream output arrives in pieces that split lines anywhere.
 func TestPullWatchReadsSplitLines(t *testing.T) {
 	var out strings.Builder
 	w := &pullWatch{w: &out}

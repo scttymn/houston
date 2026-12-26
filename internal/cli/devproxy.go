@@ -15,16 +15,10 @@ import (
 	"github.com/scttymn/houston/internal/variant"
 )
 
-// houston-dev-proxy serves every houston dev instance by name
-// (docs/plans/dev-localhost.md): kamal-proxy, as on the server, published on
-// 127.0.0.1:${HOUSTON_DEV_PORT:-80} and reaching apps on variant.DevNetwork.
 const devProxy = "houston-dev-proxy"
 
-// devProxyImage is kamal-proxy pinned by digest: a moved tag can't change
-// what runs.
 const devProxyImage = "basecamp/kamal-proxy:v0.10.0@sha256:8278e2f5c565bb957962e32fb45eeb5ac7287c6c8033616c26e7784afaa1ebfc"
 
-// devProxyPort is the host port the proxy listens on: HOUSTON_DEV_PORT, or 80.
 func devProxyPort() (string, error) {
 	port := os.Getenv("HOUSTON_DEV_PORT")
 	if port == "" {
@@ -36,9 +30,6 @@ func devProxyPort() (string, error) {
 	return port, nil
 }
 
-// ensureDevProxy makes sure the network exists and the proxy runs, on this
-// image and port: it's created when missing, started when stopped, and made
-// again when it's an older image or another port.
 func ensureDevProxy(d docker.Runner, port string) error {
 	if _, err := d.Output("network", "inspect", variant.DevNetwork); err != nil {
 		if _, err := d.Output("network", "create", variant.DevNetwork); err != nil {
@@ -59,7 +50,7 @@ func ensureDevProxy(d docker.Runner, port string) error {
 		d.Output("rm", "-f", devProxy)
 	}
 	if _, err := d.Output("run", "-d", "--name", devProxy, "--restart", "unless-stopped", "--network", variant.DevNetwork, "-p", "127.0.0.1:"+port+":80", devProxyImage); err != nil {
-		d.Output("rm", "-f", devProxy) // docker run leaves a container it couldn't start
+		d.Output("rm", "-f", devProxy)
 		return proxyFailed(err, port)
 	}
 	return nil
@@ -74,8 +65,6 @@ func proxyFailed(err error, port string) error {
 	if strings.Contains(msg, "port is already allocated") || strings.Contains(msg, "address already in use") {
 		return fmt.Errorf("port %s is taken on this machine, so houston-dev-proxy can't serve *.localhost there; free it, or run with HOUSTON_DEV_PORT=%s (the app is then at <name>.localhost:%s)", port, other, other)
 	}
-	// Rootless Docker: the kernel keeps ports under 1024 for root until told
-	// otherwise. Allowing it once keeps <name>.localhost free of a port.
 	if strings.Contains(msg, "cannot expose privileged port") {
 		return fmt.Errorf("rootless Docker can't bind port %s, so houston-dev-proxy can't serve *.localhost there. Allow it once with:\n"+
 			"  echo 'net.ipv4.ip_unprivileged_port_start=%s' | sudo tee /etc/sysctl.d/99-rootless-docker.conf && sudo sysctl --system\n"+
@@ -84,8 +73,6 @@ func proxyFailed(err error, port string) error {
 	return fmt.Errorf("couldn't start houston-dev-proxy: %v", err)
 }
 
-// nameInUse says which other checkout's running containers hold this
-// instance's name, or "".
 func nameInUse(d docker.Runner, project, dir string) string {
 	out, _ := d.Output("ps", "--filter", "label=com.docker.compose.project="+project, "--format", `{{.Label "com.docker.compose.project.working_dir"}}`)
 	for _, line := range strings.Split(string(out), "\n") {
@@ -96,16 +83,8 @@ func nameInUse(d docker.Runner, project, dir string) string {
 	return ""
 }
 
-// devCheckNameAfter is how long the route may wait before Houston checks
-// whether the app refuses its name.
 var devCheckNameAfter = 30 * time.Second
 
-// routeWhenUp has the proxy route n.Host to the app once it passes its
-// health path (kamal-proxy waits for that), then says where it answers. If
-// it's still waiting after devCheckNameAfter, Houston asks the health path
-// once itself, with the name the proxy uses: a 403 is a host check refusing
-// the name, which it says at once. The returned stop ends the wait and
-// removes the route.
 func routeWhenUp(d docker.Runner, name string, n devNames, containerPort int, health, hostPort string, stderr io.Writer) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	routed := make(chan struct{})
@@ -141,7 +120,7 @@ func routeWhenUp(d docker.Runner, name string, n devNames, containerPort int, he
 			return
 		}
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-			return // compose ended first: nothing to say about the route
+			return
 		}
 		fmt.Fprintf(stderr, "houston: %s isn't routed: the app didn't answer %s within 10 minutes (it's still running; its output is above)\n", n.Host, health)
 	}()

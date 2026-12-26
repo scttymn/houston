@@ -10,12 +10,6 @@ import (
 	"time"
 )
 
-// houston update: update the server to a release from anywhere
-// (docs/plans/update-from-mission-control.md, row 11).
-
-// updateServer answers POST /api/v1/update with a running update, then each
-// GET with the next of polls ("" for Mission Control not answering, as while
-// it restarts).
 func updateServer(t *testing.T, polls ...string) (sent *[]map[string]any) {
 	var mu sync.Mutex
 	sent = &[]map[string]any{}

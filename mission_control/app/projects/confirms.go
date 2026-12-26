@@ -24,16 +24,11 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// by is who's signed in: their email.
 func by(r *http.Request) string {
 	u, _ := auth.Current(r)
 	return u.EmailAddress
 }
 
-// Snapshots is GET /projects/{name}/snapshots?kind=: the Snapshots panel's
-// list, a lazy frame (listing a remote repository can take seconds). Every
-// tab lists, so the tabs' counts stay put; Settings shows even when the
-// listing fails.
 func (c Controller) ShowSnapshots(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -90,7 +85,6 @@ func (c Controller) ShowSnapshots(w http.ResponseWriter, r *http.Request) error 
 		}
 		for _, snap := range all {
 			s.Counts[snap.Kind]++
-			// A deleted project's final snapshot sits with the ones taken before a change.
 			if snap.Kind == s.Kind || (s.Kind == "deploy" && snap.Kind == "final") {
 				s.List = append(s.List, snap)
 			}
@@ -102,9 +96,6 @@ func (c Controller) ShowSnapshots(w http.ResponseWriter, r *http.Request) error 
 	return web.Render(w, r, http.StatusOK, SnapshotsFrame(s))
 }
 
-// DownloadSnapshot is GET /projects/{name}/snapshots/{id}/download
-// ?location=: everything in one snapshot as a zip, streamed from restic. A
-// refusal comes before any byte, so it can still be a redirect.
 func (c Controller) DownloadSnapshot(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -134,8 +125,6 @@ func (c Controller) DownloadSnapshot(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
-// restoring is the snapshot and location a restore names, or a redirect
-// saying why they can't be read.
 func (c Controller) restoring(w http.ResponseWriter, r *http.Request, snapshot, location string) (Restore, bool, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -172,7 +161,6 @@ func (c Controller) restoring(w http.ResponseWriter, r *http.Request, snapshot, 
 	return rs, true, nil
 }
 
-// NewRestore is GET /projects/{name}/restores/new?snapshot=&location=.
 func (c Controller) NewRestore(w http.ResponseWriter, r *http.Request) error {
 	rs, ok, err := c.restoring(w, r, r.URL.Query().Get("snapshot"), r.URL.Query().Get("location"))
 	if err != nil || !ok {
@@ -181,8 +169,6 @@ func (c Controller) NewRestore(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, RestorePage(rs))
 }
 
-// CreateRestore is POST /projects/{name}/restores: the restore queued once
-// the admin typed the project's name, then its page.
 func (c Controller) CreateRestore(w http.ResponseWriter, r *http.Request) error {
 	rs, ok, err := c.restoring(w, r, r.PostFormValue("snapshot"), r.PostFormValue("location"))
 	if err != nil || !ok {
@@ -205,7 +191,6 @@ func (c Controller) CreateRestore(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// copying is the Copy page's.
 func (c Controller) copying(r *http.Request) (Copy, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -250,7 +235,6 @@ func (c Controller) copying(r *http.Request) (Copy, error) {
 	return cp, nil
 }
 
-// volumeWords are each volume with where it lives: "data (nas)".
 func (c Controller) volumeWords(ctx context.Context, q *models.Queries, p models.Project) ([]string, error) {
 	chosen, err := q.ProjectVolumeChoices(ctx, p.ID)
 	if err != nil {
@@ -271,8 +255,6 @@ func (c Controller) volumeWords(ctx context.Context, q *models.Queries, p models
 	return out, nil
 }
 
-// NewCopy is GET /projects/{name}/copy/new: copying to the new name its
-// compose.yml gives.
 func (c Controller) NewCopy(w http.ResponseWriter, r *http.Request) error {
 	cp, err := c.copying(r)
 	if err != nil {
@@ -281,7 +263,6 @@ func (c Controller) NewCopy(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, CopyPage(cp))
 }
 
-// CreateCopy is POST /projects/{name}/copy: asked, then the copy's deploy.
 func (c Controller) CreateCopy(w http.ResponseWriter, r *http.Request) error {
 	cp, err := c.copying(r)
 	if err != nil {
@@ -308,7 +289,6 @@ func (c Controller) CreateCopy(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// copyOf is the project the request names and the copy that made it.
 func (c Controller) copyOf(r *http.Request) (models.Project, models.ProjectCopy, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -321,7 +301,6 @@ func (c Controller) copyOf(r *http.Request) (models.Project, models.ProjectCopy,
 	return p, cp, err
 }
 
-// CancelCopy is POST /projects/{name}/copy/cancel, on the new project.
 func (c Controller) CancelCopy(w http.ResponseWriter, r *http.Request) error {
 	p, cp, err := c.copyOf(r)
 	if err != nil {
@@ -352,8 +331,6 @@ func (c Controller) CancelCopy(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// UndoCopy is POST /projects/{name}/copy/undo {confirm}, on the new
-// project: the hosts back to the old one, then this one deleted.
 func (c Controller) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	p, cp, err := c.copyOf(r)
 	if err != nil {
@@ -381,7 +358,6 @@ func (c Controller) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// deleting is the Delete page's.
 func (c Controller) deleting(r *http.Request) (Delete, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -430,7 +406,6 @@ func (c Controller) deleting(r *http.Request) (Delete, error) {
 	return d, nil
 }
 
-// NewDeletion is GET /projects/{name}/deletion/new.
 func (c Controller) NewDeletion(w http.ResponseWriter, r *http.Request) error {
 	d, err := c.deleting(r)
 	if err != nil {
@@ -439,9 +414,6 @@ func (c Controller) NewDeletion(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, DeletePage(d))
 }
 
-// CreateDeletion is POST /projects/{name}/deletion {confirm,
-// delete_backups}: asked, then its page. Asking again for one that stopped
-// partway (Finish deleting) resumes it.
 func (c Controller) CreateDeletion(w http.ResponseWriter, r *http.Request) error {
 	d, err := c.deleting(r)
 	if err != nil {
@@ -469,8 +441,6 @@ func (c Controller) CreateDeletion(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// ShowDeletion is GET /deletions/{id}: its steps and log while it runs
-// (the page refreshes itself), then what's left.
 func (c Controller) ShowDeletion(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	q := models.New(c.DB.Read)
@@ -491,7 +461,6 @@ func (c Controller) ShowDeletion(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, DeletionPage(page))
 }
 
-// truncate is s cut to n characters, "..." at the end of a cut one.
 func truncate(s string, n int) string {
 	if len([]rune(s)) <= n {
 		return s

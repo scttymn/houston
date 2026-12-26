@@ -1,13 +1,3 @@
-// Package serverupdate updates this server to a Houston release, started
-// from Mission Control, so it doesn't take
-// SSH on the server's network. The helper container houston-update runs
-// the release's installer on the host (update-helper.sh) and, if that
-// fails, installs the version the server ran again. Settle records how it
-// went.
-//
-// One runs at a time: the running row is the lock (a partial unique
-// index). While it runs, runners get no deploys and backups wait: the
-// installer recreates the runners, which would cut one short.
 package serverupdate
 
 import (
@@ -33,37 +23,24 @@ import (
 var script string
 
 const (
-	// Helper is the helper container's name.
-	Helper = "houston-update"
-	// Long is when an update is taking long: the helper gives each install
-	// 20 minutes, so it ends within about 40.
-	Long = 20 * time.Minute
-	// logLines is how much of the helper's log is kept: plenty for an
-	// installer run, bounded.
+	Helper   = "houston-update"
+	Long     = 20 * time.Minute
 	logLines = "500"
 )
 
-// Refused is an update that can't start now, in words.
 type Refused string
 
 func (r Refused) Error() string { return string(r) }
 
-// Updater starts and settles updates.
 type Updater struct {
-	DB     *db.DB
-	Docker dockercmd.Runner
-	Own    owncontainer.Own
-	// Version is the Houston this Mission Control is (app.HoustonVersion).
-	Version string
-	// Repo is Houston's on GitHub; RunnerImage (HOUSTON_RUNNER_IMAGE) runs
-	// the helper; Runners (HOUSTON_RUNNERS) is how many the installer keeps.
+	DB                         *db.DB
+	Docker                     dockercmd.Runner
+	Own                        owncontainer.Own
+	Version                    string
 	Repo, RunnerImage, Runners string
 	Log                        *slog.Logger
 }
 
-// Start starts the update to version ("": the latest release known).
-// Refused, with nothing saved and no helper, when it can't run now. The
-// caller follows it (the job, every few seconds).
 func (u Updater) Start(ctx context.Context, version string, now time.Time) (models.ServerUpdate, error) {
 	from := u.Version
 	if !models.IsRelease(from) {
@@ -108,8 +85,6 @@ func (u Updater) Start(ctx context.Context, version string, now time.Time) (mode
 	if err != nil {
 		return update, err
 	}
-	// Saved first, then checked: once the row is saved no deploy or backup
-	// can be claimed, so one claimed before it is caught here.
 	if err := u.run(ctx, to, from, dir); err != nil {
 		if deleteErr := models.New(u.DB.Write).DeleteUpdate(context.WithoutCancel(ctx), update.ID); deleteErr != nil {
 			return update, deleteErr
@@ -120,7 +95,6 @@ func (u Updater) Start(ctx context.Context, version string, now time.Time) (mode
 	return update, nil
 }
 
-// run checks nothing's underway, then starts the helper.
 func (u Updater) run(ctx context.Context, to, from, dir string) error {
 	q := models.New(u.DB.Read)
 	if d, err := q.FirstBusyDeploy(ctx); err == nil {
@@ -141,7 +115,7 @@ func (u Updater) run(ctx context.Context, to, from, dir string) error {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	u.Docker.Run(ctx, []string{"rm", Helper}, dockercmd.Opts{Timeout: 10 * time.Second}) // a finished one; a running one stays, and the run below is refused
+	u.Docker.Run(ctx, []string{"rm", Helper}, dockercmd.Opts{Timeout: 10 * time.Second})
 	ran := u.Docker.Run(ctx, []string{"run", "-d", "--name", Helper, "--privileged", "--pid=host", "--user", "0",
 		"-e", "HOUSTON_UPDATE_TO=" + to, "-e", "HOUSTON_UPDATE_FROM=" + from, "-e", "HOUSTON_REPO=" + u.Repo,
 		"-e", "HOUSTON_DIR=" + dir, "-e", "HOUSTON_RUNNERS=" + u.Runners,
@@ -153,10 +127,6 @@ func (u Updater) run(ctx context.Context, to, from, dir string) error {
 	return nil
 }
 
-// Settle records how the running update went, once its helper has ended,
-// and follows it meanwhile (its log so far, its latest step). Docker not
-// answering changes nothing: the next look tries again. changed is whether
-// the flight board should refresh: a new step, or the update done.
 func (u Updater) Settle(ctx context.Context, now time.Time) (changed bool, err error) {
 	update, err := models.New(u.DB.Read).RunningUpdate(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -203,8 +173,6 @@ func (u Updater) Settle(ctx context.Context, now time.Time) (changed bool, err e
 
 var noSuchContainer = regexp.MustCompile(`(?i)no such (object|container)`)
 
-// follow saves what the running update is doing: its log so far and the
-// installer's latest step (a "==> " line); moved is a new step.
 func (u Updater) follow(ctx context.Context, update models.ServerUpdate, now time.Time) (moved bool, err error) {
 	ran := u.Docker.Run(ctx, []string{"logs", "--tail", logLines, Helper}, dockercmd.Opts{Timeout: 10 * time.Second})
 	if !ran.OK {
@@ -225,9 +193,6 @@ func (u Updater) follow(ctx context.Context, update models.ServerUpdate, now tim
 	return moved, models.New(u.DB.Write).FollowUpdate(ctx, models.FollowUpdateParams{Step: step, Log: ran.Output, UpdatedAt: now, ID: update.ID})
 }
 
-// outcome is how it went: the helper exits 0 when it installed the new
-// version (and this Mission Control, restarted, is it), 3 when it failed
-// and put the old one back.
 func (u Updater) outcome(update models.ServerUpdate, code int, log string) (string, string) {
 	switch code {
 	case 0:
@@ -241,7 +206,6 @@ func (u Updater) outcome(update models.ServerUpdate, code int, log string) (stri
 	return "no_go", log
 }
 
-// StepName is an installer's "==> " line as a step: capitalized, short.
 func StepName(line string) string {
 	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "==> "), "houston update: "))
 	if len(s) > 0 && s[0] >= 'a' && s[0] <= 'z' && (len(s) == 1 || s[1] < '0' || s[1] > '9') {
@@ -250,8 +214,6 @@ func StepName(line string) string {
 	return truncate(s, 120)
 }
 
-// truncate is at most n characters, "..." at the end
-// of a cut one.
 func truncate(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s

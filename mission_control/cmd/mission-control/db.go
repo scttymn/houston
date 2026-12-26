@@ -17,14 +17,6 @@ import (
 	"github.com/scttymn/houston/mission_control/db/seeds"
 )
 
-// dbCommand is `mission-control db ...`:
-//
-//	migrate       runs what's pending; in development it rewrites db/schema.sql
-//	rollback [N]  undoes the last migration (or N)
-//	status        every migration, and whether it ran
-//	seed          db/seeds
-//	reset         development only: an empty database, migrated and seeded
-//	console       sqlite3 on the database (or gantry's own console)
 func dbCommand(ctx context.Context, cfg config.Config, args []string, in io.Reader, out, errOut io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(errOut, usage)
@@ -108,8 +100,6 @@ func dbCommand(ctx context.Context, cfg config.Config, args []string, in io.Read
 	return 0
 }
 
-// writeSchema rewrites db/schema.sql: the schema the migrations leave, for
-// sqlc and for reading.
 func writeSchema(ctx context.Context, d *db.DB) error {
 	s, err := d.Schema(ctx, migrations.Table)
 	if err != nil {
@@ -118,7 +108,6 @@ func writeSchema(ctx context.Context, d *db.DB) error {
 	return os.WriteFile("db/schema.sql", []byte(s), 0o644)
 }
 
-// reset empties the database, in development only.
 func reset(ctx context.Context, cfg config.Config) error {
 	if !cfg.Development() {
 		return errors.New("reset empties the database, so it runs in development only (GANTRY_ENV=development)")
@@ -132,9 +121,6 @@ func reset(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
-// console is sqlite3 on the database, attached to the terminal
-// or gantry's own SQL console where it isn't installed:
-// the production image has only the app.
 func console(ctx context.Context, cfg config.Config, in io.Reader, out, errOut io.Writer) int {
 	cmd := exec.Command("sqlite3", sqlitePath(cfg.DatabaseURL))
 	if cmd.Err != nil {
@@ -161,7 +147,6 @@ func console(ctx context.Context, cfg config.Config, in io.Reader, out, errOut i
 	return 0
 }
 
-// sqlitePath is the file a sqlite:// URL names.
 func sqlitePath(url string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(url, "sqlite:"), "//")
 }

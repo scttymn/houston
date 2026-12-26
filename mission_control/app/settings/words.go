@@ -23,7 +23,6 @@ func deref(s *string) string {
 	return *s
 }
 
-// repairState is a repair result's chip: GO for OK and DNS OK.
 func repairState(state string) string {
 	if state == "OK" || state == "DNS OK" {
 		return "go"

@@ -1,16 +1,3 @@
-// Package appstats is each app's CPU, memory and disk right now, from
-// Docker, for the flight board. It's read only
-// while someone's looking: an open board asks every 30 seconds, and the API
-// when asked, through Fresh, which reads Docker when the last reading is
-// over FreshFor old. With no one looking, nothing reads Docker. The
-// readings are kept in the process, so a page that renders shows the last.
-//
-// An app's containers are Houston's own names: its web containers
-// <project>-web-<sha>, its accessories <project>-<service>[-g<n>], and its
-// volumes <project>[.g<n>]_<name>. CPU is in cores; a limit counts only
-// when every running container of the app has one. Without one, a share is
-// of the host's: its cores and memory (docker info), and the disk Docker
-// keeps its volumes on (the one Mission Control's container is on).
 package appstats
 
 import (
@@ -30,34 +17,27 @@ import (
 )
 
 const (
-	// StaleAfter is when a reading is too old to show as now.
 	StaleAfter = 2 * time.Minute
-	// FreshFor is how long a reading stands before Fresh reads again.
-	FreshFor = 25 * time.Second
-	// diskEvery is how often the volumes' sizes are read (slow).
-	diskEvery = 5 * time.Minute
-	timeout   = 20 * time.Second
+	FreshFor   = 25 * time.Second
+	diskEvery  = 5 * time.Minute
+	timeout    = 20 * time.Second
 )
 
-// Reading is one app's, at SampledAt.
 type Reading struct {
 	CPUCores    float64
-	CPULimit    *float64 // cores; nil without one on every container
+	CPULimit    *float64
 	MemoryBytes int64
 	MemoryLimit *int64
 	DiskBytes   int64
 	SampledAt   time.Time
-	// Host is the host's cores, memory and disk ("cpus", "memory", "disk").
-	Host map[string]int64
+	Host        map[string]int64
 }
 
-// MarshalJSON is the API's view of it.
 func (r Reading) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]any{"cpu_cores": math.Round(r.CPUCores*1e4) / 1e4, "cpu_limit": r.CPULimit, "memory_bytes": r.MemoryBytes,
 		"memory_limit": r.MemoryLimit, "disk_bytes": r.DiskBytes, "sampled_at": r.SampledAt})
 }
 
-// Stale is a reading too old to show as now.
 func (r Reading) Stale(now time.Time) bool { return r.SampledAt.Before(now.Add(-StaleAfter)) }
 
 func (r Reading) host(key string) float64 {
@@ -67,8 +47,6 @@ func (r Reading) host(key string) float64 {
 	return 0
 }
 
-// CPUWhole is what a CPU share is of: the limit, or the host's cores (0:
-// unknown). MemoryWhole and DiskWhole are memory's and disk's.
 func (r Reading) CPUWhole() float64 {
 	if r.CPULimit != nil && *r.CPULimit > 0 {
 		return *r.CPULimit
@@ -85,7 +63,6 @@ func (r Reading) MemoryWhole() float64 {
 
 func (r Reading) DiskWhole() float64 { return r.host("disk") }
 
-// CPUOfHost and MemoryOfHost are whether a share is of the host's.
 func (r Reading) CPUOfHost() bool {
 	return !(r.CPULimit != nil && *r.CPULimit > 0) && r.CPUWhole() > 0
 }
@@ -94,7 +71,6 @@ func (r Reading) MemoryOfHost() bool {
 	return !(r.MemoryLimit != nil && *r.MemoryLimit > 0) && r.MemoryWhole() > 0
 }
 
-// Percents of the whole, unrounded; ok is false when the whole is unknown.
 func (r Reading) CPUPercent() (float64, bool) { return percent(r.CPUCores, r.CPUWhole()) }
 func (r Reading) MemoryPercent() (float64, bool) {
 	return percent(float64(r.MemoryBytes), r.MemoryWhole())
@@ -108,20 +84,16 @@ func percent(part, whole float64) (float64, bool) {
 	return 100 * part / whole, true
 }
 
-// kept is the last reading of them all.
 type kept struct {
 	sampledAt time.Time
 	projects  map[string]Reading
-	disk      map[string]int64 // each volume's bytes; nil before the first read
+	disk      map[string]int64
 	diskAt    time.Time
 	host      map[string]int64
 }
 
-// Stats reads Docker and keeps the readings.
 type Stats struct {
-	Docker dockercmd.Runner
-	// DiskSize is the size of the disk under Mission Control's container, in
-	// bytes (0: unknown); nil is RootDisk.
+	Docker   dockercmd.Runner
 	DiskSize func() int64
 	Log      *slog.Logger
 
@@ -130,8 +102,6 @@ type Stats struct {
 	kept     *kept
 }
 
-// For is the project's latest reading, or nil when nothing of it was
-// running.
 func (s *Stats) For(name string) *Reading {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,9 +115,6 @@ func (s *Stats) For(name string) *Reading {
 	return &r
 }
 
-// Fresh reads Docker when the last reading is over FreshFor old: one read at
-// a time, so boards open together share it (one that asks while another
-// reads gets the reading there is).
 func (s *Stats) Fresh(ctx context.Context, projects []models.Project, now time.Time) {
 	s.mu.Lock()
 	fresh := s.kept != nil && s.kept.sampledAt.After(now.Add(-FreshFor))
@@ -159,8 +126,6 @@ func (s *Stats) Fresh(ctx context.Context, projects []models.Project, now time.T
 	s.Sample(ctx, projects, now)
 }
 
-// Sample reads Docker and keeps a reading per project. Docker failing keeps
-// the last readings.
 func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.Time) {
 	s.mu.Lock()
 	last := s.kept
@@ -176,9 +141,6 @@ func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.
 	for k, v := range last.host {
 		host[k] = v
 	}
-	// The host's cores and memory each time (docker info is quick); its
-	// disk's size with the volumes (slow: every 5 minutes), or now when it's
-	// missing.
 	if machine, ok := s.readMachine(ctx); ok {
 		host["cpus"], host["memory"] = machine[0], machine[1]
 	}
@@ -245,7 +207,6 @@ func (s *Stats) diskSize() int64 {
 	return RootDisk()
 }
 
-// RootDisk is the size of the disk under /, in bytes (0: unknown).
 func RootDisk() int64 {
 	var fs syscall.Statfs_t
 	if syscall.Statfs("/", &fs) != nil {
@@ -254,8 +215,6 @@ func RootDisk() int64 {
 	return int64(fs.Blocks) * fs.Bsize
 }
 
-// containers matches p's containers' names: its web containers, its
-// accessories in any generation.
 func containers(p models.Project) *regexp.Regexp {
 	names := []string{regexp.QuoteMeta(p.Name) + `-web-[0-9a-fA-F]{7,}`}
 	for _, service := range p.Accessories() {
@@ -271,8 +230,6 @@ type container struct {
 	nanoCPUs            int64
 }
 
-// readContainers are the running containers: name, CPU (cores), memory
-// used, and their limits (0: none). ok is false when Docker can't say.
 func (s *Stats) readContainers(ctx context.Context) ([]container, bool) {
 	stats := s.Docker.Run(ctx, []string{"stats", "--no-stream", "--format", "{{json .}}"}, dockercmd.Opts{Timeout: timeout})
 	if !stats.OK {
@@ -318,7 +275,6 @@ func (s *Stats) readContainers(ctx context.Context) ([]container, bool) {
 	return out, true
 }
 
-// readVolumes is each volume's size in bytes.
 func (s *Stats) readVolumes(ctx context.Context) (map[string]int64, bool) {
 	df := s.Docker.Run(ctx, []string{"system", "df", "-v", "--format", "{{json .Volumes}}"}, dockercmd.Opts{Timeout: timeout})
 	if !df.OK {
@@ -337,7 +293,6 @@ func (s *Stats) readVolumes(ctx context.Context) (map[string]int64, bool) {
 	return out, true
 }
 
-// readMachine is the host's cores and memory (docker info).
 func (s *Stats) readMachine(ctx context.Context) ([2]int64, bool) {
 	info := s.Docker.Run(ctx, []string{"info", "--format", "{{.NCPU}} {{.MemTotal}}"}, dockercmd.Opts{Timeout: timeout})
 	if !info.OK {
@@ -363,8 +318,6 @@ var units = map[string]float64{"B": 1, "kB": 1e3, "KB": 1e3, "MB": 1e6, "GB": 1e
 
 var size = regexp.MustCompile(`^([\d.]+)\s*([A-Za-z]+)$`)
 
-// Bytes is Docker's size in bytes: "310.2MiB", "48.2MB", "0B" (it writes
-// both kinds of unit); 0 when it isn't one.
 func Bytes(text string) int64 {
 	m := size.FindStringSubmatch(strings.TrimSpace(text))
 	if m == nil {

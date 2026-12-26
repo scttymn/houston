@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
-# Build step 4's real run, a stage of install/test/orbstack.sh: on a machine
-# whose Mission Control has the real Cloudflare tunnel, a Forgejo repo's own
-# webhook (to https://hooks.<base>, out through Cloudflare and back in)
-# makes a runner test and deploy each push.
-#
-#   install/test/push-through-tunnel.sh <machine> <base domain>
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 machine="$1" base="$2"
 app="houston-push-test"
-elsewhere="$app.example.invalid" # a custom domain in no Cloudflare zone
+elsewhere="$app.example.invalid"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 failures=0
 ok() { printf '  ok    %s\n' "$*"; }
@@ -18,9 +11,8 @@ bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 vm() { orb -m "$machine" -u root "$@"; }
 rails() { vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner "$1"; }
 code_of() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1"; }
-# shellcheck source=install/test/settle.sh
 . "$repo/install/test/settle.sh"
-wait_for_deploy() { # number → "status|runner|error"
+wait_for_deploy() {
   local got=""
   for _ in $(seq 1 90); do
     got=$(rails "d = Project.find_by(name: '$app')&.deploys&.find_by(number: $1); puts d ? [d.status, d.runner, d.error].join('|') : 'none'" 2>/dev/null | tail -1)
@@ -69,8 +61,7 @@ fj "/repos/houston/$app/hooks" -X POST -d "{\"type\":\"forgejo\",\"active\":true
 ok "Forgejo's webhook points at https://hooks.$base/$app"
 
 echo "== a push → Forgejo's webhook through Cloudflare → a runner deploys it"
-settle 200 "https://hooks.$base/ping" # Forgejo doesn't retry a delivery the wildcard answered
-# Forgejo delivers from inside the machine: settle from there too.
+settle 200 "https://hooks.$base/ping"
 streak=0 start=$SECONDS
 while [ "$streak" -lt 10 ] && [ $((SECONDS - start)) -lt 300 ]; do
   if [ "$(vm curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://hooks.$base/ping")" = 200 ]; then streak=$((streak + 1)); else streak=0; fi
@@ -79,7 +70,7 @@ done
 [ "$streak" = 10 ] && ok "hooks.$base/ping: 10 200s in a row from the machine (after $((SECONDS - start))s)" || bad "hooks.$base never settled from the machine"
 first=$(push 'echo one > version.txt' 'one')
 result=$(wait_for_deploy 1)
-case "$result" in go\|houston-runner-*) ok "deploy #1 GO, run by ${result#go|}" ;; *) bad "deploy #1: $result"; rails "puts Project.find_by(name: '$app')&.deploys&.last&.log.to_s" 2>/dev/null | tail -20 | sed 's/^/      /' ;; esac
+case "$result" in go\|houston-runner-*) ok "deploy 1 GO, run by ${result#go|}" ;; *) bad "deploy 1: $result"; rails "puts Project.find_by(name: '$app')&.deploys&.last&.log.to_s" 2>/dev/null | tail -20 | sed 's/^/      /' ;; esac
 [ -n "$(rails "puts Project.find_by!(name: '$app').webhook_verified_at" 2>/dev/null | tail -1)" ] && ok "the webhook's first delivery through the tunnel was verified" || bad "webhook never verified"
 settle 200 "https://$app.$base/up"
 [ "$(curl -s --max-time 10 "https://$app.$base/env/KAMAL_VERSION")" = "$first" ] && ok "https://$app.$base serves $first" || bad "serving the wrong version"
@@ -93,7 +84,7 @@ second=$(push 'echo two > version.txt' 'two')
 result=$(wait_for_deploy 2)
 sleep 2; kill "$poller" 2>/dev/null; wait "$poller" 2>/dev/null
 total=$(grep -c . /tmp/houston-push-poll.log); non200=$(grep -vc '^200$' /tmp/houston-push-poll.log)
-[ "${result%%|*}" = go ] && [ "$non200" = 0 ] && ok "deploy #2 GO; $total requests through Cloudflare during it, all 200" || bad "deploy #2 $result; $non200 of $total not 200"
-[ "$(curl -s --max-time 10 "https://$app.$base/env/KAMAL_VERSION")" = "$second" ] && ok "https://$app.$base serves $second" || bad "serving the wrong version after #2"
+[ "${result%%|*}" = go ] && [ "$non200" = 0 ] && ok "deploy 2 GO; $total requests through Cloudflare during it, all 200" || bad "deploy 2 $result; $non200 of $total not 200"
+[ "$(curl -s --max-time 10 "https://$app.$base/env/KAMAL_VERSION")" = "$second" ] && ok "https://$app.$base serves $second" || bad "serving the wrong version after deploy 2"
 
 exit "$((failures > 0))"

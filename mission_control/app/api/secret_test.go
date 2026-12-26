@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// houston deploy asks for each value to hand to Kamal: only keys the
-// project's compose.yml references, as plain text; anything else, or a
-// key without a value, is 404.
 func TestSecret(t *testing.T) {
 	a, h := runnerAPI(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []map[string]any{{"name": "SECRET_KEY_BASE", "required": true}, {"name": "OPTIONAL"}, {"name": "BLANK"}}}), nil)

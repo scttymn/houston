@@ -1,19 +1,3 @@
-# machine.sh: throwaway Linux servers for the installer's tests, with
-# Docker alone. Source it:
-#
-#   . install/test/machine.sh
-#   machine_create ubuntu:24.04 houston-test    # any distro's image
-#   machine houston-test docker compose version # a command in it, as root
-#   machine_ip houston-test
-#   machine_delete houston-test
-#
-# A machine is a privileged container running systemd, so Docker inside it
-# runs as on a server (its storage on volumes of its own, not on the
-# container's overlay). The checkout is mounted at the same path, as tests
-# pass "$repo" paths in. The host may not reach a machine's address (with
-# rootless Docker it can't), so tests reach it from inside: machine NAME
-# curl http://$(machine_ip NAME):3000/.
-
 _machine_repo="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)"
 
 machine_create() {
@@ -33,7 +17,6 @@ machine_create() {
   return 1
 }
 
-# machine NAME [-u USER] COMMAND...: COMMAND in NAME, as root unless -u.
 machine() {
   local name="$1" user=root
   shift

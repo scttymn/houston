@@ -1,7 +1,3 @@
-# sqlc turns the queries beside each model (app/models/*.sql) into typed Go,
-# in the same package, over the schema the migrations leave (db/schema.sql).
-# Add app/models/<table>.sql (gantry g resource writes one), then:
-# gantry exec sqlc generate
 version: "2"
 sql:
   - engine: sqlite
@@ -16,7 +12,6 @@ sql:
         output_models_file_name: tables.go
         emit_empty_slices: true
         overrides:
-          # Encrypted at rest (gantry's crypt).
           - column: installations.cloudflare_api_token
             go_type: github.com/scttymn/gantry/crypt.String
           - column: installations.tunnel_token
@@ -31,7 +26,6 @@ sql:
             go_type: github.com/scttymn/gantry/crypt.String
           - column: storage_locations.restic_password
             go_type: github.com/scttymn/gantry/crypt.String
-          # JSON (app/models/project.go names each).
           - column: projects.services
             go_type: { type: Names }
           - column: projects.domains

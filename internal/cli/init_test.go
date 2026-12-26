@@ -10,11 +10,6 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// `houston init` is generic (docs/plans/init-generic.md): it upserts the
-// Docker config Houston needs, with defaults that serve a static site, and
-// knows no frameworks.
-
-// app copies testdata/<fixture> into a fresh folder named dirName.
 func app(t *testing.T, fixture, dirName string) string {
 	t.Helper()
 	src := filepath.Join("testdata", fixture)
@@ -55,7 +50,6 @@ func write(t *testing.T, dir, name, content string) {
 	must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
-// snapshot reads every file under dir, to prove a run changed nothing.
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -103,7 +97,6 @@ func mustSay(t *testing.T, out string, lines ...string) {
 	}
 }
 
-// Row 1: a folder with only index.html gets the defaults, which serve it.
 func TestInit_EmptyFolder(t *testing.T) {
 	terminal(t, false)
 	dir := app(t, "static", "demo")
@@ -141,7 +134,6 @@ func TestInit_EmptyFolder(t *testing.T) {
 	}
 }
 
-// Row 2: an existing Dockerfile gets only the stages Houston needs.
 func TestInit_UpsertsTheDockerfile(t *testing.T) {
 	terminal(t, false)
 	const note = "# Added by houston init: Houston builds dev (houston dev), test (houston test)\n" +
@@ -203,7 +195,6 @@ func TestInit_UpsertsTheDockerfile(t *testing.T) {
 	})
 }
 
-// Row 3: an existing compose.yml gets only the x-houston keys it lacks.
 func TestInit_UpsertsXHouston(t *testing.T) {
 	terminal(t, false)
 	app1 := "name: demo\n# my comment\nservices:\n  web:\n    build: .\n    ports: [\"3000:3000\"]\n"
@@ -284,7 +275,6 @@ func TestInit_UpsertsXHouston(t *testing.T) {
 	})
 }
 
-// Row 4: app_port only when the app has no single `ports` entry.
 func TestInit_AddsTheAppPortOnlyWhenNeeded(t *testing.T) {
 	terminal(t, false)
 	t.Run("no x-houston and no ports: the block has app_port", func(t *testing.T) {
@@ -326,7 +316,6 @@ func TestInit_AddsTheAppPortOnlyWhenNeeded(t *testing.T) {
 	}
 }
 
-// Row 5: what init can't fix without guessing is named, and nothing written.
 func TestInit_RefusesWhatItCantFix(t *testing.T) {
 	terminal(t, false)
 	for _, tc := range []struct{ name, compose, says string }{
@@ -351,7 +340,6 @@ func TestInit_RefusesWhatItCantFix(t *testing.T) {
 	}
 }
 
-// Row 6: a rerun changes nothing; a run cut short is finished.
 func TestInit_IdempotentAndResumes(t *testing.T) {
 	terminal(t, false)
 	t.Run("second run changes nothing", func(t *testing.T) {
@@ -380,8 +368,6 @@ func TestInit_IdempotentAndResumes(t *testing.T) {
 	})
 }
 
-// Row 7: .env gets the referenced variables that aren't there; .gitignore
-// ignores .env.
 func TestInit_EnvAndGitignore(t *testing.T) {
 	terminal(t, false)
 	compose := "name: demo\nservices:\n  web:\n    build: .\n    ports: [\"80:80\"]\n    environment:\n      SECRET_KEY_BASE: ${SECRET_KEY_BASE}\n      DB_URL: postgres://${DB_HOST:-db}/demo\n      TOKEN: ${TOKEN}\n  db:\n    image: postgres:17\nx-houston:\n  health: /\n"
@@ -411,8 +397,6 @@ func TestInit_EnvAndGitignore(t *testing.T) {
 	}
 }
 
-// Row 8: a Rails app is just a folder with a Dockerfile: the generic upsert,
-// nothing Rails-specific.
 func TestInit_RailsGetsTheGenericSetup(t *testing.T) {
 	terminal(t, false)
 	dir := app(t, "rails", "demo")
@@ -440,7 +424,6 @@ func TestInit_RailsGetsTheGenericSetup(t *testing.T) {
 	}
 }
 
-// Row 9: the help says what init does now.
 func TestInit_Help(t *testing.T) {
 	_, stdout, _ := run(&fakeDocker{}, "--help")
 	mustSay(t, stdout, "Set up this folder for Houston")
@@ -449,7 +432,6 @@ func TestInit_Help(t *testing.T) {
 	}
 }
 
-// Row 10: -f picks the folder; the name prompt; usage.
 func TestInit_FileFlagNameAndUsage(t *testing.T) {
 	t.Run("-f picks the folder", func(t *testing.T) {
 		terminal(t, false)
@@ -466,7 +448,7 @@ func TestInit_FileFlagNameAndUsage(t *testing.T) {
 	for _, tc := range []struct {
 		name, dir, input string
 		terminal         bool
-		want             string // "" → usage error, nothing written
+		want             string
 	}{
 		{"folder name", "My_Site", "", false, "my-site"},
 		{"typed name", "demo", "site2\n", true, "site2"},
@@ -503,7 +485,6 @@ func TestInit_FileFlagNameAndUsage(t *testing.T) {
 	})
 }
 
-// Review R1: the Dockerfile init completes is the one the compose file builds.
 func TestInit_CompletesTheDockerfileComposeBuilds(t *testing.T) {
 	terminal(t, false)
 	stageless := "FROM alpine\nCMD [\"true\"]\n"
@@ -539,7 +520,6 @@ func TestInit_CompletesTheDockerfileComposeBuilds(t *testing.T) {
 	for _, tc := range []struct{ name, build, says string }{
 		{"a variable", "${CTX:-.}", "builds from ${CTX:-.}, which Houston can't resolve here"},
 		{"a bare GitHub remote", "github.com/example/app.git", "builds from github.com/example/app.git; houston init only completes a Dockerfile in this folder"},
-		// Refused when the compose file loads: a build stays inside the repo.
 		{"outside the folder", "..", `services.app.build.context: must be a path inside the repo (relative, without .. above its root), not ".."`},
 		{"a variable Dockerfile", "{ context: ., dockerfile: \"${DF:-Dockerfile}\" }", "can't resolve here"},
 	} {
@@ -566,7 +546,6 @@ func TestInit_CompletesTheDockerfileComposeBuilds(t *testing.T) {
 	})
 }
 
-// Review R2: instructions are read as Docker reads them.
 func TestInit_ReadsInstructionsAsDockerDoes(t *testing.T) {
 	terminal(t, false)
 	const note = "# Added by houston init: Houston builds dev (houston dev), test (houston test)\n" +
@@ -614,8 +593,6 @@ func TestInit_ReadsInstructionsAsDockerDoes(t *testing.T) {
 	}
 }
 
-// A Dockerfile ending inside an unterminated heredoc: stages appended after
-// it would be heredoc body, not stages. The re-read catches it: refused.
 func TestInit_RefusesADockerfileItCantComplete(t *testing.T) {
 	terminal(t, false)
 	dir := app(t, "static", "demo")
@@ -628,7 +605,6 @@ func TestInit_RefusesADockerfileItCantComplete(t *testing.T) {
 	sameFiles(t, before, snapshot(t, dir))
 }
 
-// Review R3: an existing compose file under another name isn't shadowed.
 func TestInit_DoesntShadowAnotherComposeFile(t *testing.T) {
 	terminal(t, false)
 	for _, other := range []string{"docker-compose.yml", "compose.yaml", "docker-compose.yaml"} {
@@ -659,11 +635,8 @@ func TestInit_DoesntShadowAnotherComposeFile(t *testing.T) {
 	})
 }
 
-// Review R4: .dockerignore keeps .git, .env and .houston out of the image.
 func TestInit_Dockerignore(t *testing.T) {
 	terminal(t, false)
-	// Written fresh, it leaves out the build files init actually used, by
-	// their names in the build context.
 	t.Run("the build files by their own names", func(t *testing.T) {
 		dir := app(t, "static", "demo")
 		write(t, dir, "docker-compose.yml", "name: demo\nservices:\n  app:\n    build: { context: ., dockerfile: Dockerfile.site }\n    ports: [\"8080:8080\"]\nx-houston:\n  health: /\n")
@@ -713,8 +686,6 @@ func TestInit_Dockerignore(t *testing.T) {
 	}
 }
 
-// docs/plans/exec-and-init-name.md, row 10: --name, for a tool running init
-// whose app isn't named after its folder.
 func TestInit_NameFlag(t *testing.T) {
 	terminal(t, true)
 	dir := app(t, "static", "demo")
@@ -731,7 +702,6 @@ func TestInit_NameFlag(t *testing.T) {
 		t.Errorf("asked for the name although --name gave it:\n%s", stdout)
 	}
 
-	// Run again: compose.yml already names it, so nothing changes.
 	before := snapshot(t, dir)
 	if code, stdout, stderr := initIn(t, dir, "", "--name", "mission-control"); code != 0 || !strings.Contains(stdout, "already set up") {
 		t.Errorf("again: exit %d\n%s%s", code, stdout, stderr)
@@ -768,10 +738,6 @@ func TestInit_NameFlagConflicts(t *testing.T) {
 	sameFiles(t, before, snapshot(t, dir))
 }
 
-// docs/plans/build-in-a-monorepo.md: an app in a folder of a git checkout,
-// built from the checkout's root. init completes its Dockerfile, which is in
-// its folder, and writes the ignore file BuildKit reads beside it
-// (Dockerfile.dockerignore), never the root's .dockerignore.
 func TestInit_AnAppInAFolderOfTheRepo(t *testing.T) {
 	terminal(t, false)
 	repo := t.TempDir()
@@ -802,8 +768,6 @@ func TestInit_AnAppInAFolderOfTheRepo(t *testing.T) {
 	mustSay(t, stdout, "Dockerfile.dockerignore")
 }
 
-// A Dockerfile elsewhere in the checkout is still refused: init edits only
-// its own folder.
 func TestInit_DockerfileElsewhereInTheRepo(t *testing.T) {
 	terminal(t, false)
 	repo := t.TempDir()

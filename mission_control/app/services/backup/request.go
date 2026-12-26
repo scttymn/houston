@@ -12,14 +12,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// CommitCheck is whether a project's repo still has a commit: "" when it
-// has, else why not (a gitremote.Git's Commit).
 type CommitCheck func(ctx context.Context, p models.Project, sha string) string
 
-// RequestRestore queues a restore of p to a snapshot, code and data
-// together, into the next data generation. It's refused, with nothing
-// made, unless everything it needs is there, the snapshot's commit in the
-// repo included; confirm must be p's name.
 func RequestRestore(ctx context.Context, d *db.DB, snapshots *Snapshots, commit CommitCheck, p models.Project, snapshot string,
 	location *models.StorageLocation, confirm string, now time.Time) (models.Deploy, error) {
 	refuse := func(format string, args ...any) (models.Deploy, error) {
@@ -87,8 +81,6 @@ func RequestRestore(ctx context.Context, d *db.DB, snapshots *Snapshots, commit 
 	if problem := commit(ctx, p, found.Sha); problem != "" {
 		return refuse("commit %s isn't in %s any more (was history rewritten, or the repo relinked?): %s", found.Sha[:min(7, len(found.Sha))], p.RepoUrl, problem)
 	}
-	// The new generation's container names, claimed before any exists (the
-	// sync after its switch keeps them and lets the old generation's go).
 	next := p.DataGeneration + 1
 	names := p.HostNames(next)
 	owner, err := q.ProjectHostOwner(ctx, models.ProjectHostOwnerParams{Names: names, Project: p.Name})
@@ -121,7 +113,6 @@ func RequestRestore(ctx context.Context, d *db.DB, snapshots *Snapshots, commit 
 		return err
 	})
 	if db.IsUnique(err) {
-		// Two requests at once: the one-queued-a-project lock took the other.
 		return refuse("another deploy or restore of %s was just queued; wait for it", p.Name)
 	}
 	return restore, err

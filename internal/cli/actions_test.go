@@ -34,8 +34,6 @@ func TestDeployServer(t *testing.T) {
 	}
 }
 
-// houston rebuild --server asks for a fresh deploy (docs/plans/rebuild.md);
-// houston deploy --server doesn't.
 func TestRebuildServer(t *testing.T) {
 	var bodies []string
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){

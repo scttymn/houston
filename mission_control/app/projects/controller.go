@@ -25,34 +25,23 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// FlightBoard is the board's live stream: refreshed when anything on it
-// changes.
 const FlightBoard = "flight_board"
 
-// Controller draws the flight board and projects' pages, and takes their
-// forms.
 type Controller struct {
-	DB      *db.DB
-	Live    *live.Hub
-	Signer  sign.Signer // the flash's
-	Stats   *appstats.Stats
-	Status  *systemstatus.Status
-	Version string
-	// Refs reads a project's repo's refs; Git, anything else of a repo.
-	Refs models.RefReader
-	Git  gitremote.Git
-	// Backup is the backup job; Maintenance, the maintenance switch.
+	DB          *db.DB
+	Live        *live.Hub
+	Signer      sign.Signer
+	Stats       *appstats.Stats
+	Status      *systemstatus.Status
+	Version     string
+	Refs        models.RefReader
+	Git         gitremote.Git
 	Backup      models.Enqueuer[models.BackupArgs]
 	Maintenance maintenance.Switch
-	// Snapshots lists projects' snapshots; Docker runs restic for a
-	// download and kamal-proxy for a copy's undo.
-	Snapshots *backup.Snapshots
-	Docker    dockercmd.Downloader
-	// Cloudflare is its API's address ("": Cloudflare's own).
-	Cloudflare string
-	// Delete carries out a deletion; CopyCleanUp removes a cancelled copy's
-	// new project.
-	Delete interface {
+	Snapshots   *backup.Snapshots
+	Docker      dockercmd.Downloader
+	Cloudflare  string
+	Delete      interface {
 		Enqueue(ctx context.Context, a models.DeletionArgs) (int64, error)
 	}
 	CopyCleanUp interface {
@@ -61,7 +50,6 @@ type Controller struct {
 	Log *slog.Logger
 }
 
-// rows are the projects as the board shows them, by name.
 func (c Controller) rows(ctx context.Context, inst models.Installation) ([]Row, map[string]string, error) {
 	q := models.New(c.DB.Read)
 	projects, err := q.Projects(ctx)
@@ -119,7 +107,6 @@ func (c Controller) rows(ctx context.Context, inst models.Installation) ([]Row, 
 	return rows, proposals, nil
 }
 
-// Index is GET /: the flight board.
 func (c Controller) Index(w http.ResponseWriter, r *http.Request) error {
 	ctx, now := r.Context(), time.Now()
 	q := models.New(c.DB.Read)
@@ -167,8 +154,6 @@ func (c Controller) Index(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, BoardPage(b))
 }
 
-// nextBackup is when a project's next scheduled backup is due, in the
-// installation's zone: one with data, that has served, with storage.
 func (c Controller) nextBackup(ctx context.Context, row Row, inst models.Installation, now time.Time) (*time.Time, error) {
 	p := row.Project
 	if (len(p.Volumes.V) == 0 && len(p.Databases.V) == 0) || row.Running == nil {
@@ -188,9 +173,6 @@ func (c Controller) nextBackup(ctx context.Context, row Row, inst models.Install
 	return &next, err
 }
 
-// Resources is GET /resources: each app's gauges read now, as Turbo
-// Stream updates for its row and its card (an open board asks every 30 s
-// while it's in view).
 func (c Controller) Resources(w http.ResponseWriter, r *http.Request) error {
 	ctx, now := r.Context(), time.Now()
 	projects, err := models.New(c.DB.Read).Projects(ctx)

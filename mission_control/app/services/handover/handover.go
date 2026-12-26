@@ -1,7 +1,3 @@
-// Package handover moves the hosts an old project and its copy share in
-// kamal-proxy, and their DNS records' comments:
-// forward at the copy's Handover step, back when a copy is undone. A move
-// that fails puts the services back as they were.
 package handover
 
 import (
@@ -29,20 +25,17 @@ const (
 	defaultBuffer = 1048576
 )
 
-// Failed is a handover that didn't happen, in words for the runner.
 type Failed string
 
 func (f Failed) Error() string { return string(f) }
 
-// Handover is what it works with.
 type Handover struct {
 	DB           *db.DB
 	Docker       dockercmd.Runner
 	Installation models.Installation
-	Cloudflare   string // its API's address ("": Cloudflare's own)
+	Cloudflare   string
 }
 
-// service is one of kamal-proxy's, as its state has it.
 type service struct {
 	Name    string
 	Hosts   []string
@@ -100,8 +93,6 @@ func (h Handover) readState(ctx context.Context) (map[string]service, error) {
 	return services, nil
 }
 
-// Forward hands the hosts the old project and the copy share to the copy,
-// and is them.
 func (h Handover) Forward(ctx context.Context, c models.ProjectCopy, to models.Project) ([]string, error) {
 	services, err := h.readState(ctx)
 	if err != nil {
@@ -141,7 +132,6 @@ func (h Handover) Forward(ctx context.Context, c models.ProjectCopy, to models.P
 		HandedOverAt: sql.NullTime{Time: now, Valid: true}, UpdatedAt: now, ID: c.ID})
 }
 
-// Back hands the hosts a copy took back to the old project.
 func (h Handover) Back(ctx context.Context, c models.ProjectCopy) error {
 	services, err := h.readState(ctx)
 	if err != nil {
@@ -178,9 +168,6 @@ func (h Handover) Back(ctx context.Context, c models.ProjectCopy) error {
 	return models.New(h.DB.Write).SetHandedOver(ctx, models.SetHandedOverParams{HandedOver: models.Names{V: []string{}}, UpdatedAt: now, ID: c.ID})
 }
 
-// move redeploys the services with their new hosts in one shell: a
-// catch-all first while hosts are between them, the giver left a
-// placeholder if it has none, then the taker.
 func (h Handover) move(ctx context.Context, giver *service, taker service, shared, giverHosts, takerHosts []string, giverName, from string) error {
 	var steps []string
 	if len(shared) > 0 {
@@ -212,8 +199,6 @@ func (h Handover) move(ctx context.Context, giver *service, taker service, share
 	return Failed("kamal-proxy didn't move the hosts: " + msg)
 }
 
-// moveBack puts services as they were, whatever got through: the old
-// project (from) last, so the one that took hosts lets go of them first.
 func (h Handover) moveBack(ctx context.Context, services map[string]service, from string) {
 	names := make([]string, 0, len(services))
 	for name := range services {
@@ -237,8 +222,6 @@ func (h Handover) moveBack(ctx context.Context, services map[string]service, fro
 
 var shellSafe = regexp.MustCompile(`^[\w.:/=@-]+$`)
 
-// deploy is kamal-proxy's deploy command for service with hosts, its
-// options as they were.
 func deploy(name string, s service, hosts []string) string {
 	o := s.Options
 	args := []string{"kamal-proxy", "deploy", name, "--target", s.Target}
@@ -289,8 +272,6 @@ func deploy(name string, s service, hosts []string) string {
 
 func ms(ns int64) string { return fmt.Sprintf("%dms", ns/1_000_000) }
 
-// records re-comments the shared hosts' DNS records from one project to
-// the other; on Cloudflare's no, the ones moved go back, then undo runs.
 func (h Handover) records(ctx context.Context, hosts []string, from, to string, undo func()) error {
 	inst := h.Installation
 	if len(hosts) == 0 || !inst.CloudflareConnectedAt.Valid || inst.CloudflareApiToken.Reveal() == "" {

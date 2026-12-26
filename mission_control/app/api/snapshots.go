@@ -12,7 +12,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// backupView is a run as the API shows it: a stale one as the NO-GO it will be recorded as.
 type backupView struct {
 	ID         int64      `json:"id"`
 	Status     string     `json:"status"`
@@ -49,9 +48,6 @@ func viewBackup(r models.BackupRun, now time.Time) backupView {
 	return v
 }
 
-// ownDeploy is the deploy the request names, if the caller holds its token
-// and it's in flight. what names it in the
-// 409: "deploy", "restore".
 func (c Controller) ownDeploy(r *http.Request, what string, check func(models.Deploy) error) (models.Deploy, error) {
 	d, err := models.New(c.DB.Read).DeployByID(r.Context(), web.ID(r, "id"))
 	switch {
@@ -71,10 +67,6 @@ func (c Controller) ownDeploy(r *http.Request, what string, check func(models.De
 	return d, nil
 }
 
-// RequestSnapshot is POST /api/deploys/{id}/snapshot: the pre-deploy
-// snapshot, asked for by the deploy that owns it while it's in flight
-// (202). A restore's is its safety snapshot, taken just before the switch.
-// With nothing deployed yet there's nothing to hold: 200 skipped.
 func (c Controller) RequestSnapshot(w http.ResponseWriter, r *http.Request) error {
 	d, err := c.ownDeploy(r, "deploy", nil)
 	if err != nil {
@@ -95,7 +87,6 @@ func (c Controller) RequestSnapshot(w http.ResponseWriter, r *http.Request) erro
 		if refused.Msg == models.NothingDeployed {
 			return web.JSON(w, http.StatusOK, map[string]string{"status": "skipped", "error": refused.Msg})
 		}
-		// 409 means "no longer in flight" to the runner (it stops, taken over).
 		return web.Status(http.StatusUnprocessableEntity, refused)
 	}
 	if err != nil {
@@ -104,7 +95,6 @@ func (c Controller) RequestSnapshot(w http.ResponseWriter, r *http.Request) erro
 	return web.JSON(w, http.StatusAccepted, viewBackup(run, now))
 }
 
-// ShowSnapshot is GET /api/deploys/{id}/snapshot: where it stands.
 func (c Controller) ShowSnapshot(w http.ResponseWriter, r *http.Request) error {
 	d, err := c.ownDeploy(r, "deploy", nil)
 	if err != nil {
@@ -122,7 +112,6 @@ func (c Controller) ShowSnapshot(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, viewBackup(run, time.Now()))
 }
 
-// isRestore refuses a deploy that isn't a restore.
 func isRestore(d models.Deploy) error {
 	if !d.Restore() {
 		return web.Status(http.StatusUnprocessableEntity, fmt.Errorf("deploy #%d isn't a restore", d.Number))
@@ -130,9 +119,6 @@ func isRestore(d models.Deploy) error {
 	return nil
 }
 
-// RequestRestoreData is POST /api/deploys/{id}/restore_data: a restore's
-// data, put back into the generation it builds. One per restore: a retried
-// POST gets the same run.
 func (c Controller) RequestRestoreData(w http.ResponseWriter, r *http.Request) error {
 	d, err := c.ownDeploy(r, "restore", isRestore)
 	if err != nil {
@@ -150,7 +136,6 @@ func (c Controller) RequestRestoreData(w http.ResponseWriter, r *http.Request) e
 	return web.JSON(w, http.StatusAccepted, viewBackup(run, now))
 }
 
-// ShowRestoreData is GET /api/deploys/{id}/restore_data: where it stands.
 func (c Controller) ShowRestoreData(w http.ResponseWriter, r *http.Request) error {
 	d, err := c.ownDeploy(r, "restore", isRestore)
 	if err != nil {

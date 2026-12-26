@@ -1,4 +1,3 @@
-// Package testapp is the app on a test database, for tests of its routes.
 package testapp
 
 import (
@@ -24,11 +23,8 @@ import (
 	"github.com/scttymn/houston/mission_control/test"
 )
 
-// RunnerToken is the test app's HOUSTON_RUNNER_TOKEN.
 const RunnerToken = "runner-token-0123456789abcdef0123456789"
 
-// New is the app on a test database, its jobs defined (they run when the
-// test calls a.Jobs.Drain), with encryption keys of its own.
 func New(t testing.TB) *app.App {
 	t.Helper()
 	keys, _ := crypt.ParseKeys(crypt.NewKey())
@@ -41,7 +37,7 @@ func New(t testing.TB) *app.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer := sign.Signer{Key: []byte("test-key")}
+	signer := sign.Signer{Key: []byte("test-signing-key-0123456789abcdef")}
 	fake := &dockercmdtest.Fake{}
 	a := &app.App{DB: d, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Signer: signer, Jobs: q,
 		Live: live.New(signer, live.Options{}), Identity: app.Identity("test-secret-key-base"), RunnerToken: RunnerToken, Version: "dev",

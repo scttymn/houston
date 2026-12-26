@@ -12,8 +12,6 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// runSSH runs ssh attached to the terminal and returns its exit code. Tests
-// replace it.
 var runSSH = func(args []string) int {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -40,8 +38,6 @@ func runLogsServer(file, projectFlag string, follow bool, tail int, stdout, stde
 	return 0
 }
 
-// runConsoleServer runs the console command in the running app container on
-// the server (runInServerApp).
 func runConsoleServer(file string, stderr io.Writer) int {
 	p, ok := loadProject(file, stderr)
 	if !ok {
@@ -59,11 +55,6 @@ func runConsoleServer(file string, stderr io.Writer) int {
 	return runInServerApp(client, p.Name, "console --server", true, []string{"sh", "-c", console.Server}, stderr)
 }
 
-// runExecServer implements `houston exec --server CMD [ARGS...]`
-// (docs/plans/exec-server.md): the command in the project's running app
-// container, through Mission Control's API with the saved login, so from
-// anywhere. Its output goes only to this terminal (it can be a one-time
-// credential); the exit code is the command's.
 func runExecServer(file, projectFlag string, command []string, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -76,10 +67,6 @@ func runExecServer(file, projectFlag string, command []string, stdout, stderr io
 	return code
 }
 
-// runInServerApp runs argv in project name's running app container on the
-// server, over SSH to houston@<LAN address> (LAN-only for now). Every word is
-// quoted for the remote shell. tty: ask ssh and docker for a terminal.
-// what names the command in the no-target message.
 func runInServerApp(client *server.Client, name, what string, tty bool, argv []string, stderr io.Writer) int {
 	target := client.SSHTarget(os.Getenv)
 	if target == "" {
@@ -101,7 +88,6 @@ func runInServerApp(client *server.Client, name, what string, tty bool, argv []s
 	return runSSH([]string{"ssh", sshTTY, target, remoteCmd})
 }
 
-// singleQuote quotes s for a POSIX shell.
 func singleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -10,11 +10,8 @@ import (
 	"github.com/scttymn/gantry/db"
 )
 
-// DeletionStaleAfter is how long a running deletion may go without a word
-// (it beats every 15 s) before asking again takes it over.
 const DeletionStaleAfter = 2 * time.Minute
 
-// Deleting is whether p is being deleted: nothing new starts for it.
 func Deleting(ctx context.Context, q *Queries, projectID int64) (bool, error) {
 	_, err := q.HoldingDeletion(ctx, sql.NullInt64{Int64: projectID, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -23,7 +20,6 @@ func Deleting(ctx context.Context, q *Queries, projectID int64) (bool, error) {
 	return err == nil, err
 }
 
-// refuseWhileDeleting is Refused when p is being deleted.
 func refuseWhileDeleting(ctx context.Context, q *Queries, p Project) error {
 	deleting, err := Deleting(ctx, q, p.ID)
 	if err != nil {
@@ -35,14 +31,10 @@ func refuseWhileDeleting(ctx context.Context, q *Queries, p Project) error {
 	return nil
 }
 
-// Stale is a running deletion gone silent.
 func (d ProjectDeletion) Stale(now time.Time) bool {
 	return d.Status == "running" && d.HeartbeatAt.Before(now.Add(-DeletionStaleAfter))
 }
 
-// RequestDeletion queues p's deletion, or resumes one that stopped partway
-// (or went silent); confirm must be p's name, and nothing else may be
-// underway. The caller queues its job after the transaction.
 func RequestDeletion(ctx context.Context, tx *db.Tx, p Project, confirm string, deleteBackups bool, by string, now time.Time) (ProjectDeletion, error) {
 	refuse := func(format string, args ...any) (ProjectDeletion, error) {
 		return ProjectDeletion{}, Refused{fmt.Sprintf(format, args...)}
@@ -88,7 +80,6 @@ func RequestDeletion(ctx context.Context, tx *db.Tx, p Project, confirm string, 
 	return d, err
 }
 
-// DeletionArgs is the deletion job's, and the registry clean-up's after it.
 type DeletionArgs struct {
 	ID int64 `json:"id"`
 }

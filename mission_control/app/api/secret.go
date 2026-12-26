@@ -14,9 +14,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// Secret is GET /api/projects/{name}/secrets/{key}: one value, as plain
-// text, for houston deploy to hand to Kamal. Only keys the project's
-// compose.yml references.
 func (c Controller) Secret(w http.ResponseWriter, r *http.Request) error {
 	key := r.PathValue("key")
 	q := models.New(c.DB.Read)

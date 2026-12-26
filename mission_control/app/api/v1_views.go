@@ -13,14 +13,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/appstats"
 )
 
-// What the personal API shows of projects and deploys: no secret's value,
-// no deploy key, no webhook secret, ever. Where there's nothing, the
-// answer has null.
-
-// LogChunk is the most of a deploy's log one answer carries.
 const LogChunk = 256 << 10
 
-// orNull is s, or null when it's empty.
 func orNull(s string) *string {
 	if s == "" {
 		return nil
@@ -68,9 +62,6 @@ type deployWithLog struct {
 	LogNext int                `json:"log_next"`
 }
 
-// viewDeployWithLog is the deploy with its steps and up to LogChunk of its
-// log from byte from, on whole UTF-8 characters; log_next is where to ask
-// from next.
 func viewDeployWithLog(d models.Deploy, from int, now time.Time) deployWithLog {
 	log := d.Log
 	start := max(from, 0)
@@ -133,7 +124,6 @@ type projectDetail struct {
 	Secrets         []secretState `json:"secrets"`
 }
 
-// viewProject is a project as the list shows it.
 func (c Controller) viewProject(ctx context.Context, p models.Project, inst models.Installation, now time.Time) (projectView, error) {
 	q := models.New(c.DB.Read)
 	v := projectView{Name: p.Name, Status: "standby", Host: p.Host(inst.BaseDomain), Domains: states(p.DomainStates.V), Maintenance: maintenanceView{On: false}}
@@ -173,7 +163,6 @@ func (c Controller) viewProject(ctx context.Context, p models.Project, inst mode
 	return v, nil
 }
 
-// viewProjectDetail is one project as it's shown alone.
 func (c Controller) viewProjectDetail(ctx context.Context, p models.Project, inst models.Installation, now time.Time) (projectDetail, error) {
 	v, err := c.viewProject(ctx, p, inst, now)
 	if err != nil {
@@ -202,13 +191,11 @@ func (c Controller) viewProjectDetail(ctx context.Context, p models.Project, ins
 	return d, nil
 }
 
-// nameRefusal is why name can't be copied to, or nil when it can.
 func (c Controller) nameRefusal(ctx context.Context, name string) (*string, error) {
 	refusal, err := models.NameRefusal(ctx, models.New(c.DB.Read), name)
 	return orNull(refusal), err
 }
 
-// storageView is a storage location as the API shows it.
 type storageView struct {
 	Name       string     `json:"name"`
 	Kind       string     `json:"kind"`

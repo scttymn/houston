@@ -42,8 +42,6 @@ x-houston:
 	}
 }
 
-// The data a backup holds: the app's named volumes, and the services whose
-// image repository ends in postgres (spec §9).
 func TestRequestForData(t *testing.T) {
 	p, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(`name: shop
 services:
@@ -95,8 +93,6 @@ x-houston:
 	}
 }
 
-// What the project page shows beyond what Houston acts on: each service's
-// image, the app's limits, and the console command the server runs.
 func TestRequestForDetails(t *testing.T) {
 	p, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(`name: shop
 services:

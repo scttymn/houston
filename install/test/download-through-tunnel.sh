@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# docs/plans/download-snapshot.md, Batch 3: downloading a snapshot through
-# Cloudflare, a stage of install/test/orbstack.sh (after
-# deploy-through-tunnel.sh, which deploys houston-spike-test). This Mac's
-# houston, with only HOUSTON_SERVER and HOUSTON_API_TOKEN, backs it up and
-# downloads the snapshot through https://admin.<base>; then a download is
-# broken mid-way on the server, and curl on this Mac must see a failed
-# transfer, not a finished one (else a browser would save a cut-off zip as done).
-#
-#   install/test/download-through-tunnel.sh <machine> <base domain>
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 machine="$1" base="$2"

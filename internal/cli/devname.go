@@ -9,10 +9,6 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// devInstance names this checkout's houston dev instance
-// (docs/plans/dev-localhost.md): "" for the main one (the deploy rule's
-// branch, main or master, a detached HEAD, or no git at all), else the
-// branch, or --as, as a DNS label.
 func devInstance(dir string, p *project.Project, as string) (string, error) {
 	name := as
 	if name == "" {
@@ -27,14 +23,11 @@ func devInstance(dir string, p *project.Project, as string) (string, error) {
 		return "", errors.New("can't make a name for this instance from " + `"` + name + `"` + "; name it with --as")
 	}
 	if slug == "production" {
-		// <name>-production is the main instance's --production project.
 		return "", errors.New(`"production" is houston dev --production's own name; name this instance with --as`)
 	}
 	return slug, nil
 }
 
-// dnsLabel lowercases s, turns everything but letters and digits into single
-// dashes, trims them, and cuts it to 63 characters, a DNS label's most.
 func dnsLabel(s string) string {
 	var b strings.Builder
 	dash := false
@@ -54,9 +47,6 @@ func dnsLabel(s string) string {
 	return label
 }
 
-// gitDirs finds the git checkout at dir or a folder above it: its root, its
-// own git directory (a linked worktree's is <common>/worktrees/<id>, named in
-// its .git file) and the repo's shared one. All "" outside git.
 func gitDirs(dir string) (root, own, common string) {
 	for d := dir; ; d = filepath.Dir(d) {
 		gitDir := filepath.Join(d, ".git")
@@ -86,9 +76,6 @@ func gitDirs(dir string) (root, own, common string) {
 	}
 }
 
-// gitBranch is the branch checked out at dir or a folder above it, read
-// from HEAD (a worktree's .git is a file naming its git dir); "" when
-// detached or not in git.
 func gitBranch(dir string) string {
 	_, own, _ := gitDirs(dir)
 	if own == "" {
@@ -109,8 +96,6 @@ func headBranch(gitDir string) string {
 	return ref
 }
 
-// A checkout's remembered instance name (houston dev --as), kept in its own
-// git directory: never in the working tree, and gone with the worktree.
 const devNameFile = "houston-dev-name"
 
 func savedDevName(own string) string {
@@ -132,11 +117,8 @@ func saveDevName(own, name string) error {
 	return os.WriteFile(path, []byte(name+"\n"), 0o644)
 }
 
-// checkout is one of a repo's checkouts: the main one or a linked worktree.
 type checkout struct{ dir, own string }
 
-// checkouts lists the repo's checkouts from its shared git directory, as git
-// keeps them: the main one beside it, and each worktrees/<id>/gitdir.
 func checkouts(common string) []checkout {
 	var all []checkout
 	if filepath.Base(common) == ".git" {
@@ -151,19 +133,13 @@ func checkouts(common string) []checkout {
 		}
 		dir := filepath.Dir(strings.TrimSpace(string(data)))
 		if _, err := os.Stat(dir); err != nil {
-			continue // removed by hand; git prunes its entry later
+			continue
 		}
 		all = append(all, checkout{dir: dir, own: own})
 	}
 	return all
 }
 
-// devNames are one instance's names: where it's served, its Compose
-// project (also its route's name in the proxy), its alias on houston-dev,
-// and the main instance's project, whose data a branch starts from. The
-// alias is the host itself: kamal-proxy's health check sends the target's
-// name as Host, and a framework's development host check (Rails's) allows
-// .localhost, not a made-up name.
 type devNames struct {
 	Host, Project, Alias, Main string
 }

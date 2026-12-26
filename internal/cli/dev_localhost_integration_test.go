@@ -14,12 +14,6 @@ import (
 	"time"
 )
 
-// houston dev at <name>.localhost against real Docker
-// (docs/plans/dev-localhost.md, rows 8 and 12). These run in the `cli` dev
-// container, where 127.0.0.1 is the container itself, so requests go to
-// houston-dev-proxy from a container on houston-dev, with the Host header a
-// browser on the laptop would send.
-
 type devRun struct {
 	cmd    *exec.Cmd
 	mu     sync.Mutex
@@ -39,7 +33,6 @@ func (r *devRun) output() string {
 	return r.out.String()
 }
 
-// startDev runs houston dev in dir until it says the app is up.
 func startDev(t *testing.T, bin, composeFile string, want string) *devRun {
 	t.Helper()
 	r := &devRun{exited: make(chan error, 1)}
@@ -77,14 +70,12 @@ func (r *devRun) stop(t *testing.T) {
 	}
 }
 
-// throughProxy is what a browser gets at http://<host>/<path>.
 func throughProxy(host, path string) (string, error) {
 	out, err := exec.Command("docker", "run", "--rm", "--network", "houston-dev", devCopyImage,
 		"wget", "-qO-", "--header", "Host: "+host, "http://"+devProxy+"/"+path).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
-// servable makes a fixture copy answer its health path and say its name.
 func servable(t *testing.T, dir, name string) {
 	must(t, os.WriteFile(filepath.Join(dir, "up"), []byte("ok\n"), 0o644))
 	must(t, os.WriteFile(filepath.Join(dir, "whoami"), []byte(name+"\n"), 0o644))
@@ -167,9 +158,6 @@ func TestDevBranchCopyIntegration(t *testing.T) {
 	}
 }
 
-// houston dev prune against real Docker (docs/plans/dev-worktrees.md, row 8):
-// a branch run in a linked worktree gets its copy of main's data; once the
-// worktree is removed, prune removes the copy, and main's data stays.
 func TestDevPruneIntegration(t *testing.T) {
 	bin := buildHouston(t)
 	mainDir, mainFile, name := fixtureProject(t, "")
@@ -178,7 +166,6 @@ func TestDevPruneIntegration(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(mainDir, ".env"), []byte("APP_SECRET=dev-secret\n"), 0o644))
 	servable(t, mainDir, "main")
 
-	// A linked worktree on feature1, as git lays one out, with no .env of its own.
 	admin := filepath.Join(mainDir, ".git", "worktrees", "feature1")
 	must(t, os.MkdirAll(admin, 0o755))
 	wt, err := os.MkdirTemp(filepath.Dir(mainDir), "devapp-wt-")
@@ -211,7 +198,6 @@ func TestDevPruneIntegration(t *testing.T) {
 		t.Fatalf("no copy of main's data to prune")
 	}
 
-	// `git worktree remove`: the folder and its admin directory go.
 	must(t, os.RemoveAll(wt))
 	must(t, os.RemoveAll(admin))
 	out, err := exec.Command(bin, "-f", mainFile, "dev", "prune", "--yes").CombinedOutput()

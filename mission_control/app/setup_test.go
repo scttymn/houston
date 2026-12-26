@@ -16,8 +16,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
 
-// firstRun is a server fresh from the installer: no admin, a code printed,
-// and a browser on the network.
 func firstRun(t *testing.T) (*app.App, *browser, string) {
 	t.Helper()
 	a := newApp(t)
@@ -32,8 +30,6 @@ func adminForm(code, email, pw, confirmation string) url.Values {
 	return url.Values{"setup[code]": {code}, "setup[email_address]": {email}, "setup[password]": {pw}, "setup[password_confirmation]": {confirmation}}
 }
 
-// The code: 8 of the letters and digits that can't be misread, shown in
-// two halves; a new one replaces the last; none once the admin exists.
 func TestSetupCode(t *testing.T) {
 	a, _, first := firstRun(t)
 	if !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`).MatchString(first) {
@@ -58,8 +54,6 @@ func TestSetupCode(t *testing.T) {
 	}
 }
 
-// Until the admin exists every page is setup's, sign-in too; the admin
-// is made with the code, signed in, and taken to the next step.
 func TestSetupAdmin(t *testing.T) {
 	a, b, code := firstRun(t)
 	for _, path := range []string{"/", "/sign-in", "/settings", "/projects/shop"} {
@@ -79,7 +73,6 @@ func TestSetupAdmin(t *testing.T) {
 		t.Error("the top bar during setup")
 	}
 
-	// Wrong: every field says why, and what was typed stays but passwords.
 	w := b.do("POST", "/setup", adminForm("AAAA-AAAA", "not an email", "short", "other"))
 	if w.Code != 422 {
 		t.Fatalf("a wrong form = %d", w.Code)
@@ -99,7 +92,6 @@ func TestSetupAdmin(t *testing.T) {
 	contains(t, b.do("POST", "/setup", adminForm(code, "", password, password)).Body.String(),
 		`<span class="field__error">Email can&#39;t be blank and doesn&#39;t look like an email address.</span>`)
 
-	// Right: the code's case and dash don't matter; it's used up.
 	w = b.do("POST", "/setup", adminForm(strings.ToLower(strings.ReplaceAll(code, "-", "")), "One@Example.com", password, password))
 	if w.Code != 302 || location(w) != "/" {
 		t.Fatalf("setup = %d %q\n%s", w.Code, location(w), w.Body.String())
@@ -114,7 +106,6 @@ func TestSetupAdmin(t *testing.T) {
 		t.Errorf("setup again, signed in = %d %q", w.Code, location(w))
 	}
 
-	// Closed: signed out, it's sign-in, which is open now.
 	b.do("POST", "/session", url.Values{"_method": {"delete"}})
 	for _, method := range []string{"GET", "POST"} {
 		if w := b.do(method, "/setup", adminForm(code, "two@example.com", password, password)); location(w) != "/sign-in" {
@@ -132,7 +123,6 @@ func TestSetupAdmin(t *testing.T) {
 	}
 }
 
-// Two setups at once with the same code: one admin.
 func TestSetupOnce(t *testing.T) {
 	a, _, code := firstRun(t)
 	var wg sync.WaitGroup
@@ -149,7 +139,6 @@ func TestSetupOnce(t *testing.T) {
 	}
 }
 
-// Ten tries in 3 minutes an address.
 func TestSetupLimit(t *testing.T) {
 	_, b, _ := firstRun(t)
 	for range 10 {
@@ -166,7 +155,6 @@ func TestSetupLimit(t *testing.T) {
 	}
 }
 
-// Signed in, each unfinished step in turn; then the board.
 func TestSetupNextStep(t *testing.T) {
 	a, b := signedIn(t)
 	must(t, a, `INSERT INTO installations (id, base_domain) VALUES (1, 'svnmns.com')`)
@@ -191,14 +179,11 @@ func TestSetupNextStep(t *testing.T) {
 	if w := b.do("GET", "/", nil); w.Code != 200 {
 		t.Errorf("set up = %d %q", w.Code, location(w))
 	}
-	// Signing in and out is never a step's.
 	if w := b.do("GET", "/sign-in", nil); w.Code != 200 {
 		t.Errorf("sign-in = %d", w.Code)
 	}
 }
 
-// Step 2: the base domain and the token; its checks when it fails, and on
-// to storage when it passes. Closed once connected.
 func TestSetupCloudflare(t *testing.T) {
 	a, b := signedIn(t)
 	fake := cloudflaretest.New(t)
@@ -241,9 +226,6 @@ func TestSetupCloudflare(t *testing.T) {
 	}
 }
 
-// Step 3: Cloudflare first; the storage tested and saved, its password
-// shown until it's saved, then the default and setup done. Never kept by
-// the browser; closed once done.
 func TestSetupStorage(t *testing.T) {
 	a, b := signedIn(t)
 	must(t, a, `INSERT INTO installations (id, base_domain) VALUES (1, 'svnmns.com')`)
@@ -251,7 +233,6 @@ func TestSetupStorage(t *testing.T) {
 		t.Errorf("before Cloudflare = %d %q", w.Code, location(w))
 	}
 	must(t, a, `UPDATE installations SET cloudflare_connected_at = CURRENT_TIMESTAMP`)
-	// Settings' storage, made and not confirmed, is no default.
 	must(t, a, `INSERT INTO storage_locations (name, kind, settings, is_default, acknowledged_at) VALUES ('old', 'local', '{"path":"/old"}', TRUE, NULL)`)
 	w := b.do("GET", "/setup/storage", nil)
 	contains(t, w.Body.String(), "<title>Default backup storage · Mission Control</title>", `<span class="mono eyebrow eyebrow--signal">STEP 03 OF 03</span>`,
@@ -310,7 +291,6 @@ func TestSetupStorage(t *testing.T) {
 	}
 }
 
-// The installer's tasks: a setup code, and port 3000's saved state.
 func TestTasks(t *testing.T) {
 	a := newApp(t)
 	run := func(name string) string {

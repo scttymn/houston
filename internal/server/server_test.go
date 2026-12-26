@@ -204,7 +204,6 @@ func TestDownloadSnapshot(t *testing.T) {
 	}
 	d.Body.Close()
 
-	// The server names the file, but never where it goes.
 	d, err = c.DownloadSnapshot(ctx, "equip", "climbs", "")
 	if err != nil || d.Filename != "x.zip" {
 		t.Errorf("climbing name: %q, %v", d.Filename, err)

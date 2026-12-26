@@ -9,12 +9,11 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/cloudflare/cloudflaretest"
 )
 
-// houston cloudflare: the view, the token (write-only) and repair.
 func TestV1Cloudflare(t *testing.T) {
 	a, _ := remote(t)
 	fake := cloudflaretest.New(t)
 	fake.Zone("zbase", "svnmns.com", "active")
-	fake.Zone("zcom", "example.com", "active") // shop.example.com's
+	fake.Zone("zcom", "example.com", "active")
 	fake.Account("acct", "Seven Moons")
 	fake.TunnelDetails("acct", "tun", map[string]any{"id": "tun", "name": "houston-svnmns", "status": "healthy"})
 	exec(t, a, `UPDATE installations SET cloudflare_zone_id = 'zbase', cloudflare_account_id = 'acct', tunnel_id = 'tun', cloudflare_api_token = ?`, crypt.Of("old-token"))

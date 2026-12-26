@@ -1,6 +1,3 @@
-// Package systemstatus is the header strip's live status: whether the tunnel has connections, and whether the
-// registry answers. Each probe is kept for 30 seconds and gets 2, so pages
-// stay fast and Cloudflare isn't asked on every page view.
 package systemstatus
 
 import (
@@ -20,25 +17,18 @@ import (
 )
 
 const (
-	keepFor = 30 * time.Second
-	timeout = 2 * time.Second
-	// SwitchOver is how long Cloudflare gets to move a name onto the
-	// tunnel after it's connected before a miss is NO-GO: its edge can
-	// keep sending a name to an older record for a while.
-	SwitchOver = 10 * time.Minute
-	// recheckMiss is how soon a miss is probed again.
+	keepFor     = 30 * time.Second
+	timeout     = 2 * time.Second
+	SwitchOver  = 10 * time.Minute
 	recheckMiss = 5 * time.Second
 )
 
-// Tunnel is where the tunnel stands: "go" (connected), "hold" (no
-// connections), or "unknown", with Cloudflare's reason.
 type Tunnel struct {
 	State       string
 	Connections int
 	Reason      string
 }
 
-// Go is whether the tunnel is up.
 func (t Tunnel) Go() bool { return t.State == "go" }
 
 type kept[T any] struct {
@@ -47,18 +37,12 @@ type kept[T any] struct {
 	at    time.Time
 }
 
-// Status probes, keeping each answer a while.
 type Status struct {
-	// Cloudflare is its API's address ("": Cloudflare's own); Registry,
-	// Houston's registry (HOUSTON_REGISTRY_URL).
 	Cloudflare, Registry string
 	HTTP                 *http.Client
 
-	// Identity is what this Mission Control's /ping answers (app.Identity).
 	Identity string
-	// PingURL is where a host's /ping is ("https://<host>/ping", or a
-	// test's).
-	PingURL func(host string) string
+	PingURL  func(host string) string
 
 	mu       sync.Mutex
 	tunnel   kept[Tunnel]
@@ -66,18 +50,11 @@ type Status struct {
 	misses   map[string]kept[string]
 }
 
-// Route is whether <label>.<base> reaches this Mission Control through
-// Cloudflare: "go", "hold" (switching over), or "nogo", with what happened.
 type Route struct {
 	State  string
 	Reason string
 }
 
-// Route probes <label>.<base> (admin, hooks): out through Cloudflare's
-// edge and back in through the tunnel, where only this install's /ping
-// answers with its identity. Nil before Cloudflare is connected. onHost is
-// a request on that host already: it reaches here. The probe's result is
-// kept, not the state: HOLD turns into NO-GO with the clock.
 func (s *Status) Route(ctx context.Context, inst models.Installation, label string, onHost bool, now time.Time) *Route {
 	if !inst.CloudflareConnectedAt.Valid || inst.BaseDomain == "" {
 		return nil
@@ -111,7 +88,6 @@ func (s *Status) Route(ctx context.Context, inst models.Installation, label stri
 	return &Route{State: "nogo", Reason: k.value}
 }
 
-// probe is "" when host answered as this install, else what happened.
 func (s *Status) probe(ctx context.Context, host, base string) string {
 	u := "https://" + host + "/ping"
 	if s.PingURL != nil {
@@ -129,10 +105,7 @@ func (s *Status) probe(ctx context.Context, host, base string) string {
 		switch {
 		case errors.As(err, &dns):
 			return "can't look up " + host + " from this server"
-		case errors.As(err, &op) && op.Op == "remote error": // a TLS alert from the other end
-			// Cloudflare's edge has no certificate for the name: its free one
-			// covers a zone and one level below it, not a base on a
-			// subdomain; or a new zone's isn't issued yet.
+		case errors.As(err, &op) && op.Op == "remote error":
 			return "Cloudflare refused https for " + host + " (" + err.Error() + "): it has no certificate for it. Its free certificate covers a zone and one level below it, so a base on a subdomain needs an Advanced Certificate for *." + base + "; a new zone's can take a few minutes"
 		case errors.As(err, &timeout) && timeout.Timeout():
 			return "no answer in 2 s"
@@ -157,7 +130,6 @@ func (s *Status) client() *http.Client {
 	return &http.Client{Timeout: timeout}
 }
 
-// Tunnel is the installation's tunnel's state.
 func (s *Status) Tunnel(ctx context.Context, inst models.Installation, now time.Time) Tunnel {
 	token := inst.CloudflareApiToken.Reveal()
 	if inst.TunnelID == "" || token == "" {
@@ -192,14 +164,12 @@ func (s *Status) Tunnel(ctx context.Context, inst models.Installation, now time.
 	return answer
 }
 
-// Forget has the next look ask Cloudflare again (the token changed).
 func (s *Status) Forget() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tunnel = kept[Tunnel]{}
 }
 
-// RegistryUp is whether the registry answers (a 401 is up).
 func (s *Status) RegistryUp(ctx context.Context, now time.Time) bool {
 	s.mu.Lock()
 	if !s.registry.at.IsZero() && now.Sub(s.registry.at) < keepFor {

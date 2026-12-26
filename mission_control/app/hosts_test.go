@@ -12,7 +12,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app"
 )
 
-// setUp gives the installation its base domain, as setup does.
 func setUp(t *testing.T, a *app.App, base string) {
 	t.Helper()
 	if _, err := a.DB.Write.Exec(`INSERT INTO installations (id, base_domain) VALUES (1, ?)`, base); err != nil {
@@ -20,7 +19,6 @@ func setUp(t *testing.T, a *app.App, base string) {
 	}
 }
 
-// request is method path on host, from peer, with header.
 func request(h http.Handler, method, host, path, peer string, header http.Header) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(method, path, nil)
@@ -32,9 +30,6 @@ func request(h http.Handler, method, host, path, peer string, header http.Header
 	return w
 }
 
-// hooks.<base> answers only its ping and the webhook (an unknown one an
-// empty 404, as a push that doesn't verify); anything else there is an
-// empty 404. Every other host is Mission Control.
 func TestHosts(t *testing.T) {
 	a := newApp(t)
 	setUp(t, a, "Svnmns.com")
@@ -51,7 +46,7 @@ func TestHosts(t *testing.T) {
 		{"GET", "HOOKS.svnmns.com:443", "/assets/x", 404, ""},
 		{"POST", "hooks.svnmns.com", "/a/b", 404, ""},
 		{"GET", "admin.svnmns.com", "/ping", 200, a.Identity},
-		{"GET", "admin.svnmns.com", "/", 302, `<a href="/setup">Found</a>`}, // no admin yet
+		{"GET", "admin.svnmns.com", "/", 302, `<a href="/setup">Found</a>`},
 		{"GET", "192.168.0.56", "/", 302, `<a href="/setup">Found</a>`},
 	} {
 		w := request(h, c.method, c.host, c.path, "192.168.0.9", nil)
@@ -60,22 +55,15 @@ func TestHosts(t *testing.T) {
 		}
 	}
 
-	// Before setup there's no base domain: no host is the hooks host.
 	fresh := newApp(t)
 	if w := request(fresh.Handler(), "GET", "hooks.", "/", "192.168.0.9", nil); w.Code != 302 {
 		t.Errorf("hooks. before setup = %d", w.Code)
 	}
 }
 
-// A request comes from its peer, or through the tunnel from cloudflared,
-// whose word for the visitor (Cf-Connecting-Ip) and the scheme is taken.
-// Anyone else's forwarding headers are ignored: X-Forwarded-For, a forged
-// Cf-Connecting-Ip, X-Forwarded-Proto, and a host named in X-Forwarded-Host
-// or Forwarded, even through the tunnel (Cloudflare passes a visitor's own
-// on).
 func TestForwarded(t *testing.T) {
 	a := newApp(t)
-	a.TunnelHost = "172.18.0.3" // cloudflared's name, here its address
+	a.TunnelHost = "172.18.0.3"
 	setUp(t, a, "svnmns.com")
 
 	rt := a.Router()
@@ -101,7 +89,6 @@ func TestForwarded(t *testing.T) {
 		}
 	}
 
-	// With no tunnel named, no one is trusted: not the private networks.
 	none := newApp(t)
 	nobody := none.Router()
 	nobody.Handle("GET /who", func(w http.ResponseWriter, r *http.Request) error {
@@ -112,7 +99,6 @@ func TestForwarded(t *testing.T) {
 		t.Errorf("no tunnel named: %q", got)
 	}
 
-	// A host named in a header doesn't move a request off hooks.<base>.
 	h := a.Handler()
 	for _, header := range []http.Header{{"X-Forwarded-Host": {"admin.svnmns.com"}}, {"Forwarded": {"host=admin.svnmns.com"}}} {
 		for _, peer := range []string{"192.168.0.5", "172.18.0.3"} {
@@ -125,16 +111,11 @@ func TestForwarded(t *testing.T) {
 	}
 }
 
-// /up is 200 for health checks; /ping is the installation's identity, plain
-// text and no cookie, derived one way from SECRET_KEY_BASE as every Houston
-// has, so a server's answer never changes.
 func TestUpAndPing(t *testing.T) {
 	a := newApp(t)
 	if w := get(t, a.Handler(), "/up"); w.Code != 200 {
 		t.Errorf("/up = %d", w.Code)
 	}
-	// What Houston has always answered with SECRET_KEY_BASE
-	// "test-secret-key-base".
 	if got, want := app.Identity("test-secret-key-base"), knownIdentity; got != want {
 		t.Errorf("identity %q, want %q", got, want)
 	}

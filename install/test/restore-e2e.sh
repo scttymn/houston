@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-# Build step 6, Batch 7: restores for real, on a fresh Houston server in an
-# OrbStack machine (Cloudflare marked connected in wildcard mode; nothing
-# goes through the tunnel). A Forgejo container is the git host; runners
-# deploy and restore. The spike fixture (Postgres, a data volume placed on
-# the machine's own NFS export, a SQLite database in it) is backed up,
-# changed, and restored while a poller asks for the app five times a second.
-# Then: a restore that fails (its snapshot gone), Houston's maintenance page
-# up through a restore, going back with the safety snapshot while the image
-# was pruned from the registry, and a restore refused once the project is
-# relinked to a repo without the commit.
-#
-# The maintenance flag is set in the database: turning it on pushes tunnel
-# routes to Cloudflare, which maintenance-through-tunnel.sh covers.
-#
-# With EQUIP_SOURCE, equip too (restore-e2e-equip.sh): SQLite restored at the
-# commit that serves.
-#
-#   install/test/restore-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-restore-e2e"
@@ -31,7 +12,7 @@ through_proxy() { vm docker run --rm --network kamal curlimages/curl:8.16.0 -s -
 psql_in() { vm docker exec "$1" psql -qtA -U postgres -d postgres -c "$2" 2>&1; }
 sqlite_in() { vm docker run --rm --user 0 -v "$1:/data" --entrypoint sqlite3 houston/mission-control:local /data/app.sqlite3 "$2" 2>&1; }
 
-keydir="" # a private copy of a master key while it's in use (restore-e2e-equip.sh): never left behind
+keydir=""
 cleanup() {
   [ -n "$keydir" ] && rm -rf "$keydir"
   if [ "${KEEP:-}" = 1 ]; then echo "kept machine $name"; else orb delete -f "$name" >/dev/null 2>&1 || true; fi
@@ -81,9 +62,9 @@ key=$(rails 'puts RepoLink.start!("git@forgejo:houston/spike.git").deploy_key_pu
 fj /repos/houston/spike/keys -X POST -d "{\"title\":\"houston\",\"key\":\"$key\",\"read_only\":true}" >/dev/null
 linked=$(rails '
   link = RepoLink.last
-  raise "no access: #{GitRemote.check(link).message}" unless GitRemote.check(link).ok
+  raise "no access: " + GitRemote.check(link).message.to_s unless GitRemote.check(link).ok
   read = GitRemote.read(link)
-  raise "read: #{read.problems}" unless read.ok
+  raise "read: " + read.problems.to_s unless read.ok
   link.update!(preview: read.inspection, preview_sha: read.sha)
   project = ProjectLinking.new(link).save!
   project.secrets.create!(key: "HOSTILE", value: "restored")
@@ -92,7 +73,7 @@ linked=$(rails '
 [ "$linked" = linked ] && ok "linked; secrets set" || bad "linking: $linked"
 hou volumes place data vm-nfs --project spike | grep -q 'data will be placed on vm-nfs' && ok "the data volume goes on vm-nfs" || bad "volumes place"
 
-wait_for_deploy() { # number, then prints "status|error"
+wait_for_deploy() {
   local got=""
   for _ in $(seq 1 120); do
     got=$(rails "d = Project.find_by!(name: 'spike').deploys.find_by(number: $1); puts d ? [d.status, d.error.to_s.tr(\"\\n\", ' ')].join('|') : 'none'")
@@ -101,17 +82,14 @@ wait_for_deploy() { # number, then prints "status|error"
   done
   printf '%s' "$got"
 }
-# The whole log (rails keeps only the last line).
 log_of() { vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner "print Project.find_by!(name: 'spike').deploys.find_by!(number: $1).log" 2>/dev/null; }
 generation() { rails 'puts Project.find_by!(name: "spike").data_generation'; }
 
-echo "== deploy #1 (a runner), and its data: 'one'"
+echo "== deploy 1 (a runner), and its data: 'one'"
 rails 'ChangeCheck.new(Project.find_by!(name: "spike")).run' >/dev/null
 result=$(wait_for_deploy 1)
-[ "${result%%|*}" = go ] && ok "deploy #1 GO" || bad "deploy #1: $result"
+[ "${result%%|*}" = go ] && ok "deploy 1 GO" || bad "deploy 1: $result"
 psql_in spike-db "create table t (v text); insert into t values ('one')" >/dev/null
-# SQLite locks the file; a freshly restarted NFS server blocks locks for its
-# grace period (NFSv4: up to 90 s).
 for _ in $(seq 1 30); do sqlite_in spike_data "create table t (v); insert into t values ('one')" >/dev/null && break; sleep 5; done
 web() { vm sh -c 'docker ps -q --filter label=service=spike --filter label=role=web | head -n1'; }
 vm docker exec "$(web)" sh -c 'echo one > /data/probe'
@@ -123,23 +101,22 @@ printf '%s' "$out" | grep -q '^GO: spike backed up' && ok "Back up now: GO" || b
 s1=$(hou snapshots --project spike | awk '/Back up now/ {print $NF; exit}')
 [ -n "$s1" ] && ok "snapshot $s1 (at ${first:0:7}, data 'one')" || bad "no snapshot: $(hou snapshots --project spike)"
 
-echo "== deploy #2 (a push), and its data: 'two'"
+echo "== deploy 2 (a push), and its data: 'two'"
 second=$(push 'echo two > version.txt' 'two')
 rails 'ChangeCheck.new(Project.find_by!(name: "spike")).run' >/dev/null
 result=$(wait_for_deploy 2)
-[ "${result%%|*}" = go ] && ok "deploy #2 GO" || bad "deploy #2: $result"
+[ "${result%%|*}" = go ] && ok "deploy 2 GO" || bad "deploy 2: $result"
 psql_in spike-db "update t set v = 'two'" >/dev/null
 sqlite_in spike_data "update t set v = 'two'" >/dev/null
 vm docker exec "$(web)" sh -c 'echo two > /data/probe'
 [ "$(through_proxy /env/KAMAL_VERSION)" = "$second" ] && ok "serving ${second:0:7}, data 'two'" || bad "serving: $(through_proxy /env/KAMAL_VERSION)"
 
-# Five requests a second through kamal-proxy, each line "<code> <version>".
 poll_start() {
   vm docker rm -f poller >/dev/null 2>&1
   vm docker run -d --name poller --network kamal --entrypoint sh curlimages/curl:8.16.0 -c \
     'while true; do v=$(curl -s --max-time 5 -o /tmp/v -w "%{http_code}" -H "Host: spike.houston.test" http://kamal-proxy/env/KAMAL_VERSION); echo "$v $(cat /tmp/v 2>/dev/null)"; sleep 0.2; done' >/dev/null
 }
-poll_check() { # the version it must end on
+poll_check() {
   local lines failed
   lines=$(vm docker logs poller 2>&1)
   vm docker rm -f poller >/dev/null
@@ -148,12 +125,12 @@ poll_check() { # the version it must end on
   [ "$(printf '%s\n' "$lines" | tail -1)" = "200 $1" ] && ok "and the last one was ${1:0:7}" || bad "last: $(printf '%s\n' "$lines" | tail -1)"
 }
 
-echo "== restore #3: snapshot $s1, zero-downtime"
+echo "== restore 3: snapshot $s1, zero-downtime"
 poll_start
 sleep 2
 out=$(hou restore "$s1" --confirm spike --project spike --follow 2>&1); code=$?
 poll_check "$first"
-[ "$code" = 0 ] && printf '%s' "$out" | grep -q 'Queued restore #3' && ok "houston restore --follow: exit 0" || bad "restore: exit $code: $(printf '%s' "$out" | tail -15)"
+[ "$code" = 0 ] && printf '%s' "$out" | grep -q 'Queued restore [#]3' && ok "houston restore --follow: exit 0" || bad "restore: exit $code: $(printf '%s' "$out" | tail -15)"
 log=$(log_of 3)
 for step in 'into data generation 2' 'ok  data restored into generation 2' 'ok  snapshot [0-9a-f]\{8\} · kind:deploy' 'Removing generation 1.' 'GO: spike is serving'; do
   printf '%s' "$log" | grep -q "$step" && ok "log: $step" || bad "log lacks: $step"
@@ -172,17 +149,15 @@ safety=$(hou snapshots --project spike | awk '/before a restore/ {print $NF; exi
 [ -n "$safety" ] && ok "the safety snapshot $safety is listed as 'before a restore'" || bad "no safety snapshot: $(hou snapshots --project spike)"
 hou deploys --project spike | grep -q "refs/restore/$s1" && ok "houston deploys shows the restore by its ref" || bad "deploys: $(hou deploys --project spike)"
 
-echo "== restore #4 fails: its snapshot is gone by the time the data is restored"
-# Asked for as the CLI would, then its snapshot swapped for one that isn't
-# there (as if pruned since), before a runner gets to the data.
+echo "== restore 4 fails: its snapshot is gone by the time the data is restored"
 queued=$(rails "p = Project.find_by!(name: 'spike')
   d = Deploy.request_restore!(p, snapshot: '$s1', location: StorageLocation.find_by!(name: 'local-backups'), confirm: 'spike')
   d.update!(source_snapshot_id: 'f' * 64); puts d.number")
-[ "$queued" = 4 ] && ok "restore #4 queued" || bad "queued: $queued"
+[ "$queued" = 4 ] && ok "restore 4 queued" || bad "queued: $queued"
 poll_start
 result=$(wait_for_deploy 4)
 poll_check "$first"
-case "$result" in no_go*"restore failed at its data: restic restore failed"*"the old version keeps serving"*) ok "restore #4 NO-GO at its data" ;; *) bad "restore #4: $result" ;; esac
+case "$result" in no_go*"restore failed at its data: restic restore failed"*"the old version keeps serving"*) ok "restore 4 NO-GO at its data" ;; *) bad "restore 4: $result" ;; esac
 [ "$(generation)" = 2 ] && ok "the data generation is still 2" || bad "generation: $(generation)"
 left=$(vm sh -c 'docker ps -a --format "{{.Names}}"; docker volume ls -q' | grep -E 'g3')
 [ -z "$left" ] && ok "generation 3 was removed" || bad "left of generation 3: $left"
@@ -204,7 +179,7 @@ out=$(hou restore "$safety" --confirm spike --project spike --follow 2>&1); code
 poll_check "$second"
 pages=$(vm docker logs pager 2>&1); vm docker rm -f pager >/dev/null
 [ -n "$pages" ] && [ "$(printf '%s\n' "$pages" | grep -vc '^503$')" = 0 ] && ok "the maintenance page answered all $(printf '%s\n' "$pages" | wc -l | tr -d ' ') requests during it" || bad "the page during the restore: $(printf '%s\n' "$pages" | sort | uniq -c)"
-[ "$code" = 0 ] && ok "restore #5 (the safety snapshot): GO" || bad "restore #5: exit $code: $(printf '%s' "$out" | tail -15)"
+[ "$code" = 0 ] && ok "restore 5 (the safety snapshot): GO" || bad "restore 5: exit $code: $(printf '%s' "$out" | tail -15)"
 log_of 5 | grep -q "isn't in Houston's registry any more; building it again" && ok "the pruned image was built again" || bad "no rebuild in the log"
 [ "$(page)" = 503 ] && ok "the maintenance page is still up after it" || bad "page after: $(page)"
 [ "$(rails 'puts Project.find_by!(name: "spike").maintenance?')" = true ] && ok "and maintenance is still on: a restore never changes it" || bad "maintenance flag"
@@ -224,9 +199,7 @@ out=$(hou restore "$s1" --confirm spike --project spike 2>&1); code=$?
 [ "$code" != 0 ] && printf '%s' "$out" | grep -q "commit ${first:0:7} isn't in git@forgejo:houston/spike-other.git any more" && ok "refused: $(printf '%s' "$out" | head -1)" || bad "relinked: exit $code: $out"
 [ "$(rails 'puts Project.find_by!(name: "spike").deploys.count')" = 5 ] && ok "nothing was queued" || bad "deploys: $(rails 'puts Project.find_by!(name: "spike").deploys.count')"
 
-# With EQUIP_SOURCE (a Houston-ready copy of equip, never your repo): equip too.
 if [ -n "${EQUIP_SOURCE:-}" ]; then
-  # shellcheck source=install/test/restore-e2e-equip.sh
   . "$(dirname "$0")/restore-e2e-equip.sh"
 fi
 

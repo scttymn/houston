@@ -13,14 +13,11 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// The most lines a logs request may ask for, and how long one may follow.
 const (
 	maxTail   = 10_000
 	maxFollow = time.Hour
 )
 
-// Logs is GET /api/v1/projects/{name}/logs?tail=N&follow=1: the running
-// app container's output, streamed (houston logs --server [-f]).
 func (c V1) Logs(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -51,8 +48,6 @@ func (c V1) Logs(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// appContainer is the name of project's running app container, the newest
-// one; a 404 when none is running.
 func (c V1) appContainer(ctx context.Context, project string) (string, error) {
 	ps := c.DockerCLI.Run(ctx, []string{"ps", "--filter", "label=service=" + project, "--filter", "label=role=web", "--format", "{{.Names}}"}, dockercmd.Opts{})
 	container, _, _ := strings.Cut(ps.Output, "\n")
@@ -63,7 +58,6 @@ func (c V1) appContainer(ctx context.Context, project string) (string, error) {
 	return container, nil
 }
 
-// flushing sends each write on at once.
 type flushing struct{ w http.ResponseWriter }
 
 func (f flushing) Write(p []byte) (int, error) {

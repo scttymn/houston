@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Build step 6, Batch 3: data generations with the real Kamal, on a fresh
-# Houston server in an OrbStack machine (wildcard mode; nothing through the
-# tunnel). The spike fixture is deployed at generation 1, then the project is
-# set to generation 2 (as a restore will, in Batch 6) and deployed again with
-# an ordinary houston deploy. Checks what the restore's zero-downtime plan
-# leans on: a second generation's accessories beside the first, the app
-# reaching them by name, its own volumes, and an image pulled back from the
-# registry after the host's copy is gone.
-#
-#   install/test/generations-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-generations-e2e"
@@ -39,7 +28,7 @@ vm docker pull -q curlimages/curl:8.16.0 >/dev/null
 
 echo "== generation 1"
 as_houston "rm -rf ~/spike && cp -r '$repo/internal/kamal/testdata/spike' ~/spike && cd ~/spike && git init -q -b main && git add -A && $gitc commit -qm spike"
-as_houston 'cd ~/spike && houston deploy' >/dev/null 2>&1 # HOLD: records the project
+as_houston 'cd ~/spike && houston deploy' >/dev/null 2>&1
 rails 'p = Project.find_by!(name: "spike"); p.secrets.create!(key: "HOSTILE", value: "gen"); p.secrets.create!(key: "POSTGRES_PASSWORD", value: "spike-pw")' >/dev/null
 first=$(as_houston 'cd ~/spike && git rev-parse HEAD')
 as_houston 'cd ~/spike && houston deploy' >/tmp/generations-1.log 2>&1 && ok "deploy at generation 1: GO" || { bad "deploy 1"; tail -20 /tmp/generations-1.log; }

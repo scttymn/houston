@@ -14,12 +14,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// FlightBoard is the flight board's live stream: a refresh when a deploy's
-// commit, step or status changes.
 const FlightBoard = "flight_board"
 
-// StartDeploy is POST /api/projects/{name}/deploys {sha, ref}: houston
-// deploy starts the project's next deploy, and holds its token.
 func (c Controller) StartDeploy(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, MaxBody)
 	if err != nil {
@@ -35,7 +31,7 @@ func (c Controller) StartDeploy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var sha, ref string
-	json.Unmarshal(body["sha"], &sha) // not a string: "", which the rules refuse
+	json.Unmarshal(body["sha"], &sha)
 	json.Unmarshal(body["ref"], &ref)
 	var started models.Started
 	err = c.DB.Tx(ctx, func(tx *db.Tx) (err error) {
@@ -53,7 +49,7 @@ func (c Controller) StartDeploy(w http.ResponseWriter, r *http.Request) error {
 		return web.Status(http.StatusConflict, fmt.Errorf("another deploy of %s just started", project.Name))
 	case errors.As(err, &invalid):
 		return web.Status(http.StatusUnprocessableEntity, invalid)
-	case errors.As(err, new(models.Refused)): // being deleted
+	case errors.As(err, new(models.Refused)):
 		return web.Status(http.StatusConflict, err)
 	case err != nil:
 		return err

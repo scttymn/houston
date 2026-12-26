@@ -117,7 +117,6 @@ const copyOf = `-- name: CopyOf :one
 SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE project_id = ? ORDER BY id DESC LIMIT 1
 `
 
-// The copy that made a project: its latest.
 func (q *Queries) CopyOf(ctx context.Context, projectID sql.NullInt64) (ProjectCopy, error) {
 	row := q.db.QueryRowContext(ctx, copyOf, projectID)
 	var i ProjectCopy
@@ -210,7 +209,6 @@ SELECT project_id FROM project_copies WHERE from_name = ? AND status = 'go' AND 
 ORDER BY id DESC LIMIT 1
 `
 
-// A deleted project's webhook rings its copy: the newest one that went.
 func (q *Queries) CopyWebhookTarget(ctx context.Context, fromName string) (sql.NullInt64, error) {
 	row := q.db.QueryRowContext(ctx, copyWebhookTarget, fromName)
 	var project_id sql.NullInt64

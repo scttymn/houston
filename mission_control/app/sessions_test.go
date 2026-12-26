@@ -21,21 +21,16 @@ import (
 
 const password = "correct horse battery"
 
-// browser is someone's browser: its cookies, its address, and whether it
-// comes through the tunnel.
 type browser struct {
 	t      *testing.T
 	h      http.Handler
 	jar    []*http.Cookie
 	addr   string
 	tunnel bool
-	host   string // "mc.local" when blank
-	frame  string // the <turbo-frame> asking, if one is
+	host   string
+	frame  string
 }
 
-// firstRunDone finishes first run for a test's install, keeping what the
-// test made: Cloudflare connected, a default storage saved, and the route
-// probes answered as this install. Until then, pages lead to setup.
 func firstRunDone(t *testing.T, a *app.App) {
 	t.Helper()
 	must(t, a, `INSERT INTO installations (id, cloudflare_connected_at) VALUES (1, CURRENT_TIMESTAMP)
@@ -45,7 +40,6 @@ func firstRunDone(t *testing.T, a *app.App) {
 	reachable(t, a)
 }
 
-// admin is the app with its admin, and a browser on the network.
 func admin(t *testing.T) (*app.App, *browser) {
 	t.Helper()
 	a := newApp(t)
@@ -111,8 +105,6 @@ func count(t *testing.T, a *app.App, table string) int {
 	return n
 }
 
-// Signing in and out: every page asks for it, a wrong password says so,
-// and signing out ends the session.
 func TestSignIn(t *testing.T) {
 	a, b := admin(t)
 	firstRunDone(t, a)
@@ -125,7 +117,7 @@ func TestSignIn(t *testing.T) {
 		strings.Contains(page, "topbar") {
 		t.Fatalf("the sign-in page = %d\n%s", w.Code, page)
 	}
-	testkit.Links(t, b.h, testkit.Page{Path: "/sign-in"}) // the stylesheet, its fonts, the scripts and pictures load
+	testkit.Links(t, b.h, testkit.Page{Path: "/sign-in"})
 	if w := b.do("GET", "/session/new", nil); w.Code != 301 || location(w) != "/sign-in" {
 		t.Errorf("session/new = %d %v", w.Code, w.Header())
 	}
@@ -140,7 +132,6 @@ func TestSignIn(t *testing.T) {
 		t.Fatalf("sign in = %d %v", w.Code, w.Header())
 	}
 	c := b.jar[len(b.jar)-1]
-	// Plain http at a LAN address: not Secure, or the browser drops it.
 	if c.Name != "session_id" || !c.HttpOnly || c.Secure || c.MaxAge != int(app.SessionLifetime.Seconds()) {
 		t.Errorf("cookie %+v", c)
 	}
@@ -157,8 +148,6 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
-// A session works only the way it was made: a cookie from plain HTTP on the
-// network can't be replayed through the tunnel.
 func TestSessionBound(t *testing.T) {
 	a, b := admin(t)
 	firstRunDone(t, a)
@@ -173,7 +162,6 @@ func TestSessionBound(t *testing.T) {
 	}
 }
 
-// A session ends 30 days after signing in, or after 2 weeks unused.
 func TestSessionEnds(t *testing.T) {
 	a, b := admin(t)
 	firstRunDone(t, a)
@@ -193,8 +181,6 @@ func TestSessionEnds(t *testing.T) {
 	}
 }
 
-// From one address, 10 tries in 3 minutes; through the tunnel, 50 failures
-// from every address together. The server itself is never capped that way.
 func TestSignInLimits(t *testing.T) {
 	_, b := admin(t)
 	for range 10 {
@@ -221,9 +207,6 @@ func TestSignInLimits(t *testing.T) {
 	}
 }
 
-// Once setup is done, the top bar shows the systems: the tunnel's
-// connections, the runners heard from, the registry, the time in
-// Houston's zone. Before, none.
 func TestHeaderStatus(t *testing.T) {
 	a, b := admin(t)
 	b.signIn("one@example.com", password)
@@ -238,7 +221,7 @@ func TestHeaderStatus(t *testing.T) {
 	a.DB.Write.Exec(`INSERT INTO installations (id, base_domain, time_zone, cloudflare_account_id, tunnel_id, cloudflare_api_token, cloudflare_connected_at)
 		VALUES (1, 'svnmns.com', 'America/Denver', 'acct', 'tun', ?, CURRENT_TIMESTAMP)`, crypt.Of("cf-token"))
 	b.h = a.Handler()
-	if page := b.do("GET", "/", nil).Body.String(); strings.Contains(page, "TUNNEL") { // connected, but no storage yet
+	if page := b.do("GET", "/", nil).Body.String(); strings.Contains(page, "TUNNEL") {
 		t.Fatalf("status before setup's storage step:\n%s", page)
 	}
 	a.DB.Write.Exec(`INSERT INTO storage_locations (name, kind, is_default, acknowledged_at) VALUES ('nas', 'nfs', TRUE, CURRENT_TIMESTAMP)`)

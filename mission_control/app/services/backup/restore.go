@@ -17,19 +17,12 @@ import (
 )
 
 const (
-	// fillVolume empties a volume, copies the snapshot's files back, then
-	// puts each SQLite copy at its path with no stale -wal/-shm/-journal.
-	// Arguments: the volume, then fours of (staged file, path in the volume,
-	// owner or -, mode or -).
 	fillVolume = `vol="$1"; shift; find /v -mindepth 1 -delete && if [ -d "/restore/data/$vol" ]; then cp -a "/restore/data/$vol/." /v/; fi && ` +
 		`while [ "$#" -gt 3 ]; do mkdir -p "$(dirname "/v/$2")" && cp "/restore/out/$1" "/v/$2" && rm -f "/v/$2-wal" "/v/$2-shm" "/v/$2-journal" && ` +
 		`if [ "$3" != "-" ]; then chown "$3" "/v/$2"; else chown --reference="$(dirname "/v/$2")" "/v/$2"; fi && ` +
 		`if [ "$4" != "-" ]; then chmod "$4" "/v/$2"; fi || exit 1; shift 4; done`
-	pgReady = `pg_isready -U "${POSTGRES_USER:-postgres}" -d postgres`
-	// Roles that already exist are fine: psql carries on past their errors.
-	pgRoles = `psql -U "${POSTGRES_USER:-postgres}" -d postgres -q`
-	// The snapshot's roles carry the superuser's old password; the
-	// container's own POSTGRES_PASSWORD (the secret the app uses now) wins.
+	pgReady        = `pg_isready -U "${POSTGRES_USER:-postgres}" -d postgres`
+	pgRoles        = `psql -U "${POSTGRES_USER:-postgres}" -d postgres -q`
 	pgKeepPassword = `printf '%s\n' "ALTER ROLE CURRENT_USER WITH PASSWORD :'pw';" | psql -U "${POSTGRES_USER:-postgres}" -d postgres -q -v ON_ERROR_STOP=1 -v pw="$POSTGRES_PASSWORD"`
 	pgRecreate     = `dropdb -U "${POSTGRES_USER:-postgres}" --force --if-exists --maintenance-db=template1 -- "$1" && ` +
 		`createdb -U "${POSTGRES_USER:-postgres}" --maintenance-db=template1 -- "$1"`
@@ -37,10 +30,8 @@ const (
 	readyTries = 60
 )
 
-// stagedFile is a file a manifest may name: only what a backup writes.
 var stagedFile = regexp.MustCompile(`^(postgres/[A-Za-z0-9][A-Za-z0-9_.-]*/(\d+\.dump|globals\.sql)|sqlite/\d+\.sqlite3)$`)
 
-// manifest is a snapshot's houston.json.
 type manifest struct {
 	Project  string          `json:"project"`
 	Sha      string          `json:"sha"`
@@ -56,12 +47,6 @@ type manifest struct {
 	} `json:"sqlite"`
 }
 
-// restore puts a restore deploy's snapshot back into the generation it
-// builds, beside the serving one: the snapshot into a staging volume, its
-// manifest checked before anything is touched, then each volume emptied
-// and refilled, SQLite copies in place, and each Postgres database
-// recreated and restored into that generation's Postgres (the runner has
-// booted it first).
 func (w *run) restore(ctx context.Context) error {
 	return w.steps(ctx, "restore", func(ctx context.Context) (*result, error) {
 		d, err := models.New(w.DB.Read).DeployByNumber(ctx, models.DeployByNumberParams{ProjectID: w.project.ID, Number: w.run.DeployNumber.Int64})
@@ -69,14 +54,9 @@ func (w *run) restore(ctx context.Context) error {
 			return nil, err
 		}
 		target := models.Generation{Project: w.project.Name, Number: d.Generation}
-		// Defense in depth: the serving generation is never emptied or
-		// dropped, whatever the restore's deploy row says.
-		// A copy's new project serves nothing yet.
 		if target.Number == w.project.DataGeneration && !(d.Kind == "copy" && !w.served(ctx)) {
 			return nil, failed(fmt.Sprintf("refusing to restore into generation %d: generation %d is the one serving", target.Number, target.Number))
 		}
-		// The restore's own compose.yml's volumes, as its check sync kept
-		// them: the snapshot's commit may name them differently.
 		var kept struct {
 			Volumes *[]models.Volume `json:"volumes"`
 		}
@@ -137,10 +117,6 @@ func (w *run) restore(ctx context.Context) error {
 	})
 }
 
-// readManifest is the snapshot's manifest, checked before anything is
-// touched: Houston's, of this project at the restore's commit, naming only
-// files a backup writes, and SQLite paths inside their volumes, and volumes
-// the restore's compose.yml has.
 func (w *run) readManifest(ctx context.Context, d models.Deploy, vols []models.Volume) (manifest, error) {
 	var m manifest
 	read, err := w.docker(ctx, []string{"run", "--rm", "--name", w.container("read"), "--user", "0", "-v", w.staging() + ":/restore:ro",
@@ -163,7 +139,6 @@ func (w *run) readManifest(ctx context.Context, d models.Deploy, vols []models.V
 	if json.Unmarshal([]byte(read.Output), &m) != nil {
 		return m, failed("the snapshot's manifest isn't Houston's")
 	}
-	// A copy's snapshot is of the old project, at the commit it served.
 	of, sha, whose := w.project.Name, d.Sha, "restore's"
 	if d.Kind == "copy" {
 		q := models.New(w.DB.Read)
@@ -212,8 +187,6 @@ func (w *run) readManifest(ctx context.Context, d models.Deploy, vols []models.V
 	return m, nil
 }
 
-// served is whether the project has served (a copy's new project hasn't,
-// until its first GO); an error counts as served.
 func (w *run) served(ctx context.Context) bool {
 	served, err := models.New(w.DB.Read).ProjectHasServed(ctx, w.project.ID)
 	return served || err != nil
@@ -243,7 +216,6 @@ func (w *run) fill(ctx context.Context, target models.Generation, volume string,
 	return nil
 }
 
-// id is a manifest's uid or gid, or -1 when it isn't one.
 func id(raw json.RawMessage) int64 {
 	n, err := strconv.ParseInt(string(raw), 10, 64)
 	if err != nil || n < 0 || n > 1<<31-1 {
@@ -252,9 +224,6 @@ func id(raw json.RawMessage) int64 {
 	return n
 }
 
-// owner is a database's owner as the manifest recorded it, or "-" (an
-// older snapshot, or anything but numbers): then the fill gives it its
-// folder's owner.
 func owner(uid, gid json.RawMessage) string {
 	u, g := id(uid), id(gid)
 	if u < 0 || g < 0 {
@@ -263,7 +232,6 @@ func owner(uid, gid json.RawMessage) string {
 	return fmt.Sprintf("%d:%d", u, g)
 }
 
-// mode is its permissions in octal, or "-" (then cp's).
 func mode(raw json.RawMessage) string {
 	n, err := strconv.ParseInt(string(raw), 10, 64)
 	if err != nil || n < 0 || n > 0o7777 {
@@ -272,7 +240,6 @@ func mode(raw json.RawMessage) string {
 	return strconv.FormatInt(n, 8)
 }
 
-// feed is a staged file streamed out: a pipe's first half.
 func (w *run) feed(file string) []string {
 	return []string{"run", "--rm", "--name", w.container("feed"), "--user", "0", "-v", w.staging() + ":/restore:ro", "--entrypoint", "cat", w.Tools, "/restore/out/" + file}
 }

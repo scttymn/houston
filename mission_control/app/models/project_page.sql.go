@@ -15,7 +15,6 @@ const copyCameFrom = `-- name: CopyCameFrom :one
 SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE project_id = ? AND status = 'go' AND undone_at IS NULL AND from_project_id IS NOT NULL ORDER BY id DESC LIMIT 1
 `
 
-// The copy that made a project, while its old project's there.
 func (q *Queries) CopyCameFrom(ctx context.Context, projectID sql.NullInt64) (ProjectCopy, error) {
 	row := q.db.QueryRowContext(ctx, copyCameFrom, projectID)
 	var i ProjectCopy
@@ -45,7 +44,6 @@ const copyWentTo = `-- name: CopyWentTo :one
 SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE from_project_id = ? AND status = 'go' AND undone_at IS NULL AND project_id IS NOT NULL ORDER BY id DESC LIMIT 1
 `
 
-// The copy of a project that went and wasn't undone, while its new project's there.
 func (q *Queries) CopyWentTo(ctx context.Context, fromProjectID sql.NullInt64) (ProjectCopy, error) {
 	row := q.db.QueryRowContext(ctx, copyWentTo, fromProjectID)
 	var i ProjectCopy
@@ -150,7 +148,6 @@ const liveLocations = `-- name: LiveLocations :many
 SELECT id, name, kind, settings, credentials, restic_password, is_default, acknowledged_at, verified_at, pruned_at, prune_error, created_at, updated_at FROM storage_locations WHERE acknowledged_at IS NOT NULL AND kind IN ('nfs', 'local') ORDER BY name
 `
 
-// Where a volume can live: set up, and a share or a folder.
 func (q *Queries) LiveLocations(ctx context.Context) ([]StorageLocation, error) {
 	rows, err := q.db.QueryContext(ctx, liveLocations)
 	if err != nil {
@@ -240,7 +237,6 @@ type RecentFailedCopyFromParams struct {
 	Since     time.Time
 }
 
-// A project's copy that failed since @since, unless a later one went.
 func (q *Queries) RecentFailedCopyFrom(ctx context.Context, arg RecentFailedCopyFromParams) (ProjectCopy, error) {
 	row := q.db.QueryRowContext(ctx, recentFailedCopyFrom, arg.ProjectID, arg.Since)
 	var i ProjectCopy
@@ -312,8 +308,6 @@ type UsedLocationsParams struct {
 	Name    string
 }
 
-// Where a project's backups are: the locations it backed up to, and where
-// a deleted project of its name left its final snapshot.
 func (q *Queries) UsedLocations(ctx context.Context, arg UsedLocationsParams) ([]StorageLocation, error) {
 	rows, err := q.db.QueryContext(ctx, usedLocations, arg.Project, arg.Name)
 	if err != nil {

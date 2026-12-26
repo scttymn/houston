@@ -13,9 +13,6 @@ import (
 	"github.com/scttymn/houston/internal/docker"
 )
 
-// devRecord is a branch instance houston dev started (docs/plans/dev-worktrees.md):
-// its Compose project, its app (the compose file's name), its address and
-// the checkout it ran in. houston dev prune reads these to know what's its.
 type devRecord struct {
 	Project string `json:"project"`
 	App     string `json:"app"`
@@ -23,8 +20,6 @@ type devRecord struct {
 	Dir     string `json:"dir"`
 }
 
-// The records live in the repo's shared git directory, beside every
-// worktree's own, and are never committed.
 const devRecordsFile = "houston-dev-instances.json"
 
 func readDevRecords(common string) ([]devRecord, error) {
@@ -44,7 +39,7 @@ func readDevRecords(common string) ([]devRecord, error) {
 
 func writeDevRecords(common string, recs []devRecord) error {
 	if recs == nil {
-		recs = []devRecord{} // [], not null
+		recs = []devRecord{}
 	}
 	data, err := json.MarshalIndent(recs, "", "  ")
 	if err != nil {
@@ -57,7 +52,6 @@ func writeDevRecords(common string, recs []devRecord) error {
 	return os.Rename(tmp, filepath.Join(common, devRecordsFile))
 }
 
-// recordDevInstance keeps one record per project: a later run replaces it.
 func recordDevInstance(common string, r devRecord) error {
 	recs, err := readDevRecords(common)
 	if err != nil {
@@ -75,11 +69,6 @@ func recordDevInstance(common string, r devRecord) error {
 	return writeDevRecords(common, append(recs, r))
 }
 
-// runDevPrune implements houston dev prune: the branch instances this
-// repo's houston dev started that no checkout runs now (its worktree was
-// removed, or it's on another branch or name) lose their containers,
-// volumes and networks. Main, anything running, and anything not recorded
-// are never touched. It asks first, unless --yes.
 func runDevPrune(file string, yes bool, stdin io.Reader, stdout, stderr io.Writer, d docker.Runner) int {
 	abs, err := filepath.Abs(file)
 	if err != nil {
@@ -101,7 +90,6 @@ func runDevPrune(file string, yes bool, stdin io.Reader, stdout, stderr io.Write
 		return exitFailure
 	}
 
-	// What some checkout runs now, in dev and --production form; and main, always.
 	live := map[string]bool{p.Name: true, p.Name + "-production": true}
 	for _, c := range checkouts(common) {
 		instance, err := devInstance(c.dir, p, savedDevName(c.own))
@@ -187,15 +175,11 @@ func runDevPrune(file string, yes bool, stdin io.Reader, stdout, stderr io.Write
 	return code
 }
 
-// byProject lists a Compose project's containers, volumes or networks by
-// Compose's project label.
 func byProject(d docker.Runner, project string, args ...string) []string {
 	out, _ := d.Output(append(args, "--filter", "label=com.docker.compose.project="+project)...)
 	return strings.Fields(string(out))
 }
 
-// removeProject removes a stopped Compose project's containers, then its
-// volumes and networks.
 func removeProject(d docker.Runner, project string) error {
 	steps := []struct{ list, remove []string }{
 		{[]string{"ps", "-aq"}, []string{"rm", "-f"}},
@@ -212,8 +196,6 @@ func removeProject(d docker.Runner, project string) error {
 	return nil
 }
 
-// volumeSizes is each volume's size as Docker reports it ("48.2MB"); empty
-// when Docker can't say.
 func volumeSizes(d docker.Runner) map[string]string {
 	out, err := d.Output("system", "df", "-v", "--format", "{{json .Volumes}}")
 	sizes := map[string]string{}

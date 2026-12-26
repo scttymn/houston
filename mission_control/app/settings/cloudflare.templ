@@ -9,14 +9,10 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/cfsettings"
 )
 
-// routeRow is a tunnel rule in words: which name and path, and where it
-// goes.
 type routeRow struct {
 	Hostname, Path, GoesTo, Service, State string
 }
 
-// routeRows are the tunnel's rules in words; mc is its address for Mission
-// Control, to say which go to it.
 func routeRows(v cfsettings.View, mc string) []routeRow {
 	var seen []string
 	var rows []routeRow
@@ -81,8 +77,6 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// recordRows are Houston's records: its own names first, then each
-// project's together.
 func recordRows(v cfsettings.View) []cfsettings.Record {
 	order := map[string]int{"admin": 0, "hooks": 1, "wildcard": 2}
 	rank := func(p string) int {
@@ -119,8 +113,6 @@ func recordFor(r cfsettings.Record) string {
 	return r.Project
 }
 
-// Live is what Cloudflare has: the last answer, shown at once, and asked
-// again in the background when it's old, or on Check now.
 templ Live(v cfsettings.View, now time.Time, mc string) {
 	{{ stale := v.Stale(now) }}
 	<turbo-frame

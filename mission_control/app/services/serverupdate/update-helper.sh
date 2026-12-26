@@ -1,14 +1,3 @@
-# houston-update: updates this server to a release, started from Mission
-# Control (docs/plans/update-from-mission-control.md). It runs in a
-# privileged container in the host's PID namespace, and enters the host to
-# run the release's own install.sh there as root, as `sudo sh` would: a
-# clean environment, the host's PATH, curl and systemd. Each install gets
-# 20 minutes. If the new version doesn't install, the version the server ran
-# is installed again.
-#
-# In: HOUSTON_UPDATE_TO, HOUSTON_UPDATE_FROM (release tags), HOUSTON_REPO,
-# and the installer's HOUSTON_DIR and HOUSTON_RUNNERS.
-# Exit: 0 installed; 3 failed, and the old version is back; 1 both failed.
 set -u
 
 install() {

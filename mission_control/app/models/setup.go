@@ -4,27 +4,23 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"math/big"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/scttymn/gantry/auth"
 	"github.com/scttymn/gantry/db"
-	"github.com/scttymn/gantry/web"
 	"golang.org/x/crypto/bcrypt"
 )
 
-// setupAlphabet has no 0/O or 1/I, so a code read off a terminal can't be
-// mistyped that way.
 const setupAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-// ErrSetUp is setup asked for once the admin exists.
 var ErrSetUp = errors.New("setup is complete")
 
-// IssueSetupCode replaces any code with a new one and returns it, like
-// "K7QM-2XHD"; only its digest is kept. None once the admin exists.
 func IssueSetupCode(ctx context.Context, d *db.DB) (string, error) {
 	code := make([]byte, 8)
 	for i := range code {
@@ -57,7 +53,6 @@ func IssueSetupCode(ctx context.Context, d *db.DB) (string, error) {
 	return string(code[:4]) + "-" + string(code[4:]), nil
 }
 
-// normalCode is a typed code as it's kept: case and the dash don't matter.
 func normalCode(typed string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -68,7 +63,6 @@ func normalCode(typed string) string {
 	}, strings.ToUpper(typed))
 }
 
-// matchingSetupCode is the kept code a typed one matches: its id, or 0.
 func matchingSetupCode(ctx context.Context, q *Queries, typed string) (int64, error) {
 	code := normalCode(typed)
 	if len(code) != 8 {
@@ -86,20 +80,24 @@ func matchingSetupCode(ctx context.Context, q *Queries, typed string) (int64, er
 	return 0, nil
 }
 
-// email is the WHATWG's pattern for an email address (Ruby's
-// URI::MailTo::EMAIL_REGEXP).
 var email = regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$`)
 
-// Admin is first run's first step: the setup code the installer printed,
-// and the admin's email and password.
 type Admin struct {
 	Code, EmailAddress, Password, PasswordConfirmation string
 }
 
-// check is what's wrong with the form, by field ("base" for the form as a
-// whole), before the code is looked at.
-func (a Admin) check() web.Invalid {
-	errs := web.Invalid{}
+type FieldErrors map[string][]string
+
+func (e FieldErrors) Error() string {
+	var parts []string
+	for _, field := range slices.Sorted(maps.Keys(e)) {
+		parts = append(parts, field+" "+strings.Join(e[field], ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (a Admin) check() FieldErrors {
+	errs := FieldErrors{}
 	if a.EmailAddress == "" {
 		errs["email_address"] = append(errs["email_address"], "can't be blank")
 	}
@@ -109,7 +107,7 @@ func (a Admin) check() web.Invalid {
 	switch {
 	case utf8.RuneCountInString(a.Password) < 12:
 		errs["password"] = append(errs["password"], "needs at least 12 characters")
-	case len(a.Password) > 72: // all bcrypt reads
+	case len(a.Password) > 72:
 		errs["password"] = append(errs["password"], "needs at most 72 bytes")
 	}
 	if a.PasswordConfirmation != a.Password {
@@ -118,9 +116,6 @@ func (a Admin) check() web.Invalid {
 	return errs
 }
 
-// Save makes the admin, using the code up in the same write, so a failed
-// save leaves it good and a second setup at the same time can't make a
-// second admin. The admin's id, or web.Invalid.
 func (a Admin) Save(ctx context.Context, d *db.DB, now time.Time) (int64, error) {
 	errs := a.check()
 	id, err := matchingSetupCode(ctx, New(d.Read), a.Code)
@@ -144,7 +139,7 @@ func (a Admin) Save(ctx context.Context, d *db.DB, now time.Time) (int64, error)
 		case err != nil:
 			return err
 		case used != 1:
-			return web.Invalid{"base": {"Setup was already completed. Sign in instead."}}
+			return FieldErrors{"base": {"Setup was already completed. Sign in instead."}}
 		}
 		user, err = q.AddUser(ctx, AddUserParams{EmailAddress: auth.Normalize(a.EmailAddress), PasswordDigest: digest, CreatedAt: now, UpdatedAt: now})
 		return err

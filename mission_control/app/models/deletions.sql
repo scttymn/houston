@@ -1,6 +1,3 @@
--- A deletion holds its project while it's queued or running, and after a
--- removal step stopped it (asking again resumes it).
-
 -- name: HoldingDeletion :one
 SELECT * FROM project_deletions WHERE project_id = ?
   AND (status IN ('queued', 'running') OR (status = 'no_go' AND removing_at IS NOT NULL)) ORDER BY id DESC LIMIT 1;
@@ -19,16 +16,12 @@ UPDATE project_deletions SET status = 'queued', error = '', finished_at = NULL, 
 SELECT * FROM backup_runs WHERE project_id = ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1;
 
 -- name: DeletionSnapshotLocations :many
--- The locations holding the final snapshots of deleted projects of a name.
 SELECT location.* FROM storage_locations location
 WHERE location.acknowledged_at IS NOT NULL
   AND location.id IN (SELECT deletion.snapshot_location_id FROM project_deletions deletion WHERE deletion.name = ?) ORDER BY location.name;
 
 -- name: ClaimDeletion :execrows
 UPDATE project_deletions SET status = 'running', started_at = @now, heartbeat_at = @now, updated_at = @now WHERE id = @id AND status = 'queued';
-
--- Writes below go through the claim: only while the deletion is still this
--- job's (asking again takes a silent one over).
 
 -- name: WriteDeletion :execrows
 UPDATE project_deletions SET log = @log, step = @step, updated_at = @now
@@ -49,7 +42,6 @@ UPDATE project_deletions SET status = @status, error = @error, log = @log, finis
 WHERE id = @id AND status = 'running' AND started_at = @started_at;
 
 -- name: NoteDeletion :exec
--- A line on the log after it's done (the registry's clean-up).
 UPDATE project_deletions SET log = log || @line, updated_at = @now WHERE id = @id;
 
 -- name: VolumeLocationsOf :many
@@ -66,7 +58,6 @@ DELETE FROM backup_runs WHERE project_id = ?;
 DELETE FROM project_volumes WHERE project_id = ?;
 
 -- name: DeleteProject :exec
--- Its deploys, secrets and container names go with it; its deletions stay.
 DELETE FROM projects WHERE id = ?;
 
 -- name: LiveDeployInFlight :one

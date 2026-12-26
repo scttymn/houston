@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Read-only preflight and cleanup for the real Cloudflare check, using
-# .houston/cloudflare-check.env (CLOUDFLARE_API_TOKEN,
-# BASE_DOMAIN). The token is only ever read from that file into a private
-# header file for curl; it's never printed.
-#
-#   install/test/cloudflare.sh preflight   # what's already on the domain (changes nothing)
-#   install/test/cloudflare.sh cleanup     # delete Houston's test tunnel and the records it manages
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -14,11 +7,6 @@ env_file="$repo/.houston/cloudflare-check.env"
 base=$(sed -n 's/^BASE_DOMAIN=//p' "$env_file")
 tunnel_name="houston-${base%%.*}"
 
-# A Houston already live on this base domain is someone's production: a test
-# run would take over its tunnel (setup reuses one by name) and its cleanup
-# would delete the tunnel and every record Houston manages there. Tests need
-# a zone of their own. A test's own Houston is gone by cleanup time (its
-# machine is deleted first); with KEEP=1 the cleanup waits for it.
 refuse_live_houston() {
   if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://admin.$base/up")" = 200 ]; then
     echo "admin.$base answers as a live Houston: a test run would take over its tunnel ($tunnel_name) and delete its records. Point $env_file at a zone of its own."
@@ -67,7 +55,6 @@ print('tunnel $tunnel_name:', ('CAN\'T LIST TUNNELS: %s (give the token Cloudfla
     fi
     )
     echo "$report"
-    # Anything the token can't see stops here, so the full check doesn't run step 2 against it.
     case "$report" in *"NOT found"* | *"CAN'T"*) exit 1 ;; esac
     ;;
   cleanup)
@@ -75,8 +62,6 @@ print('tunnel $tunnel_name:', ('CAN\'T LIST TUNNELS: %s (give the token Cloudfla
     [ -n "$account" ] && [ -n "$zone" ] || { echo "can't see exactly one account and the zone; nothing done"; exit 1; }
     tunnels=$(cf "$api/accounts/$account/cfd_tunnel?name=$tunnel_name&is_deleted=false" | jqr 'print(" ".join(x["id"] for x in d.get("result") or []))')
     for id in $tunnels; do
-      # Every record Houston made for this tunnel (admin., hooks., each project's
-      # name), and nothing else: the comment and the target must both match.
       records=$(cf "$api/zones/$zone/dns_records?content=$id.cfargotunnel.com&per_page=100" | TUNNEL_ID="$id" jqr '
 import os
 for x in d.get("result") or []:

@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// A deploy's page: its head and clock, what's serving meanwhile, its steps
-// and log, and its live stream.
 func TestDeployPage(t *testing.T) {
 	a, b := shop(t)
 	must(t, a, `INSERT INTO deploys (project_id, number, status, sha, ref, runner, step, log, heartbeat_at, created_at) VALUES
@@ -33,7 +31,6 @@ func TestDeployPage(t *testing.T) {
 		t.Error("a finished deploy as live")
 	}
 
-	// A copy's deploy: its copy, and cancel while it hasn't taken hosts.
 	must(t, a, `INSERT INTO projects (id, name, app_service, services, health, port) VALUES (2, 'store', 'web', '["web"]', '/', 80)`)
 	must(t, a, `INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at) VALUES (2, 1, 'copy', 'queued', ?, 'main', CURRENT_TIMESTAMP)`, sha)
 	must(t, a, `INSERT INTO project_copies (project_id, from_project_id, deploy_id, from_name, to_name, sha, requested_by)

@@ -11,19 +11,18 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Snapshots is the Snapshots panel's list.
 type Snapshots struct {
 	P          models.Project
-	Kind       string // auto, deploy, settings
+	Kind       string
 	Location   *models.StorageLocation
 	List       []backup.Snapshot
 	Counts     map[string]int
 	Error      string
-	Schedule   string // the schedule in words
+	Schedule   string
 	Default    *models.StorageLocation
-	Others     []models.StorageLocation // set up, besides the default
-	Chosen     string                   // the chosen location's name ("": the default)
-	SQLite     []string                 // SQLite paths the last backup found
+	Others     []models.StorageLocation
+	Chosen     string
+	SQLite     []string
 	Zone       *time.Location
 }
 
@@ -62,7 +61,6 @@ templ SnapshotsFrame(s Snapshots) {
 						<span class="mono">{ snap.Sha[:min(7, len(snap.Sha))] }</span>
 						<span class="mono muted">{ snapshotSize(snap) }</span>
 						<span class="snapshots__actions">
-							// No download attribute: a refusal redirects, and the browser would save that page as the file.
 							<a data-turbo="false" title={ downloadTitle(snap) } href={ templ.SafeURL("/projects/" + p.Name + "/snapshots/" + snap.ShortID + "/download?location=" + s.Location.Name) }>Download</a>
 							<a data-turbo-frame="_top" href={ templ.SafeURL("/projects/" + p.Name + "/restores/new?snapshot=" + snap.ShortID + "&location=" + s.Location.Name) }>Restore</a>
 						</span>
@@ -74,15 +72,12 @@ templ SnapshotsFrame(s Snapshots) {
 	</turbo-frame>
 }
 
-// SnapshotsPage is the list visited on its own, outside the project page's
-// frame: in the layout.
 templ SnapshotsPage(page layout.Page, s Snapshots) {
 	@layout.Layout(page) {
 		@SnapshotsFrame(s)
 	}
 }
 
-// snapshotSettings is Snapshots' Settings tab: the backup plan.
 templ snapshotSettings(s Snapshots) {
 	{{ p := s.P }}
 	<div class="snapshot-settings">
@@ -132,7 +127,6 @@ templ snapshotSettings(s Snapshots) {
 	</div>
 }
 
-// dialog is the Restore dialog's frame: a banner, the crumbs, and its body.
 templ dialog(page layout.Page, p models.Project, banner [2]string, crumb, titleID string) {
 	@layout.Layout(page) {
 		<main class="restore">
@@ -157,7 +151,6 @@ templ confirmField(name, problem string) {
 	</div>
 }
 
-// Restore is the Restore page's.
 type Restore struct {
 	Page     layout.Page
 	P        models.Project
@@ -224,7 +217,6 @@ templ RestorePage(r Restore) {
 	}
 }
 
-// Copy is the Copy page's.
 type Copy struct {
 	Page     layout.Page
 	P        models.Project
@@ -232,7 +224,7 @@ type Copy struct {
 	To       string
 	Refusal  string
 	Shared   []string
-	Volumes  string // each volume and where it lives
+	Volumes  string
 	Storage  string
 	Error    string
 }
@@ -280,16 +272,15 @@ templ CopyPage(c Copy) {
 	}
 }
 
-// Delete is the Delete page's.
 type Delete struct {
 	Page          layout.Page
 	P             models.Project
 	Base          string
 	Containers    []string
 	Data          []string
-	Kept          bool // there's data for a final snapshot
+	Kept          bool
 	Storage       *models.StorageLocation
-	Locations     []string // where its backups are
+	Locations     []string
 	DeleteBackups bool
 	Error         string
 }
@@ -339,11 +330,10 @@ templ DeletePage(d Delete) {
 	}
 }
 
-// Deletion is a deletion's page.
 type Deletion struct {
 	Page     layout.Page
 	D        models.ProjectDeletion
-	Project  bool // its project's still there
+	Project  bool
 	Location string
 }
 

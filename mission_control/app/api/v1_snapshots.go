@@ -27,11 +27,8 @@ func viewSnapshot(s backup.Snapshot) snapshotView {
 		Deploy: s.Deploy, Sha: orNull(s.Sha), Bytes: s.Bytes}
 }
 
-// noStorage is a project with nowhere to back up to yet.
 var noStorage = web.Status(http.StatusConflict, errors.New("no backup storage yet (finish setup's storage step)"))
 
-// Snapshots is GET /api/v1/projects/{name}/snapshots: its snapshots in its
-// backup location, newest first, from restic.
 func (c V1) Snapshots(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -56,10 +53,6 @@ func (c V1) Snapshots(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"snapshots": views})
 }
 
-// DownloadSnapshot is GET .../snapshots/{id}/download?location=: everything
-// in one snapshot as a zip, streamed from restic (houston snapshots
-// download). The location is the project's backup location unless named.
-// Every refusal comes before a byte.
 func (c V1) DownloadSnapshot(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -94,6 +87,6 @@ func (c V1) DownloadSnapshot(w http.ResponseWriter, r *http.Request) error {
 	}
 	export.Headers(w.Header())
 	w.WriteHeader(http.StatusOK)
-	export.Send(ctx, w) // what broke after the first byte is logged: the answer has begun
+	export.Send(ctx, w)
 	return nil
 }

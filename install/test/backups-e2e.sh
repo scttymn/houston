@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# Build step 5, Batch 8: volumes and backups for real, on a fresh Houston
-# server in an OrbStack machine (Cloudflare marked connected in wildcard mode;
-# nothing here goes through the tunnel). The machine runs its own NFS server.
-# Storage: a host path (the default) and that NFS export. The spike fixture
-# (Postgres, a data volume placed on NFS, a SQLite database held open in WAL
-# mode) is deployed by hand, backed up now, deployed again (pre-deploy
-# snapshots, retention), backed up on its schedule, and pruned; a snapshot is
-# restored with restic by hand and opened. With EQUIP_SOURCE (a Houston-ready
-# copy of equip, never your repo), equip's SQLite databases too.
-#
-#   install/test/backups-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-backups-e2e"
@@ -23,7 +11,7 @@ as_houston() { orb -m "$name" -u houston bash -lc "$1"; }
 rails() { vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner "$1" 2>/dev/null | tail -1; }
 gitc='git -c user.name=e2e -c user.email=e2e@houston.test'
 
-keydir="" # a private copy of a master key while it's in use: never left behind
+keydir=""
 cleanup() {
   [ -n "$keydir" ] && rm -rf "$keydir"
   if [ "${KEEP:-}" = 1 ]; then echo "kept machine $name"; else orb delete -f "$name" >/dev/null 2>&1 || true; fi
@@ -63,7 +51,7 @@ vm docker volume inspect spike_data >/dev/null 2>&1 && bad "a HOLD made spike_da
 hou volumes place data vm-nfs | grep -q 'data will be placed on vm-nfs' && ok "houston volumes place data vm-nfs" || bad "volumes place"
 printf 'backed up' | hou secrets set HOSTILE >/dev/null && hou secrets generate POSTGRES_PASSWORD >/dev/null && ok "secrets set from the CLI" || bad "secrets"
 
-as_houston 'cd ~/spike && houston deploy' >/tmp/backups-e2e-first.log 2>&1 && ok "deploy #1 GO" || { bad "deploy #1"; tail -20 /tmp/backups-e2e-first.log; }
+as_houston 'cd ~/spike && houston deploy' >/tmp/backups-e2e-first.log 2>&1 && ok "deploy 1 GO" || { bad "deploy 1"; tail -20 /tmp/backups-e2e-first.log; }
 grep -q 'no snapshot: nothing deployed yet' /tmp/backups-e2e-first.log && ok "no pre-deploy snapshot on the first real deploy" || bad "first snapshot: $(grep -i snapshot /tmp/backups-e2e-first.log)"
 vm docker volume inspect --format '{{json .Options}}' spike_data | grep -q "\"device\":\":/srv/nfs/volumes/spike/data\"" && ok "spike_data is an NFS volume in vm-nfs/volumes/spike/data" || bad "spike_data: $(vm docker volume inspect --format '{{json .Options}}' spike_data)"
 web() { vm sh -c 'docker ps -q --filter label=service=spike --filter label=role=web | head -n1'; }
@@ -76,8 +64,6 @@ vm docker exec spike-db psql -q -U postgres -c "create database \"we'ird=db\"" &
   ok "Postgres: a database named we'ird=db, with a row" || bad "Postgres data"
 vm docker run -d --name wal-holder --user 0 -v spike_data:/data --entrypoint sh houston/mission-control:local -c \
   '(echo "pragma journal_mode=wal; pragma wal_autocheckpoint=0; create table t (n); insert into t values (1),(2),(3);"; sleep 3600) | sqlite3 /data/app.sqlite3' >/dev/null
-# SQLite locks the file; a freshly restarted NFS server blocks locks for its
-# grace period (NFSv4: up to 90 s), so this can take a while.
 for _ in $(seq 1 150); do vm test -s /srv/nfs/volumes/spike/data/app.sqlite3-wal && break; sleep 1; done
 vm test -s /srv/nfs/volumes/spike/data/app.sqlite3-wal && ok "app.sqlite3 is open, its rows in its -wal" || bad "no -wal"
 
@@ -101,14 +87,14 @@ rows=$(vm docker run --rm --user 0 -v /tmp/restore:/r --entrypoint sqlite3 houst
 vm test -f /tmp/restore/data/data/app.sqlite3 && bad "the live SQLite file was copied too" || ok "the live SQLite file and its -wal were left out of the file copy"
 [ "$(vm cat /tmp/restore/data/data/probe)" = probe ] && ok "the volume's files are in the snapshot" || bad "no probe in the snapshot"
 
-echo "== deploys #2-#4 (the HOLD was never a deploy): a pre-deploy snapshot each, the last 2 kept"
+echo "== deploys 2-4 (the HOLD was never a deploy): a pre-deploy snapshot each, the last 2 kept"
 for n in 2 3 4; do
-  as_houston "cd ~/spike && echo $n > version.txt && git add -A && $gitc commit -qm v$n && houston deploy" >"/tmp/backups-e2e-$n.log" 2>&1 || { bad "deploy #$n"; tail -20 "/tmp/backups-e2e-$n.log"; }
+  as_houston "cd ~/spike && echo $n > version.txt && git add -A && $gitc commit -qm v$n && houston deploy" >"/tmp/backups-e2e-$n.log" 2>&1 || { bad "deploy $n"; tail -20 "/tmp/backups-e2e-$n.log"; }
 done
-grep -q 'ok  snapshot [0-9a-f]\{8\} · kind:deploy' /tmp/backups-e2e-4.log && ok "deploy #4 logged its pre-deploy snapshot" || bad "no snapshot line: $(grep -i snapshot /tmp/backups-e2e-4.log)"
-deploy_snaps=$(hou snapshots | grep -c ' deploy .*before deploy #')
+grep -q 'ok  snapshot [0-9a-f]\{8\} · kind:deploy' /tmp/backups-e2e-4.log && ok "deploy 4 logged its pre-deploy snapshot" || bad "no snapshot line: $(grep -i snapshot /tmp/backups-e2e-4.log)"
+deploy_snaps=$(hou snapshots | grep -c ' deploy .*before deploy [#]')
 [ "$deploy_snaps" = 2 ] && ok "3 pre-deploy snapshots, 2 kept (keep.deploy: 2)" || bad "pre-deploy snapshots kept: $deploy_snaps"
-hou snapshots | grep -q 'before deploy #4' && ok "the newest is before deploy #4" || bad "$(hou snapshots)"
+hou snapshots | grep -q 'before deploy [#]4' && ok "the newest is before deploy 4" || bad "$(hou snapshots)"
 
 echo "== the schedule, in Europe/Berlin"
 hou settings --time-zone Europe/Berlin | grep -q 'Europe/Berlin' && ok "houston settings --time-zone Europe/Berlin" || bad "settings"
@@ -125,7 +111,7 @@ pruned=$(rails 'PruneJob.perform_now; l = StorageLocation.find_by!(name: "local-
 if [ -n "${EQUIP_SOURCE:-}" ]; then
   echo "== equip (a copy): Rails' SQLite databases"
   mkdir -p "$repo/.houston"
-  stage="$(mktemp -d "$repo/.houston/e2e.XXXXXX")" # .houston ignores itself; the machine sees /Users
+  stage="$(mktemp -d "$repo/.houston/e2e.XXXXXX")"
   tar -C "$EQUIP_SOURCE" --exclude=./.houston --exclude=./.kamal --exclude=./.git --exclude=./.claude --exclude=./tmp --exclude=./log \
     --exclude=./storage --exclude=./node_modules --exclude=./.env --exclude=./config/master.key -cf - . | tar -C "$stage" -xf -
   for keep in storage/.keep tmp/.keep log/.keep; do
@@ -136,8 +122,6 @@ if [ -n "${EQUIP_SOURCE:-}" ]; then
     git init -q -b main && git add -A && $gitc commit -qm equip"
   rm -rf "$stage"
   as_houston 'cd ~/equip && houston deploy' >/tmp/backups-e2e-equip-1.log 2>&1
-  # The key goes from a private temp dir straight into houston secrets set's
-  # stdin, as root in the machine (it can read a file only this Mac user can).
   keydir=$(mktemp -d "$repo/.houston/key.XXXXXX")
   (umask 077 && cp "$EQUIP_SOURCE/config/master.key" "$keydir/master.key")
   vm env HOUSTON_SERVER=http://127.0.0.1:3000 HOUSTON_API_TOKEN="$token" sh -c \

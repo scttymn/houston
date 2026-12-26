@@ -1,5 +1,3 @@
-// Package settings is Settings: one page of
-// sections, adding storage, a server update's page.
 package settings
 
 import (
@@ -14,7 +12,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Show is what the Settings page shows.
 type Show struct {
 	Page          layout.Page
 	Inst          models.Installation
@@ -22,19 +19,18 @@ type Show struct {
 	Newer         string
 	Notice, Alert string
 	Tokens        []models.ApiToken
-	NewToken      string // a token just made: shown this once
+	NewToken      string
 	CreatedName   string
 	TokenError    string
 	Tunnel        systemstatus.Tunnel
-	Cloudflare    *cfsettings.View // the last complete answer, shown at once
+	Cloudflare    *cfsettings.View
 	TokenChecks   []cfsettings.Check
 	Repair        []cfsettings.Result
 	Updates       []models.ServerUpdate
-	Address       string // what port 3000 is bound to ("": unknown)
+	Address       string
 	Locations     []location
 	ZoneError     string
 	Now           time.Time
-	// MissionControl is the tunnel's address for it.
 	MissionControl string
 }
 
@@ -46,9 +42,6 @@ type location struct {
 
 var sections = [][2]string{{"API tokens", "tokens"}, {"Cloudflare", "cloudflare"}, {"Releases", "releases"}, {"Security", "security"}, {"Storage", "storage"}, {"Time zone", "time-zone"}}
 
-// nav is the title and the menu: on a desktop a column on the left; on
-// tablets and phones pinned at the top. base is the page's path when this
-// isn't it.
 templ nav(base string) {
 	<div class="settings__side">
 		<h1 class="disp settings__title">Settings</h1>

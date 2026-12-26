@@ -1,6 +1,3 @@
-// Package cloudflaretest is a fake of the parts of Cloudflare's API Houston
-// calls: accounts, zones, their DNS records, and tunnels (made, their
-// tokens, and their configuration).
 package cloudflaretest
 
 import (
@@ -16,31 +13,22 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/cloudflare"
 )
 
-// Fake is the API, in memory.
 type Fake struct {
-	URL string // its address, for Client.Base
+	URL string
 
-	mu      sync.Mutex
-	zones   []cloudflare.Zone
-	records map[string][]cloudflare.Record // zone id → records
-	nextID  int
-	// Tunnels are each tunnel's last configuration, by "account/tunnel";
-	// details, what GET says of each; accounts, the token's.
-	tunnels  map[string]json.RawMessage
-	details  map[string]any
-	accounts []map[string]string
-	// Fail, when set, is the error every call answers; failCalls, the
-	// error one call answers ("PATCH /zones/z/dns_records/rec1").
+	mu        sync.Mutex
+	zones     []cloudflare.Zone
+	records   map[string][]cloudflare.Record
+	nextID    int
+	tunnels   map[string]json.RawMessage
+	details   map[string]any
+	accounts  []map[string]string
 	fail      string
 	failCalls map[string]failure
-	// Calls are what was asked, "GET /zones?name=x" style.
-	calls []string
-	// Loose makes it ignore a list's comment.exact filter, as an API that
-	// didn't know it would.
-	Loose bool
+	calls     []string
+	Loose     bool
 }
 
-// New is a fake, stopped when the test ends.
 func New(t testing.TB) *Fake {
 	f := &Fake{records: map[string][]cloudflare.Record{}, tunnels: map[string]json.RawMessage{}, details: map[string]any{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
@@ -49,18 +37,14 @@ func New(t testing.TB) *Fake {
 	return f
 }
 
-// Client is a client of the fake.
 func (f *Fake) Client() cloudflare.Client { return cloudflare.Client{Token: "cf-token", Base: f.URL} }
 
-// Zone adds a zone: status "active", or "pending" before its nameservers
-// are switched.
 func (f *Fake) Zone(id, name, status string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.zones = append(f.zones, cloudflare.Zone{ID: id, Name: name, Status: status})
 }
 
-// Record adds a record to zone.
 func (f *Fake) Record(zone string, r cloudflare.Record) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -69,54 +53,44 @@ func (f *Fake) Record(zone string, r cloudflare.Record) {
 	f.records[zone] = append(f.records[zone], r)
 }
 
-// Records are zone's records.
 func (f *Fake) Records(zone string) []cloudflare.Record {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]cloudflare.Record(nil), f.records[zone]...)
 }
 
-// Tunnel is a tunnel's last configuration, as sent.
 func (f *Fake) Tunnel(account, tunnel string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return string(f.tunnels[account+"/"+tunnel])
 }
 
-// Account adds an account the token sees.
 func (f *Fake) Account(id, name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.accounts = append(f.accounts, map[string]string{"id": id, "name": name})
 }
 
-// TunnelDetails is what GET says of a tunnel (its name, status,
-// connections...); a tunnel without is 404.
 func (f *Fake) TunnelDetails(account, tunnel string, details any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.details[account+"/"+tunnel] = details
 }
 
-// Configure sets a tunnel's configuration, as a PUT would.
 func (f *Fake) Configure(account, tunnel, config string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tunnels[account+"/"+tunnel] = json.RawMessage(config)
 }
 
-// Fail makes every call answer Cloudflare's error msg ("" for none).
 func (f *Fake) Fail(msg string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fail = msg
 }
 
-// FailCall makes one call answer Cloudflare's error msg, 403: call is its
-// method and path, "PATCH /zones/z/dns_records/rec1".
 func (f *Fake) FailCall(call, msg string) { f.FailCallWith(call, 403, msg) }
 
-// FailCallWith makes one call answer Cloudflare's error msg with status.
 func (f *Fake) FailCallWith(call string, status int, msg string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -131,7 +105,6 @@ type failure struct {
 	msg    string
 }
 
-// Calls are the calls made so far.
 func (f *Fake) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -205,7 +178,6 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// tunnelList is account's tunnels, those named name when it's set.
 func (f *Fake) tunnelList(account, name string) []any {
 	found := []any{}
 	for key, d := range f.details {
@@ -234,7 +206,7 @@ func (f *Fake) dnsRecords(w http.ResponseWriter, r *http.Request, zone string, r
 				found = append(found, rec)
 			}
 		}
-		if q.Has("per_page") { // a page of them
+		if q.Has("per_page") {
 			per, _ := strconv.Atoi(q.Get("per_page"))
 			n, _ := strconv.Atoi(q.Get("page"))
 			start := min(per*(max(n, 1)-1), len(found))

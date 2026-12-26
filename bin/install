@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build houston for this machine and install PREFIX/bin/houston plus a `hou`
-# symlink (default PREFIX: ~/.local).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 prefix="${1:-$HOME/.local}"

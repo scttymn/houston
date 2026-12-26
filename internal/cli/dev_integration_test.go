@@ -13,10 +13,6 @@ import (
 	"time"
 )
 
-// TestDevIntegration_BuildsServesAndStops runs the real houston binary against
-// real Docker. It runs inside the `cli` dev container, whose repo mount has the
-// same path as on the host, so the project must live under the repo (not /tmp)
-// for the host daemon to see its bind mount.
 func TestDevIntegration_BuildsServesAndStops(t *testing.T) {
 	dir, composeFile, name := fixtureProject(t, "")
 	must(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_SECRET=dev-secret\n"), 0o644))
@@ -24,21 +20,18 @@ func TestDevIntegration_BuildsServesAndStops(t *testing.T) {
 
 	compose := func(args ...string) (string, error) {
 		base := []string{"compose", "-p", name, "--project-directory", dir, "-f", composeFile, "-f", filepath.Join(dir, ".houston", "compose.dev.yml")}
-		out, err := exec.Command("docker", append(base, args...)...).Output() // stdout only: compose warns on stderr
+		out, err := exec.Command("docker", append(base, args...)...).Output()
 		return strings.TrimSpace(string(out)), err
 	}
 
 	var output bytes.Buffer
 	cmd := exec.Command(bin, "-f", composeFile, "dev")
 	cmd.Stdout, cmd.Stderr = &output, &output
-	// Own process group, so the signal below reaches houston and compose
-	// together, the way a terminal's Ctrl-C does.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 
-	// Wait for the app container (first run pulls busybox and builds).
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
 		if out, err := compose("exec", "-T", "app", "cat", "/stage"); err == nil {
@@ -77,8 +70,6 @@ func TestDevIntegration_BuildsServesAndStops(t *testing.T) {
 	must(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGINT))
 	select {
 	case <-exited:
-		// houston must have waited for compose: nothing else may be left in
-		// the process group once houston is gone.
 		if err := syscall.Kill(-cmd.Process.Pid, 0); err != syscall.ESRCH {
 			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			t.Errorf("houston returned while docker compose was still running (kill -0: %v)", err)

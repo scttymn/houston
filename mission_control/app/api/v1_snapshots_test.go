@@ -14,8 +14,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
 
-// withSnapshots is shop with nas as its backup storage, and the docker
-// that lists its snapshots.
 func withSnapshots(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake) {
 	t.Helper()
 	a, h := remote(t)
@@ -32,7 +30,6 @@ var listArgs = []string{"run", "--rm", "-e", "RESTIC_PASSWORD", "-e", "RESTIC_RE
 const listed = `[{"id":"aaaa1111","short_id":"aaaa","time":"2026-09-29T03:00:12.345Z","tags":["project:shop","kind:auto","reason:schedule","sha:abc"],"summary":{"total_bytes_processed":10}},
 	{"id":"bbbb2222","time":"2026-09-30T10:00:00Z","tags":["project:shop","kind:deploy","reason:deploy","deploy:7","sha:def"]}]`
 
-// A project's snapshots, newest first, read from restic and kept a while.
 func TestV1Snapshots(t *testing.T) {
 	_, h, fake := withSnapshots(t)
 	fake.On(dockercmdtest.OK(listed), listArgs...)
@@ -58,8 +55,6 @@ func TestV1SnapshotsRefuse(t *testing.T) {
 	is(t, v1(h, "GET", "/projects/shop/snapshots", personal, "", nil), 502, `{"error":"can't read snapshots: Fatal: wrong password or no key found"}`)
 }
 
-// A snapshot's download: the zip streamed from restic, its name saying
-// what it is; every refusal before the first byte.
 func TestV1DownloadSnapshot(t *testing.T) {
 	_, h, fake := withSnapshots(t)
 	fake.On(dockercmdtest.OK(listed), listArgs...)
@@ -80,7 +75,6 @@ func TestV1DownloadSnapshot(t *testing.T) {
 	is(t, v1(h, "GET", "/projects/shop/snapshots/zzzz/download", personal, "", nil), 404, `{"error":"snapshot zzzz isn't in nas's snapshots of shop"}`)
 	is(t, v1(h, "GET", "/projects/shop/snapshots/aaaa/download?location=offsite", personal, "", nil), 404, `{"error":"shop never backed up to offsite"}`)
 
-	// Another download, alive: this one waits its turn.
 	inUse := dockercmd.Result{Code: 125, Output: `docker: Error response from daemon: Conflict. The container name "/houston-export" is already in use by container "abc".`}
 	fake.RefuseDownload(inUse, "run", "--rm", "--name", "houston-export")
 	fake.On(dockercmdtest.OK("abc "+time.Now().UTC().Format(time.RFC3339Nano)+" another"), "inspect")
@@ -88,8 +82,6 @@ func TestV1DownloadSnapshot(t *testing.T) {
 		`{"error":"another download started at `+time.Now().UTC().Format("15:04")+` UTC is still running; try again when it's done"}`)
 }
 
-// A download left behind past its deadline is removed; what isn't a zip,
-// or a busy repository, is refused.
 func TestV1DownloadSnapshotTroubles(t *testing.T) {
 	_, h, fake := withSnapshots(t)
 	fake.On(dockercmdtest.OK(listed), listArgs...)

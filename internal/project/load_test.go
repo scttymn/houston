@@ -13,16 +13,13 @@ import (
 	"time"
 )
 
-// doc builds a compose file around a minimal valid project. Fields are appended
-// verbatim, so callers indent them: app keys by 4 spaces, services by 2, x-houston
-// keys by 2, top-level keys by 0.
 type doc struct {
-	name     string // "" → "demo"; "-" → omit the key
-	app      string // extra keys under services.app
-	appBase  string // "" → build + one port; replaces them when set
-	services string // extra services
-	top      string // extra top-level keys
-	xh       string // "" → "  health: /up"; "-" → omit the block
+	name     string
+	app      string
+	appBase  string
+	services string
+	top      string
+	xh       string
 }
 
 func (d doc) String() string {
@@ -206,7 +203,7 @@ func TestLoad_FileProblems(t *testing.T) {
 	valid := doc{}.String()
 	cases := []struct {
 		name    string
-		content *string // nil → file doesn't exist
+		content *string
 		msg     string
 	}{
 		{"missing", nil, "houston init"},
@@ -308,8 +305,6 @@ func TestLoad_AppServiceAndPort(t *testing.T) {
 	}
 }
 
-// x-houston.port was renamed app_port (docs/plans/init-generic.md): there's
-// no alias, and the old key says what it's called now.
 func TestAppPortRenamed(t *testing.T) {
 	d := doc{appBase: "    build: .\n", xh: "  health: /up\n  port: 8080\n"}
 	assertProblem(t, loadProblems(t, writeCompose(t, d.String())), "x-houston.port", "`port` is now `app_port`")
@@ -327,7 +322,6 @@ func TestLoad_UnsupportedCompose(t *testing.T) {
 		{"privileged", doc{app: "    privileged: true\n"}, "services.app.privileged", "can't run"},
 		{"profiles", doc{services: db + "    profiles: [debug]\n"}, "services.db.profiles", "can't run"},
 		{"extends", doc{services: db + "  db2:\n    extends: { service: db }\n"}, "services.db2.extends", "can't run"},
-		// Refused without reading the other file (security fixes, L10).
 		{"extends another file", doc{services: db + "  db2:\n    extends: { file: /nonexistent/other.yml, service: db }\n"}, "services.db2.extends", "can't run"},
 		{"deploy.replicas", doc{app: "    deploy: { replicas: 2 }\n"}, "services.app.deploy.replicas", "can't run"},
 		{"env_file", doc{app: "    env_file: .env\n"}, "services.app.env_file", "NAME: ${NAME}"},
@@ -444,7 +438,7 @@ func TestLoad_VariableKinds(t *testing.T) {
 	db := "  db:\n    image: postgres:17\n"
 	valid := []struct {
 		name     string
-		env      string // lines under services.app.environment, indented 6
+		env      string
 		services string
 		xh       string
 		want     []Variable
@@ -582,8 +576,6 @@ func TestLoad_VariableLedBindMounts(t *testing.T) {
 	})
 }
 
-// Every compose file in the repo outside testdata loads (review R6): a stale
-// key, like x-houston.port after its rename, can't hide in one.
 func TestRepoComposeFilesLoad(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -618,10 +610,6 @@ func TestRepoComposeFilesLoad(t *testing.T) {
 	}
 }
 
-// A build stays inside the repo (security fixes, batch 1): only a relative
-// context and dockerfile, a target and args with values; nothing that reaches
-// the runner's files, network or SSH agent, and no build arg left for Compose
-// to fill in from the runner's environment.
 func TestBuildStaysInTheRepo(t *testing.T) {
 	compose := func(build string) string {
 		return "name: shop\nservices:\n  app:\n    build: " + build + "\n    ports: [\"127.0.0.1:3000:3000\"]\nx-houston:\n  health: /up\n"
@@ -655,8 +643,6 @@ func TestBuildStaysInTheRepo(t *testing.T) {
 	}
 }
 
-// The context and Dockerfile resolve (symlinks too) inside the checkout, or
-// nothing is built: a repo's symlink can't point the build at the runner.
 func TestBuildPathsStayInsideTheCheckout(t *testing.T) {
 	outside := t.TempDir()
 	os.WriteFile(filepath.Join(outside, "id_ed25519"), []byte("secret"), 0o600)
@@ -697,9 +683,6 @@ func TestBuildPathsStayInsideTheCheckout(t *testing.T) {
 	}
 }
 
-// Houston's generated files go in .houston/, which must be plain
-// directories: a repo could commit a symlink there to have Houston write
-// outside the checkout (docs/plans/security-fixes.md, L9).
 func TestGeneratedDirIsAPlainDirectory(t *testing.T) {
 	outside := t.TempDir()
 	dir := t.TempDir()
@@ -730,9 +713,6 @@ func TestGeneratedDirIsAPlainDirectory(t *testing.T) {
 	}
 }
 
-// A compose file that's a symlink is refused, not followed: Mission Control
-// reads a linked repo's compose.yml, and a symlink could point it at a file
-// on the server (security fixes, L10).
 func TestLoadRefusesASymlinkedComposeFile(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret.yml")
 	os.WriteFile(outside, []byte("name: shop\nservices:\n  app:\n    build: .\n"), 0o600)
@@ -745,10 +725,6 @@ func TestLoadRefusesASymlinkedComposeFile(t *testing.T) {
 	}
 }
 
-// extends is refused without the file it names ever being opened: Mission
-// Control reads linked repos' compose files, and the name could be any file
-// on the server (security fixes, L10). The file is a FIFO, so opening it
-// for reading is visible: a non-blocking writer can then connect.
 func TestExtendsNeverOpensTheOtherFile(t *testing.T) {
 	fifo := filepath.Join(t.TempDir(), "other.yml")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -776,9 +752,6 @@ func TestExtendsNeverOpensTheOtherFile(t *testing.T) {
 	}
 }
 
-// The port the app listens on in its container, with no host port needed
-// (docs/plans/dev-localhost.md, row 1): expose, or a published port's
-// target. Production's is x-houston.app_port, defaulting to it.
 func TestAppPorts(t *testing.T) {
 	for _, tc := range []struct {
 		name, app, xh string
@@ -802,8 +775,6 @@ func TestAppPorts(t *testing.T) {
 	assertProblem(t, loadProblems(t, writeCompose(t, d.String())), "services.app.expose", "one port")
 }
 
-// docs/plans/build-in-a-monorepo.md: in a git checkout, the boundary is the
-// checkout, so an app in a folder of it can build from its root.
 func TestBuildPathsInAMonorepo(t *testing.T) {
 	outside := t.TempDir()
 	os.WriteFile(filepath.Join(outside, "Dockerfile"), []byte("FROM scratch\n"), 0o644)
@@ -821,7 +792,6 @@ func TestBuildPathsInAMonorepo(t *testing.T) {
 		p, _ := Load(path)
 		return p, dir, repo
 	}
-	// Refused when the file is read, or else when the build is set up.
 	refused := func(p *Project, dir string) bool {
 		if p == nil {
 			return true
@@ -845,11 +815,9 @@ func TestBuildPathsInAMonorepo(t *testing.T) {
 			t.Errorf("%s: built anyway", name)
 		}
 	}
-	// Above the checkout is refused when the file is read, before any build.
 	if p, _, _ := app(true, `{ context: ../.. }`); p != nil {
 		t.Error("read a context above the checkout")
 	}
-	// Outside git, the compose file's folder is the boundary, as before.
 	if p, dir, _ := app(false, `{ context: .., dockerfile: app/Dockerfile }`); !refused(p, dir) {
 		t.Error("no git: built from above the compose file anyway")
 	}

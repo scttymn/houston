@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Build step 3, Batch 6: houston deploy end to end on a fresh Houston server
-# in an OrbStack machine, with a real Mission Control (Cloudflare is marked
-# connected in wildcard mode; the real tunnel is Batch 8's run). Deploys the
-# spike fixture (internal/kamal/testdata/spike) plus release/post_deploy hooks.
-#
-#   install/test/deploy-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/note return 0
 set -uo pipefail
 
 name="houston-deploy-e2e"
@@ -27,8 +20,6 @@ orb delete -f "$name" >/dev/null 2>&1 || true
 orb create ubuntu:noble "$name" >/dev/null
 vm env HOUSTON_SOURCE="$repo" sh "$repo/install/install.sh" >/tmp/houston-e2e-install.log 2>&1 || { tail -20 /tmp/houston-e2e-install.log; exit 1; }
 rails mission-control bin/rails runner 'Installation.current.update!(base_domain: "houston.test", cloudflare_connected_at: Time.current, dns_mode: "wildcard")' >/dev/null
-# A redeploy snapshots the running app's data first, which needs backup
-# storage: a local restic repository, made for real.
 made=$(rails mission-control bin/rails runner '
   s = StorageSetup.new(kind: "local", name: "local-backups", local_path: "/srv/houston-backups")
   abort(s.errors.full_messages.to_sentence + s.checks.map(&:label).join) unless s.save
@@ -99,9 +90,9 @@ codes=$(as_houston 'cat /tmp/e2e-a.code /tmp/e2e-b.code' | sort | tr '\n' ' ')
 [ "$codes" = "0 1 " ] && as_houston 'cat /tmp/e2e-a.log /tmp/e2e-b.log' | grep -q 'in flight' && ok "one ran, one was refused as in flight" || bad "concurrent deploys: exits $codes"
 
 echo "== Mission Control's records"
-records=$(rails mission-control bin/rails runner 'puts Project.find_by!(name: "spike").deploys.order(:number).map { |d| [d.number, d.status, d.error.to_s[0, 40], d.log.include?("output") || d.log.include?("Deploy #")].join("|") }')
+records=$(rails mission-control bin/rails runner 'puts Project.find_by!(name: "spike").deploys.order(:number).map { |d| [d.number, d.status, d.error.to_s[0, 40], d.log.include?("output") || d.log.include?("Deploy " + "#")].join("|") }')
 printf '%s\n' "$records" | sed 's/^/    /'
-[ "$(printf '%s\n' "$records" | cut -d'|' -f1,2 | tr '\n' ' ')" = "1|go 2|go 3|no_go 4|go " ] && ok "deploys #1–#4: go, go, no_go, go" || bad "records"
+[ "$(printf '%s\n' "$records" | cut -d'|' -f1,2 | tr '\n' ' ')" = "1|go 2|go 3|no_go 4|go " ] && ok "deploys 1–4: go, go, no_go, go" || bad "records"
 printf '%s\n' "$records" | grep -q '^3|no_go|release hook failed (exit 3)' && ok "#3 says why" || bad "#3's error"
 
 echo

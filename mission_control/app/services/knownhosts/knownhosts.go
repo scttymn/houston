@@ -1,6 +1,3 @@
-// Package knownhosts reads the host keys Mission Control recorded for git
-// hosts (its known_hosts file, written by ssh as it first reached each):
-// runners trust only these, and never accept a new key themselves.
 package knownhosts
 
 import (
@@ -19,8 +16,6 @@ var (
 	scpStyle = regexp.MustCompile(`^[^@/]+@([^:/]+):`)
 )
 
-// For is file's lines for repoURL's SSH host, as they are in the file
-// (ssh-keygen -F's): nil for HTTPS, an unseen host, or no file.
 func For(file, repoURL string) []string {
 	var host string
 	if m := sshPort.FindStringSubmatch(repoURL); m != nil {
@@ -53,8 +48,6 @@ func For(file, repoURL string) []string {
 	return found
 }
 
-// matches is whether a line's hosts field names host: a hashed name, or a
-// comma-separated list of names and patterns (* and ?).
 func matches(hosts, host string) bool {
 	if rest, ok := strings.CutPrefix(hosts, "|1|"); ok {
 		salt64, hash64, ok := strings.Cut(rest, "|")
@@ -75,8 +68,6 @@ func matches(hosts, host string) bool {
 	return false
 }
 
-// glob is a host pattern as a regexp: * any run, ? one character, and
-// everything else itself ([host]:port's brackets included).
 func glob(pattern string) *regexp.Regexp {
 	quoted := regexp.QuoteMeta(pattern)
 	quoted = strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(quoted)

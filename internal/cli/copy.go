@@ -7,10 +7,6 @@ import (
 	"strconv"
 )
 
-// runCopy copies a project to the new name its compose.yml gives
-// (docs/plans/copy-project.md): once its deploy held with that name, --confirm
-// with the old name copies it; --cancel stops a copy before its handover;
-// --undo gives the hosts back and deletes the copy.
 func runCopy(file, projectFlag, confirm string, cancel, undo, follow bool, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	switch {

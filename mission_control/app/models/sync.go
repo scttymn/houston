@@ -10,18 +10,15 @@ import (
 	"unicode/utf8"
 )
 
-// The rules for what a sync names.
 var (
 	nameFormat     = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	serviceFormat  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	variableFormat = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	labelFormat    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	healthFormat   = regexp.MustCompile(`^/\S*$`)
-	// ScheduleFormat is a backup schedule: "daily HH:MM".
 	ScheduleFormat = regexp.MustCompile(`^daily ([01][0-9]|2[0-3]):([0-5][0-9])$`)
 )
 
-// Reserved are names no project may have: Mission Control's own hosts.
 var Reserved = []string{"admin", "hooks"}
 
 const (
@@ -29,7 +26,6 @@ const (
 	maxMaintenancePage = 512 << 10
 )
 
-// ValidName is whether name can be a project's: a DNS label, not reserved.
 func ValidName(name string) bool {
 	for _, r := range Reserved {
 		if name == r {
@@ -39,56 +35,42 @@ func ValidName(name string) bool {
 	return nameFormat.MatchString(name)
 }
 
-// Sync is what houston deploy read from a project's compose.yml, sent to
-// POST /api/projects/sync, checked field by field: Mission Control doesn't
-// trust its callers' parsing.
 type Sync struct {
-	Name       string
-	AppService string
-	Services   []string
-	Domains    []string
-	Variables  []Variable
-	Health     string
-	Port       int
-	// DeployRule is compose.yml's, stored as it came: an object.
-	DeployRule      json.RawMessage
-	Volumes         []Volume
-	Databases       []Database
-	KeepAuto        int
-	KeepDeploy      int
-	BackupSchedule  string
-	MaintenancePage string
-	Details         Details
-	// RestoreDeploy is set when this is a restore's check of its snapshot's
-	// compose.yml; ClaimedDeploy when a runner syncs for the deploy it
-	// claimed. Either is 0 when what was sent isn't an id (no deploy has it).
+	Name                         string
+	AppService                   string
+	Services                     []string
+	Domains                      []string
+	Variables                    []Variable
+	Health                       string
+	Port                         int
+	DeployRule                   json.RawMessage
+	Volumes                      []Volume
+	Databases                    []Database
+	KeepAuto                     int
+	KeepDeploy                   int
+	BackupSchedule               string
+	MaintenancePage              string
+	Details                      Details
 	RestoreDeploy, ClaimedDeploy *int64
-	// ServingGeneration and ServingSHA are the app kamal-proxy routes to, as
-	// the runner read it (0 and "": it can't say).
-	ServingGeneration int
-	ServingSHA        string
+	ServingGeneration            int
+	ServingSHA                   string
 }
 
-// Variable is one a compose file references; Required ones need a value
-// before a deploy goes on.
 type Variable struct {
 	Name     string `json:"name"`
 	Required bool   `json:"required"`
 }
 
-// Volume is a named volume of the app's, and where it's mounted.
 type Volume struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 }
 
-// Database is an accessory a backup dumps.
 type Database struct {
 	Service string `json:"service"`
 	Image   string `json:"image"`
 }
 
-// Details are what the project page shows; Houston acts on none of them.
 type Details struct {
 	Images  map[string]string `json:"images,omitempty"`
 	CPUs    string            `json:"cpus,omitempty"`
@@ -96,9 +78,6 @@ type Details struct {
 	Console string            `json:"console,omitempty"`
 }
 
-// ParseSync reads a sync's fields, and is what's wrong with them, field by
-// field, in words for the person deploying (none: it's valid). What an older CLI
-// leaves out has its default.
 func ParseSync(p map[string]json.RawMessage) (Sync, map[string][]string) {
 	errs := map[string][]string{}
 	add := func(field, msg string) { errs[field] = append(errs[field], msg) }
@@ -287,7 +266,6 @@ func contains(list []string, s string) bool {
 
 func between(n, lo, hi int64) bool { return n >= lo && n <= hi }
 
-// null is a field absent or JSON null (Ruby's nil).
 func null(raw json.RawMessage) bool { return raw == nil || string(raw) == "null" }
 
 func str(raw json.RawMessage) (string, bool) {
@@ -322,7 +300,6 @@ func obj(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	return m, true
 }
 
-// objs is a list of objects; ok is false when anything in it isn't one.
 func objs(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
 	var items []json.RawMessage
 	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &items) != nil {
@@ -338,14 +315,11 @@ func objs(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
 	return out, ok
 }
 
-// integer is a JSON integer: digits, not 3000.0 or 3e3 (Ruby reads those
-// as floats).
 func integer(raw json.RawMessage) (int64, bool) {
 	n, err := strconv.ParseInt(string(raw), 10, 64)
 	return n, err == nil
 }
 
-// domain is a lowercase hostname of at least two labels.
 func domain(d string) bool {
 	if len(d) > 253 {
 		return false
@@ -362,14 +336,10 @@ func domain(d string) bool {
 	return true
 }
 
-// mountPath is a container path for docker -v: absolute, and no ":" (the
-// separator), NUL or line break, at most 4096 characters.
 func mountPath(p string) bool {
 	return strings.HasPrefix(p, "/") && !strings.ContainsAny(p, ":\x00\n") && utf8.RuneCountInString(p) <= 4096
 }
 
-// shortText is text for a page: a string of at most max characters with no
-// control characters.
 func shortText(raw json.RawMessage, max int) (string, bool) {
 	s, ok := str(raw)
 	if !ok || utf8.RuneCountInString(s) > max || strings.ContainsFunc(s, unicode.IsControl) {

@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Deleting a project, for real (docs/plans/delete-project.md, Batch 6), on a
-# fresh Houston server in an OrbStack machine (Cloudflare marked connected in
-# wildcard mode; DNS and the tunnel are covered by the unit tests). A Forgejo
-# container is the git host. Two projects from the spike fixture are
-# deployed: spike (Postgres, its data volume on the machine's own NFS export,
-# a SQLite database in it) and spike-x, whose name starts the same and which
-# nothing may touch.
-#
-#   install/test/delete-project.sh           # KEEP=1 keeps the machine
-#   SETUP_ONLY=1 KEEP=1 install/test/delete-project.sh   # stop once both are deployed
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-delete-e2e"
@@ -62,7 +51,6 @@ vm docker exec -u git forgejo forgejo admin user create --username houston --pas
 fj() { vm curl -s -u "houston:$pw" -H 'Content-Type: application/json' "http://127.0.0.1:3001/api/v1$1" "${@:2}"; }
 gitc='git -c user.name=t -c user.email=t@test.invalid'
 
-# Pushes the fixture as project $1, then links it: prints "linked".
 link() {
   local p="$1"
   fj /user/repos -X POST -d "{\"name\":\"$p\",\"private\":true,\"default_branch\":\"main\"}" >/dev/null
@@ -72,23 +60,22 @@ link() {
     git remote add origin 'http://houston:$pw@127.0.0.1:3001/houston/$p.git' && git push -q origin main"
   link_project "$p"
 }
-# Links project $1 to its repo, as Add project does, with a new deploy key.
 link_project() {
   local p="$1" key
   key=$(rails "puts RepoLink.start!('git@forgejo:houston/$p.git').deploy_key_public")
   fj "/repos/houston/$p/keys" -X POST -d "{\"title\":\"houston-$(date +%s)\",\"key\":\"$key\",\"read_only\":true}" >/dev/null
   rails "
     link = RepoLink.last
-    raise \"no access: #{GitRemote.check(link).message}\" unless GitRemote.check(link).ok
+    raise \"no access: \" + GitRemote.check(link).message.to_s unless GitRemote.check(link).ok
     read = GitRemote.read(link)
-    raise \"read: #{read.problems}\" unless read.ok
+    raise \"read: \" + read.problems.to_s unless read.ok
     link.update!(preview: read.inspection, preview_sha: read.sha)
     project = ProjectLinking.new(link).save!
     project.secrets.create!(key: 'HOSTILE', value: 'x')
     project.secrets.create!(key: 'POSTGRES_PASSWORD', value: SecureRandom.hex(16))
     puts 'linked'"
 }
-wait_for_deploy() { # project, number; prints "status|error"
+wait_for_deploy() {
   local got=""
   for _ in $(seq 1 120); do
     got=$(rails "d = Project.find_by!(name: '$1').deploys.find_by(number: $2); puts d ? [d.status, d.error.to_s.tr(\"\\n\", ' ')].join('|') : 'none'")
@@ -109,7 +96,7 @@ for p in spike spike-x; do
 done
 for p in spike spike-x; do
   result=$(wait_for_deploy "$p" 1)
-  [ "${result%%|*}" = go ] && ok "$p deploy #1 GO" || bad "$p deploy #1: $result"
+  [ "${result%%|*}" = go ] && ok "$p deploy 1 GO" || bad "$p deploy 1: $result"
 done
 psql_in spike-db "create table t (v text); insert into t values ('kept')" >/dev/null
 for _ in $(seq 1 30); do sqlite_in spike_data "create table t (v); insert into t values ('kept')" >/dev/null && break; sleep 5; done
@@ -124,7 +111,6 @@ if [ "${SETUP_ONLY:-}" = 1 ]; then
   exit "$((failures > 0))"
 fi
 
-# What's left of spike on the server, one line per thing (empty: all gone).
 leftovers() {
   vm sh -c '
     docker ps -a --format "container {{.Names}}" | grep -E "^container spike-(web-|db|release-)|^container houston-kamal-spike$"
@@ -189,7 +175,6 @@ freed=$(vm docker compose -f /opt/houston/compose.yml exec -T mission-control bi
 case "$freed" in "ok  registry space freed"*) ok "the registry was garbage-collected: $freed" ;; *) bad "registry cleanup: ${freed:-nothing logged}" ;; esac
 after_kb=$(registry_kb)
 [ "$after_kb" -lt "$before_kb" ] && ok "the registry shrank: ${before_kb} KB → ${after_kb} KB" || bad "the registry didn't shrink: ${before_kb} KB → ${after_kb} KB"
-# Every blob spike-x's image needs is still in the registry (shared layers included).
 missing=$(vm sh -c 'A="Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"
   tag=$(curl -s http://127.0.0.1:5000/v2/spike-x/tags/list | grep -o "[0-9a-f]\{40\}" | head -n1)
   digests=$(curl -s -H "$A" http://127.0.0.1:5000/v2/spike-x/manifests/$tag | grep -o "sha256:[0-9a-f]\{64\}" | sort -u)
@@ -202,7 +187,7 @@ echo "== added again, and its final snapshot restored"
 hou volumes place data vm-nfs --project spike | grep -q 'data will be placed on vm-nfs' && ok "its data volume goes on vm-nfs" || bad "volumes place"
 rails 'ChangeCheck.new(Project.find_by!(name: "spike")).run' >/dev/null
 result=$(wait_for_deploy spike 1)
-[ "${result%%|*}" = go ] && ok "the new spike: deploy #1 GO, empty" || bad "new spike deploy #1: $result"
+[ "${result%%|*}" = go ] && ok "the new spike: deploy 1 GO, empty" || bad "new spike deploy 1: $result"
 final=$(hou snapshots --project spike | awk '/before it was deleted/ {print $NF; exit}')
 [ -n "$final" ] && ok "houston snapshots lists the final snapshot $final" || bad "no final snapshot: $(hou snapshots --project spike)"
 out=$(hou restore "$final" --confirm spike --project spike --follow 2>&1); code=$?
@@ -211,14 +196,12 @@ out=$(hou restore "$final" --confirm spike --project spike --follow 2>&1); code=
   ok "Postgres and SQLite say 'kept' again" || bad "restored data: $(psql_in spike-db-g2 'select v from t') / $(sqlite_in spike.g2_data 'select v from t')"
 
 echo "== deleted again, with its backups"
-# Added again after 03:00 UTC, spike's daily backup is due at once; a delete
-# asked for meanwhile is refused ("wait for it"), so wait for it.
 for _ in $(seq 1 60); do [ "$(rails 'puts BackupRun.joins(:project).where(projects: { name: "spike" }, status: %w[queued running]).count')" = 0 ] && break; sleep 5; done
 out=$(hou delete --confirm spike --project spike --delete-backups --follow 2>&1); code=$?
 [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'its backups go too' && ok "houston delete --delete-backups: exit 0" || bad "delete --delete-backups: exit $code: $out"
 left=$(leftovers)
 [ -z "$left" ] && ok "nothing of spike is left, generation 2 included" || bad "left: $(printf '%s' "$left" | tr '\n' ' ')"
-count=$(rails 'l = StorageLocation.find_by!(name: "local-backups"); r = DockerCommand.run(*l.restic_args("snapshots", "--json", "--tag", "project:spike"), env: l.restic_env); puts r.success ? JSON.parse(r.output).size : "failed: #{r.output.lines.last}"')
+count=$(rails 'l = StorageLocation.find_by!(name: "local-backups"); r = DockerCommand.run(*l.restic_args("snapshots", "--json", "--tag", "project:spike"), env: l.restic_env); puts r.success ? JSON.parse(r.output).size : "failed: " + r.output.lines.last.to_s')
 [ "$count" = 0 ] && ok "no snapshot of spike is left in local-backups" || bad "snapshots of spike left: $count"
 spike_x_intact && ok "spike-x still untouched" || bad "spike-x at the end"
 

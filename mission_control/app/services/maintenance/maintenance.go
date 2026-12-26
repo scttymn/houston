@@ -1,9 +1,3 @@
-// Package maintenance is Houston's maintenance page switch for a project
-// on routes the project's hostnames to
-// Mission Control at the tunnel, which serves the page; off routes them
-// back. The database and the tunnel always agree: a toggle Cloudflare
-// refuses is rolled back. Toggles are serialized, and each push is built
-// from the database after its own change, so the last push holds them all.
 package maintenance
 
 import (
@@ -20,28 +14,20 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dns"
 )
 
-// Failed is a toggle that didn't happen: no tunnel, or Cloudflare said no.
 type Failed string
 
 func (f Failed) Error() string { return string(f) }
 
-// MessageMax is how long the page's message may be.
 const MessageMax = 500
 
-// toggles serializes toggles (one Mission Control process serves them
-// all).
 var toggles sync.Mutex
 
-// Switch turns projects' maintenance pages on and off.
 type Switch struct {
-	DB       *db.DB
-	Services dns.Services
-	// Cloudflare is its API's address ("": Cloudflare's own).
+	DB         *db.DB
+	Services   dns.Services
 	Cloudflare string
 }
 
-// On shows p's maintenance page, by whom, with an optional message; one on
-// already keeps when it began.
 func (s Switch) On(ctx context.Context, p models.Project, by, message string, now time.Time) (models.Project, error) {
 	if len([]rune(message)) > MessageMax {
 		return p, models.Refused{Msg: "Maintenance message is too long (maximum is 500 characters)"}
@@ -50,7 +36,6 @@ func (s Switch) On(ctx context.Context, p models.Project, by, message string, no
 		MaintenanceMessage: message, UpdatedAt: now, ID: p.ID})
 }
 
-// Off sends p's hostnames to the app again.
 func (s Switch) Off(ctx context.Context, p models.Project, now time.Time) (models.Project, error) {
 	return s.toggle(ctx, p, models.SetMaintenanceParams{UpdatedAt: now, ID: p.ID})
 }
@@ -70,7 +55,7 @@ func (s Switch) toggle(ctx context.Context, p models.Project, change models.SetM
 		return p, err
 	}
 	if change.MaintenanceSince.Valid && p.MaintenanceSince.Valid {
-		change.MaintenanceSince = p.MaintenanceSince // on since it was first switched on
+		change.MaintenanceSince = p.MaintenanceSince
 	}
 	before := models.SetMaintenanceParams{MaintenanceSince: p.MaintenanceSince, MaintenanceBy: p.MaintenanceBy, MaintenanceMessage: p.MaintenanceMessage,
 		UpdatedAt: p.UpdatedAt, ID: p.ID}

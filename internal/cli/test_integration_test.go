@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// TestTestIntegration_PassFailInterruptCleanup runs the real `houston test`
-// against Docker: the fixture's own test checks the test stage, the db
-// service, a throwaway secret, no bind mount and a fresh volume.
 func TestTestIntegration_PassFailInterruptCleanup(t *testing.T) {
 	bin := buildHouston(t)
 
@@ -84,7 +81,6 @@ func TestTestIntegration_PassFailInterruptCleanup(t *testing.T) {
 	})
 }
 
-// appRunning reports whether a throwaway test container for name is running.
 func appRunning(name string) bool {
 	out, _ := exec.Command("docker", "ps", "--format", `{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}}`).Output()
 	for _, line := range bytes.Split(out, []byte("\n")) {

@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// houston cloudflare (docs/plans/cloudflare-settings.md, row 10).
-
 const cloudflareJSON = `{"tunnel":{"id":"5c1f0e2a-tunnel","name":"houston-svnmns","status":"healthy","created_at":"2026-09-23T04:00:00Z"},
 	"connections":[{"colo":"MCI01","version":"2026.9.1","origin":"99.98.226.252","since":"2026-09-24T20:10:01Z"},
 	               {"colo":"DFW06","version":"2026.9.1","origin":"99.98.226.252","since":"2026-09-24T20:10:02Z"}],

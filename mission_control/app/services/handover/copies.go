@@ -13,20 +13,14 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// lock is held by a handover, and by a copy's cancel and undo, so a cancel
-// and a handover never cross (one Mission Control process serves them
-// all).
 var lock sync.Mutex
 
-// Locked runs fn holding the copies' lock.
 func Locked(fn func() error) error {
 	lock.Lock()
 	defer lock.Unlock()
 	return fn()
 }
 
-// Cancel ends a copy that hasn't taken hosts over: its deploy NO-GO, and
-// cleanUp is the copy whose new project goes (the caller queues it).
 func Cancel(ctx context.Context, d *db.DB, id int64, by string, now time.Time) (cleanUp int64, err error) {
 	err = Locked(func() error {
 		return d.Tx(ctx, func(tx *db.Tx) error {
@@ -41,10 +35,6 @@ func Cancel(ctx context.Context, d *db.DB, id int64, by string, now time.Time) (
 	return cleanUp, err
 }
 
-// Undo undoes a copy that went, while the old project is there: the shared
-// hosts go back to it, then the new project p is deleted (its backups
-// kept, as any delete). Refused (models.Refused) is why it can't; the
-// deletion is the caller's to queue.
 func (h Handover) Undo(ctx context.Context, p models.Project, cp models.ProjectCopy, confirm, by string, now time.Time) (models.ProjectDeletion, error) {
 	refuse := func(format string, args ...any) (models.ProjectDeletion, error) {
 		return models.ProjectDeletion{}, models.Refused{Msg: fmt.Sprintf(format, args...)}

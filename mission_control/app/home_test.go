@@ -10,7 +10,6 @@ import (
 	"github.com/scttymn/houston/mission_control/test/testapp"
 )
 
-// newApp is the app on a test database.
 func newApp(t *testing.T) *app.App { return testapp.New(t) }
 
 func handler(t *testing.T) http.Handler { return newApp(t).Handler() }

@@ -1,4 +1,3 @@
-// Package release checks for Houston's latest release on GitHub, so the flight board can say when one is out.
 package release
 
 import (
@@ -16,24 +15,20 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// Timeout is how long GitHub may take.
 const Timeout = 10 * time.Second
 
-var tagFormat = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
+var (
+	tagFormat         = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
+	defaultHTTPClient = &http.Client{Timeout: Timeout}
+)
 
-// Checker asks GitHub.
 type Checker struct {
-	// API is GitHub's API ("https://api.github.com", or a test's).
-	API string
-	// Repo is Houston's (HOUSTON_REPO, default scttymn/houston).
-	Repo string
-	// Version is this Houston's, for the User-Agent.
+	API     string
+	Repo    string
 	Version string
 	HTTP    *http.Client
 }
 
-// Latest is the latest release's tag and page, checked: a release tag, and
-// this repo's release page.
 func (c Checker) Latest(ctx context.Context) (tag, url string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
@@ -45,7 +40,7 @@ func (c Checker) Latest(ctx context.Context) (tag, url string, err error) {
 	req.Header.Set("User-Agent", "houston/"+c.Version)
 	client := c.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -71,9 +66,6 @@ func (c Checker) Latest(ctx context.Context) (tag, url string, err error) {
 	return release.Tag, release.URL, nil
 }
 
-// Check asks GitHub for the latest release and keeps it on the
-// installation: its tag, and whether it's news (the flight board says so).
-// A failed check keeps what was known.
 func (c Checker) Check(ctx context.Context, d *db.DB, now time.Time) (tag string, changed bool, err error) {
 	inst, err := models.New(d.Read).CurrentInstallation(ctx)
 	if err != nil {

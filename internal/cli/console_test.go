@@ -15,7 +15,6 @@ var runningAppQuery = []string{"ps", "-q",
 	"--filter", "label=com.docker.compose.service=app",
 	"--filter", "label=com.docker.compose.oneoff=False"}
 
-// terminal pretends Houston's stdin is (or isn't) a terminal for one test.
 func terminal(t *testing.T, is bool) {
 	t.Helper()
 	was := stdinIsTerminal
@@ -23,7 +22,6 @@ func terminal(t *testing.T, is bool) {
 	t.Cleanup(func() { stdinIsTerminal = was })
 }
 
-// lastOutput is the last docker Output call (the container lookup).
 func (f *fakeDocker) lastOutput() []string {
 	if len(f.outputs) == 0 {
 		return nil

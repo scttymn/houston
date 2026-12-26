@@ -19,8 +19,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/release"
 )
 
-// A deploy's snapshot goes on the snapshots queue and runs; a busy one
-// waits and tries again rather than failing.
 func TestBackupJobs(t *testing.T) {
 	a := newApp(t)
 	docker := &dockercmdtest.Fake{}
@@ -53,7 +51,6 @@ func TestBackupJobs(t *testing.T) {
 		t.Errorf("run %s %s", status, snapshot)
 	}
 
-	// Behind a live backup of the project: it waits.
 	must(`INSERT INTO backup_runs (id, project_id, location_id, kind, reason, status, heartbeat_at) VALUES (2, 1, 1, 'auto', 'schedule', 'running', ?)`, time.Now())
 	must(`INSERT INTO backup_runs (id, project_id, location_id, kind, reason, heartbeat_at) VALUES (3, 1, 1, 'auto', 'manual', CURRENT_TIMESTAMP)`)
 	a.Backup.Enqueue(t.Context(), models.BackupArgs{RunID: 3})
@@ -65,8 +62,6 @@ func TestBackupJobs(t *testing.T) {
 	}
 }
 
-// A verified push's check queues the head its rule wants; the poll checks
-// the projects that deploy on push.
 func TestCheckJobs(t *testing.T) {
 	a := newApp(t)
 	a.Git = gitremote.Git{KnownHosts: "/x", TempDir: t.TempDir(), Run: func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
@@ -87,8 +82,6 @@ func TestCheckJobs(t *testing.T) {
 	}
 }
 
-// The schedule queues each due project's daily backup once: one with
-// something to back up, that has served, with storage.
 func TestScheduleBackups(t *testing.T) {
 	a := newApp(t)
 	must := func(q string, args ...any) {
@@ -118,7 +111,6 @@ func TestScheduleBackups(t *testing.T) {
 	}
 }
 
-// Prune: each location in use; a failure is kept on the location.
 func TestPrune(t *testing.T) {
 	a := newApp(t)
 	docker := &dockercmdtest.Fake{}
@@ -143,8 +135,6 @@ func TestPrune(t *testing.T) {
 	}
 }
 
-// The latest release: kept when GitHub's answer is Houston's; otherwise
-// left as it was.
 func TestLatestRelease(t *testing.T) {
 	answer := `{"tag_name":"v0.4.28","html_url":"https://github.com/scttymn/houston/releases/tag/v0.4.28"}`
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -179,8 +169,6 @@ func TestLatestRelease(t *testing.T) {
 	}
 }
 
-// The registry's clean-up waits while anything may be pushing, then frees
-// the space and says so on the deletion's log, the lock let go.
 func TestCleanRegistry(t *testing.T) {
 	a := newApp(t)
 	docker := &dockercmdtest.Fake{}
@@ -219,8 +207,6 @@ func TestCleanRegistry(t *testing.T) {
 	}
 }
 
-// While an update runs, it's followed every few seconds from its start; the
-// minute's look doesn't start a chain, and one that's done ends it.
 func TestServerUpdateFollows(t *testing.T) {
 	a := newApp(t)
 	fake := &dockercmdtest.Fake{}
@@ -254,8 +240,6 @@ func TestServerUpdateFollows(t *testing.T) {
 		t.Errorf("step %q", step)
 	}
 
-	// Done: the follow that's due runs, and none comes after it (the one
-	// already scheduled is all that's left).
 	a.DB.Write.Exec(`UPDATE server_updates SET status = 'go'`)
 	a.ServerUpdate.Enqueue(t.Context(), models.UpdateArgs{Follow: true})
 	a.Jobs.Drain(t.Context())

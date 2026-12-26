@@ -15,8 +15,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// Snapshot is one of a project's, as restic lists it: Houston keeps no
-// snapshot table.
 type Snapshot struct {
 	ID       string    `json:"id"`
 	ShortID  string    `json:"short_id"`
@@ -29,14 +27,10 @@ type Snapshot struct {
 	Location string    `json:"-"`
 }
 
-// Unavailable is a location whose snapshots couldn't be read.
 type Unavailable string
 
 func (u Unavailable) Error() string { return string(u) }
 
-// Snapshots lists projects' snapshots, newest first, cached for a while:
-// listing a remote repository can take seconds. A GO backup forgets the
-// project's list at its location.
 type Snapshots struct {
 	Docker dockercmd.Runner
 	mu     sync.Mutex
@@ -58,7 +52,6 @@ func cacheKey(project string, location int64) string {
 	return project + "@" + strconv.FormatInt(location, 10)
 }
 
-// For is project's snapshots in location, newest first (at most 1000).
 func (s *Snapshots) For(ctx context.Context, project string, l models.StorageLocation) ([]Snapshot, error) {
 	key := cacheKey(project, l.ID)
 	s.mu.Lock()
@@ -80,7 +73,6 @@ func (s *Snapshots) For(ctx context.Context, project string, l models.StorageLoc
 	return list, nil
 }
 
-// Forget drops project's cached list at location.
 func (s *Snapshots) Forget(project string, location int64) {
 	if s == nil {
 		return
@@ -148,9 +140,6 @@ func lastLines(s string, n int) string {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
-// LocationsFor are every location the project's backups used, the ones
-// holding the final snapshots of deleted projects of the same name, and
-// its current target, by name.
 func LocationsFor(ctx context.Context, q *models.Queries, p models.Project) ([]models.StorageLocation, error) {
 	used, err := q.LocationsUsedBy(ctx, p.ID)
 	if err != nil {

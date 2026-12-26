@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// valid is a payload as houston deploy sends it, as JSON fields.
 func valid() map[string]json.RawMessage {
 	return raw(`{"name":"shop","app_service":"web","services":["web","db"],"domains":["shop.example.com"],
 		"variables":[{"name":"SECRET_KEY_BASE","required":true},{"name":"OPTIONAL","required":"yes"}],
@@ -39,7 +38,6 @@ func TestParseSync(t *testing.T) {
 		t.Errorf("parsed\n %+v\nwant\n %+v", s, want)
 	}
 
-	// What an older CLI leaves out has its default.
 	m := valid()
 	for _, k := range []string{"volumes", "databases", "backups", "maintenance_page", "details", "deploy_rule"} {
 		delete(m, k)
@@ -50,7 +48,6 @@ func TestParseSync(t *testing.T) {
 		t.Errorf("defaults: %+v %v", s, errs)
 	}
 
-	// Which fields name a restore's check or a runner's deploy, and what it serves.
 	m = valid()
 	m["restore_deploy"], m["serving_generation"], m["serving_sha"] = json.RawMessage(`12`), json.RawMessage(`2`), json.RawMessage(`"abc"`)
 	if s, _ = ParseSync(m); s.RestoreDeploy == nil || *s.RestoreDeploy != 12 || s.ClaimedDeploy != nil || s.ServingGeneration != 2 || s.ServingSHA != "abc" {
@@ -58,8 +55,6 @@ func TestParseSync(t *testing.T) {
 	}
 }
 
-// Each of a sync's rules, and its words: the field, and one change that
-// breaks it.
 func TestParseSyncRefuses(t *testing.T) {
 	long := func(n int) string { return strings.Repeat("x", n) }
 	for _, c := range []struct {
@@ -81,7 +76,7 @@ func TestParseSyncRefuses(t *testing.T) {
 		{"domains", `["Shop.example.com"]`, "must be a list of lowercase hostnames"},
 		{"domains", `["localhost"]`, "must be a list of lowercase hostnames"},
 		{"domains", `["a..b"]`, "must be a list of lowercase hostnames"},
-		{"domains", `["` + long(63) + "." + long(63) + "." + long(63) + "." + long(62) + `"]`, "must be a list of lowercase hostnames"}, // 254
+		{"domains", `["` + long(63) + "." + long(63) + "." + long(63) + "." + long(62) + `"]`, "must be a list of lowercase hostnames"},
 		{"port", `0`, "must be a port number"},
 		{"port", `65536`, "must be a port number"},
 		{"port", `3000.0`, "must be a port number"},
@@ -108,7 +103,7 @@ func TestParseSyncRefuses(t *testing.T) {
 		{"databases", `[{"service":"db","image":"  "}]`, "must be a list of {service, image} naming the project's services"},
 	} {
 		m := valid()
-		if c.field == "services" { // what names a service would be refused too
+		if c.field == "services" {
 			delete(m, "databases")
 			delete(m, "details")
 		}
@@ -121,15 +116,12 @@ func TestParseSyncRefuses(t *testing.T) {
 			t.Errorf("%s = %.40s: other fields refused too: %v", c.field, c.value, errs)
 		}
 	}
-	// A domain of 253 characters is one.
 	m := valid()
 	m["domains"] = json.RawMessage(`["` + strings.Repeat("x", 63) + "." + strings.Repeat("x", 63) + "." + strings.Repeat("x", 63) + "." + strings.Repeat("x", 61) + `"]`)
 	if _, errs := ParseSync(m); len(errs) > 0 {
 		t.Errorf("253 characters: %v", errs)
 	}
 
-	// Short text counts characters, not bytes; unicode is text, and only
-	// control characters (Ruby's [[:cntrl:]]) aren't.
 	m = valid()
 	m["details"] = json.RawMessage(`{"console":"` + strings.Repeat("é", 498) + "\u200b\u00ad" + `"}`)
 	if _, errs := ParseSync(m); len(errs) > 0 {

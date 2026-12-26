@@ -12,8 +12,6 @@ import (
 	"golang.org/x/term"
 )
 
-// houston cloudflare: what Cloudflare has for this server
-// (docs/plans/cloudflare-settings.md).
 func runCloudflare(file string, asJSON bool, stdout, stderr io.Writer) int {
 	client, _, code := remote(file, "", false, stderr)
 	if code != 0 {
@@ -81,8 +79,6 @@ func localTime(s string) string {
 	return t.Local().Format("Jan 2 15:04")
 }
 
-// houston cloudflare token: the new token from stdin or a hidden prompt,
-// never an argument; the server checks it before saving it.
 func runCloudflareToken(file string, stdin io.Reader, stdout, stderr io.Writer) int {
 	client, _, code := remote(file, "", false, stderr)
 	if code != 0 {
@@ -119,7 +115,6 @@ func runCloudflareToken(file string, stdin io.Reader, stdout, stderr io.Writer) 
 	return 0
 }
 
-// houston cloudflare repair: exit 1 when anything couldn't be put back.
 func runCloudflareRepair(file string, stdout, stderr io.Writer) int {
 	client, _, code := remote(file, "", false, stderr)
 	if code != 0 {
