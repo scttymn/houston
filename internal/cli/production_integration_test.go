@@ -13,19 +13,16 @@ import (
 	"time"
 )
 
-// TestDevProductionIntegration runs `houston dev --production`: the app runs
-// the production stage with its files baked into the image, not mounted.
 func TestDevProductionIntegration(t *testing.T) {
 	dir, composeFile, name := fixtureProject(t, "")
 	must(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_SECRET=prod-secret\n"), 0o644))
 	bin := buildHouston(t)
-	// Dev's data volume, as `houston dev` leaves it (root-owned, dev's files).
 	devVolume := name + "_data"
 	if out, err := exec.Command("docker", "run", "--rm", "-v", devVolume+":/data", "busybox:1.36", "touch", "/data/from-dev").CombinedOutput(); err != nil {
 		t.Fatalf("seeding dev's volume: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { exec.Command("docker", "volume", "rm", "-f", devVolume).Run() })
-	prod := name + "-production" // its own project, so its own volumes
+	prod := name + "-production"
 
 	var out bytes.Buffer
 	cmd := exec.Command(bin, "-f", composeFile, "dev", "--production")

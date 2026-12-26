@@ -1,6 +1,3 @@
-// Package dockercmdtest is a docker CLI for tests: it records each command
-// (its arguments, environment and input) and answers the first rule whose
-// arguments start the command's.
 package dockercmdtest
 
 import (
@@ -14,16 +11,14 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// Call is a command run: args (for a pipe, "from | to"), what it was given.
 type Call struct {
 	Args    []string
-	To      []string // a pipe's second command
+	To      []string
 	Env     map[string]string
 	Stdin   []byte
 	Timeout time.Duration
 }
 
-// String is the call as one line: its args, and a pipe's second command.
 func (c Call) String() string {
 	s := strings.Join(c.Args, " ")
 	if c.To != nil {
@@ -35,11 +30,10 @@ func (c Call) String() string {
 type rule struct {
 	prefix []string
 	result dockercmd.Result
-	stderr string // StreamApart's stderr; the result's output is its stdout
+	stderr string
 	wait   time.Duration
 }
 
-// Fake is the docker CLI. A command no rule answers succeeds with no output.
 type Fake struct {
 	mu        sync.Mutex
 	rules     []rule
@@ -47,42 +41,35 @@ type Fake struct {
 	calls     []Call
 }
 
-// On answers a command starting with args with result.
 func (f *Fake) On(result dockercmd.Result, args ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rules = append(f.rules, rule{prefix: args, result: result})
 }
 
-// OnApart answers a StreamApart starting with args with stdout, stderr and
-// exit code (0 succeeds).
 func (f *Fake) OnApart(stdout, stderr string, code int, args ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rules = append(f.rules, rule{prefix: args, result: dockercmd.Result{OK: code == 0, Output: stdout, Code: code}, stderr: stderr})
 }
 
-// Slow makes a command starting with args take d first.
 func (f *Fake) Slow(d time.Duration, args ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rules = append(f.rules, rule{prefix: args, result: dockercmd.Result{OK: true}, wait: d})
 }
 
-// OK and Fail are results.
 func OK(output string) dockercmd.Result { return dockercmd.Result{OK: true, Output: output} }
 func Fail(code int, output string) dockercmd.Result {
 	return dockercmd.Result{Output: output, Code: code}
 }
 
-// Calls are the commands run so far.
 func (f *Fake) Calls() []Call {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.calls)
 }
 
-// Ran are the commands run, each as one line.
 func (f *Fake) Ran() []string {
 	var out []string
 	for _, c := range f.Calls() {
@@ -136,7 +123,6 @@ func (f *Fake) Pipe(ctx context.Context, from, to []string, o dockercmd.Opts) do
 	return f.answer(ctx, Call{Args: from, To: to, Env: o.Env}, o)
 }
 
-// Stream answers as Run does, writing the answer's output to w.
 func (f *Fake) Stream(ctx context.Context, args []string, o dockercmd.Opts, w io.Writer) dockercmd.Result {
 	r := f.answer(ctx, Call{Args: args, Env: o.Env, Timeout: o.Timeout}, o)
 	io.WriteString(w, r.Output)
@@ -144,8 +130,6 @@ func (f *Fake) Stream(ctx context.Context, args []string, o dockercmd.Opts, w io
 	return r
 }
 
-// StreamApart answers as Run does, the answer's output to stdout and an
-// OnApart rule's stderr to stderr.
 func (f *Fake) StreamApart(ctx context.Context, args []string, o dockercmd.Opts, stdout, stderr io.Writer) dockercmd.Result {
 	r, errOut := f.answerApart(ctx, Call{Args: args, Env: o.Env, Timeout: o.Timeout}, o)
 	io.WriteString(stdout, r.Output)
@@ -161,23 +145,18 @@ type download struct {
 	result      dockercmd.Result
 }
 
-// OnDownload answers a download starting with args: its first bytes and
-// the rest, ending with fail (nil: it ends well).
 func (f *Fake) OnDownload(first, rest string, fail error, args ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads = append(f.downloads, download{prefix: args, first: first, rest: rest, fail: fail})
 }
 
-// RefuseDownload answers a download starting with args with result: it
-// ended before writing a byte.
 func (f *Fake) RefuseDownload(result dockercmd.Result, args ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads = append(f.downloads, download{prefix: args, result: result})
 }
 
-// Download answers as the first download rule that fits, once each.
 func (f *Fake) Download(ctx context.Context, args []string, o dockercmd.Opts) (*dockercmd.Download, dockercmd.Result) {
 	f.mu.Lock()
 	f.calls = append(f.calls, Call{Args: args, Env: o.Env})

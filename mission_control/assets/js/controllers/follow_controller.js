@@ -1,8 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Keeps the deploy log scrolled to its end as chunks arrive, while Follow is
-// on. Scrolling up turns it off; ticking it (or scrolling back to the end)
-// turns it on again.
 export default class extends Controller {
   static targets = [ "log", "toggle" ]
 

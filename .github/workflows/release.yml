@@ -1,14 +1,3 @@
-# A release (docs/plans/releases.md): pushing a tag like v0.1.0 tests Houston,
-# then publishes it at that version:
-#   - ghcr.io/<owner>/houston-mission-control:<tag> and houston-runner:<tag>
-#   - a GitHub Release with the CLI binaries, install.sh, IMAGES (both images
-#     by digest) and SHA256SUMS over them all
-# A server installs or updates with HOUSTON_VERSION=<tag> (install/install.sh),
-# pulling the images by the digests in IMAGES.
-# Nothing is published unless the tests pass, and the Release comes last, so
-# a Release always has its images.
-# Actions are pinned by commit (Dependabot keeps them current), and no
-# checkout keeps the token in .git/config.
 name: release
 
 on:
@@ -25,17 +14,14 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # The same commands as locally: the Go toolchain in compose.yml's cli
-      # service. Mission Control (mission_control) is in the module, so
-      # go test ./... is its tests too.
       - name: Go tests
         run: docker compose --progress quiet run --rm cli go test ./...
       - name: gofmt
         run: |
-          unformatted=$(docker compose --progress quiet run --rm cli gofmt -l internal cmd mission_control/app mission_control/cmd mission_control/config mission_control/test)
+          unformatted=$(docker compose --progress quiet run --rm cli gofmt -l strict_test.go internal cmd mission_control/app mission_control/cmd mission_control/config mission_control/test)
           [ -z "$unformatted" ] || { echo "not gofmt'd: $unformatted"; exit 1; }
       - name: Installer
         run: install/test/install-version.sh && install/test/install-bind.sh && install/test/install-ssh-key.sh
@@ -50,21 +36,18 @@ jobs:
       mission_control: ${{ steps.mission_control.outputs.digest }}
       runner: ${{ steps.runner.outputs.digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # amd64 only for now (the plan's "arm64 images later").
-      # Built from the module's root, as mission_control's Dockerfile
-      # expects (its .dockerignore beside it).
       - name: Mission Control
         id: mission_control
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: mission_control/Dockerfile
@@ -76,7 +59,7 @@ jobs:
           push: true
       - name: Runner
         id: runner
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: install
           file: install/runner.Dockerfile
@@ -90,7 +73,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: CLI binaries, the installer, IMAGES and SHA256SUMS

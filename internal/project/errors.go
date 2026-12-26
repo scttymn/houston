@@ -5,14 +5,11 @@ import (
 	"strings"
 )
 
-// Problem is one thing wrong with the file. Path is the key path
-// ("services.app.network_mode"), or empty for the file as a whole.
 type Problem struct {
 	Path string
 	Msg  string
 }
 
-// Errors is every problem Load found, sorted by path.
 type Errors struct {
 	File     string
 	Problems []Problem

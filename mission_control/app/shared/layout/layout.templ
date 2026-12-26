@@ -1,5 +1,3 @@
-// Package layout is the page shell every page is drawn in: the head, and
-// the top bar.
 package layout
 
 import (
@@ -17,7 +15,6 @@ templ Layout(p Page) {
 			<title>{ p.title() }</title>
 			<meta name="viewport" content="width=device-width,initial-scale=1"/>
 			<meta name="application-name" content="Mission Control"/>
-			// Fingerprinted: Cloudflare caches them for a year, so a changed icon gets a new URL.
 			<link rel="icon" href={ assets.Path("icon.png") } type="image/png"/>
 			<link rel="icon" href={ assets.Path("icon.svg") } type="image/svg+xml"/>
 			@assets.Styles.Tag()
@@ -40,7 +37,6 @@ templ Layout(p Page) {
 	</html>
 }
 
-// brand is the lunar module from the patch, in cream for the dark bar.
 templ brand() {
 	<a href="/" class="brand">
 		<img src={ assets.Path("lander.svg") } width="40" height="40" alt="" class="brand__mark"/>
@@ -50,7 +46,6 @@ templ brand() {
 
 var setupSteps = []string{"Admin account", "Cloudflare", "Storage"}
 
-// setupHeader is the bar during first run: where setup is, of three.
 templ setupHeader(step int, host string) {
 	<header class="topbar topbar--setup">
 		@brand()
@@ -89,7 +84,6 @@ templ statusWord(ok bool) {
 	}
 }
 
-// strip is the systems' status under the bar on a phone.
 templ strip(s *Status) {
 	<div class="mono topbar__strip">
 		<span>
@@ -116,8 +110,6 @@ templ signOut(class string) {
 	</form>
 }
 
-// header is the top bar. On a phone: the brand, a menu button, and a
-// status strip under it; the menu holds the nav, the systems and Sign out.
 templ header(c Chrome) {
 	<div class="topbar-shell" data-controller="menu" data-action="keydown.esc@window->menu#close">
 		<header class="topbar">
@@ -204,13 +196,10 @@ templ header(c Chrome) {
 	</div>
 }
 
-// toast is what just happened, in a corner, gone after a few seconds.
 templ toast(t Toast) {
 	<div class={ "toast", templ.KV("toast--nogo", t.NoGo), templ.KV("toast--go", !t.NoGo) } role="status" data-controller="toast" data-action="click->toast#dismiss">{ t.Text }</div>
 }
 
-// MorphRefreshes has a live refresh morph the page in place, keeping the
-// scroll.
 templ MorphRefreshes() {
 	<meta name="turbo-refresh-method" content="morph"/>
 	<meta name="turbo-refresh-scroll" content="preserve"/>

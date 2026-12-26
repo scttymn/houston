@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// runDelete deletes the project from the server (docs/plans/delete-project.md)
-// once its name is typed with --confirm; asking again resumes a deletion that
-// stopped partway. With follow, it waits for the result: exit 0 on GO, 1 on NO-GO.
 func runDelete(file, projectFlag, confirm string, deleteBackups, follow bool, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {

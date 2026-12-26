@@ -17,7 +17,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// project is the project the request names, or a 404.
 func (c Controller) project(r *http.Request) (models.Project, error) {
 	p, err := models.New(c.DB.Read).ProjectByName(r.Context(), r.PathValue("name"))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -26,7 +25,6 @@ func (c Controller) project(r *http.Request) (models.Project, error) {
 	return p, err
 }
 
-// ShowProject is GET /projects/{name}: the project page.
 func (c Controller) ShowProject(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -46,7 +44,6 @@ func (c Controller) ShowProject(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, ShowPage(s))
 }
 
-// load is what the project page shows.
 func (c Controller) load(r *http.Request, p models.Project, secretErrors map[string]string) (Show, error) {
 	ctx, now := r.Context(), time.Now()
 	q := models.New(c.DB.Read)
@@ -171,7 +168,6 @@ func (c Controller) load(r *http.Request, p models.Project, secretErrors map[str
 	return s, err
 }
 
-// loadCopies are the copies to and from a new name the page tells of.
 func (c Controller) loadCopies(ctx context.Context, q *models.Queries, s *Show, now time.Time) error {
 	id := sql.NullInt64{Int64: s.P.ID, Valid: true}
 	one := func(get func() (models.ProjectCopy, error)) (*models.ProjectCopy, error) {
@@ -206,8 +202,6 @@ func (c Controller) loadCopies(ctx context.Context, q *models.Queries, s *Show, 
 
 func (c Controller) flash() web.Flash { return web.Flash{Signer: c.Signer} }
 
-// back redirects to the project page (at anchor, "" for its top), with a
-// notice or an alert.
 func (c Controller) back(w http.ResponseWriter, r *http.Request, p models.Project, kind, message, anchor string) error {
 	to := "/projects/" + p.Name
 	if anchor != "" {

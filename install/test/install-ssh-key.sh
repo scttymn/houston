@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# houston's SSH key in authorized_keys (docs/plans/security-fixes.md, L6), in
-# a Debian container: install.sh loaded as a library.
-#   - it may log in only from this server (Kamal connects to 127.0.0.1),
-#     without agent or X11 forwarding
-#   - an install from before gets its plain line replaced, once
-#   - other keys in the file are kept
-#
-#   install/test/install-ssh-key.sh
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"

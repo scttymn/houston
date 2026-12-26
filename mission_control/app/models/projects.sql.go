@@ -23,7 +23,6 @@ type ClaimProjectHostParams struct {
 	Name      string
 }
 
-// The unique name decides: another project's is refused.
 func (q *Queries) ClaimProjectHost(ctx context.Context, arg ClaimProjectHostParams) error {
 	_, err := q.db.ExecContext(ctx, claimProjectHost, arg.ProjectID, arg.Name)
 	return err
@@ -96,7 +95,6 @@ type MoveGenerationForwardParams struct {
 	ID         int64
 }
 
-// Only ever forward, in one statement: no stale read of the project.
 func (q *Queries) MoveGenerationForward(ctx context.Context, arg MoveGenerationForwardParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, moveGenerationForward, arg.Generation, arg.Now, arg.ID)
 	if err != nil {
@@ -124,8 +122,6 @@ const polledProjects = `-- name: PolledProjects :many
 SELECT id FROM projects WHERE webhook_verified_at IS NOT NULL AND repo_url != '' ORDER BY id
 `
 
-// The projects that deploy on push: one whose webhook never arrived
-// doesn't deploy on push yet, so it isn't polled.
 func (q *Queries) PolledProjects(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, polledProjects)
 	if err != nil {
@@ -296,9 +292,6 @@ type ProjectHostOwnerRow struct {
 	Project string
 }
 
-// Which other project owns one of these names. (@project before the slice:
-// sqlc numbers a named parameter after one, and the slice's expansion
-// shifts what the number means.)
 func (q *Queries) ProjectHostOwner(ctx context.Context, arg ProjectHostOwnerParams) (ProjectHostOwnerRow, error) {
 	query := projectHostOwner
 	var queryParams []interface{}
@@ -486,7 +479,6 @@ SELECT id, name, app_service, services, domains, domain_states, variables, volum
 ORDER BY name
 `
 
-// Not one being removed: its hosts stop reaching Mission Control.
 func (q *Queries) ProjectsInMaintenance(ctx context.Context) ([]Project, error) {
 	rows, err := q.db.QueryContext(ctx, projectsInMaintenance)
 	if err != nil {
@@ -555,7 +547,6 @@ type ReleaseProjectHostsParams struct {
 	Keep      []string
 }
 
-// The names it no longer has.
 func (q *Queries) ReleaseProjectHosts(ctx context.Context, arg ReleaseProjectHostsParams) error {
 	query := releaseProjectHosts
 	var queryParams []interface{}
@@ -680,7 +671,6 @@ type SaveSyncedParams struct {
 	Now             sql.NullTime
 }
 
-// A sync's project: made, or updated with what compose.yml says now.
 func (q *Queries) SaveSynced(ctx context.Context, arg SaveSyncedParams) (Project, error) {
 	row := q.db.QueryRowContext(ctx, saveSynced,
 		arg.Name,
@@ -854,7 +844,6 @@ type SetRepoParams struct {
 	ID               int64
 }
 
-// A project's repo, as Add project linked it.
 func (q *Queries) SetRepo(ctx context.Context, arg SetRepoParams) error {
 	_, err := q.db.ExecContext(ctx, setRepo,
 		arg.RepoUrl,

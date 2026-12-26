@@ -27,7 +27,6 @@ const (
 
 var labelArgs = []string{"inspect", "--format", "{{json .Config.Labels}}", "mc"}
 
-// updater is a v0.4.2 server, installed by the installer, with v0.4.3 out.
 func updater(t *testing.T) (serverupdate.Updater, *dockercmdtest.Fake, *bytes.Buffer) {
 	t.Helper()
 	d := test.DB(t)
@@ -76,11 +75,10 @@ func TestStart(t *testing.T) {
 		t.Errorf("runs %q", runs)
 	}
 	ran := fake.Ran()
-	if i := slices.Index(ran, "rm houston-update"); i < 0 || !strings.HasPrefix(ran[i+1], "run -d") { // a finished helper is removed first
+	if i := slices.Index(ran, "rm houston-update"); i < 0 || !strings.HasPrefix(ran[i+1], "run -d") {
 		t.Errorf("ran %q", ran)
 	}
 
-	// One at a time: refused, and the database holds the lock too.
 	_, err = u.Start(context.Background(), "v0.5.0", now)
 	if err == nil || err.Error() != "the update to v0.4.3 is already running" || len(helperRuns(fake)) != 1 {
 		t.Errorf("a second = %v", err)
@@ -95,7 +93,6 @@ func TestStart(t *testing.T) {
 	}
 }
 
-// Refused before anything changes: no row, no helper.
 func TestStartRefused(t *testing.T) {
 	for _, c := range []struct {
 		name, version, want string
@@ -149,7 +146,6 @@ func TestStartRefused(t *testing.T) {
 	}
 }
 
-// A deploy or backup underway would be cut short: refused, no row.
 func TestStartBusy(t *testing.T) {
 	u, fake, _ := updater(t)
 	fake.On(dockercmdtest.OK(labels), labelArgs...)
@@ -187,8 +183,6 @@ func TestStartBusy(t *testing.T) {
 
 const helperLog = "==> Pulling Houston v0.4.3\n==> Starting Houston\n"
 
-// running is an update to v0.4.3 started ago, its helper's state (its
-// "<status> <exit code>", or "" when it's gone) and log.
 func running(t *testing.T, u serverupdate.Updater, fake *dockercmdtest.Fake, ago time.Duration, state, log string) {
 	t.Helper()
 	if _, err := u.DB.Write.Exec(`INSERT INTO server_updates (to_version, from_version, started_at) VALUES ('v0.4.3', 'v0.4.2', ?)`, time.Now().Add(-ago)); err != nil {
@@ -211,7 +205,6 @@ func last(t *testing.T, u serverupdate.Updater) models.ServerUpdate {
 	return update
 }
 
-// Once the helper has ended, how it went is recorded, once.
 func TestSettle(t *testing.T) {
 	for _, c := range []struct{ state, version, status, log string }{
 		{"exited 0", "v0.4.3", "go", helperLog},
@@ -219,7 +212,6 @@ func TestSettle(t *testing.T) {
 		{"exited 1", "v0.4.3", "no_go", helperLog},
 		{"dead 137", "v0.4.3", "no_go", helperLog},
 		{"", "v0.4.3", "no_go", "The update helper (houston-update) is gone, so how the update went is unknown."},
-		// Exited 0, but this Mission Control isn't the new version.
 		{"exited 0", "v0.4.2", "no_go", helperLog + "The installer finished, but Mission Control runs v0.4.2.\n"},
 	} {
 		u, fake, _ := updater(t)
@@ -239,8 +231,6 @@ func TestSettle(t *testing.T) {
 	}
 }
 
-// A running update says what it's doing: its log so far, its latest step,
-// and the board refreshes when the step changes.
 func TestSettleFollows(t *testing.T) {
 	u, fake, logs := updater(t)
 	log := "==> houston update: installing v0.4.3\n==> Docker is installed\n==> Pulling Houston v0.4.3\n"
@@ -278,7 +268,6 @@ func TestSettleFollows(t *testing.T) {
 	if got := steps("==> houston update: v0.4.3 didn't install; putting v0.4.2 back\n"); got != "v0.4.3 didn't install; putting v0.4.2 back" {
 		t.Errorf("step %q", got)
 	}
-	// No log: no change.
 	fake = &dockercmdtest.Fake{}
 	fake.On(dockercmdtest.OK("running 0\n"), "inspect")
 	fake.On(dockercmdtest.Fail(1, "Cannot connect"), "logs")
@@ -289,7 +278,6 @@ func TestSettleFollows(t *testing.T) {
 	}
 }
 
-// Docker not answering changes nothing; nothing running, nothing asked.
 func TestSettleNothing(t *testing.T) {
 	u, fake, _ := updater(t)
 	if moved, err := u.Settle(context.Background(), time.Now()); moved || err != nil || len(fake.Calls()) != 0 {
@@ -303,7 +291,6 @@ func TestSettleNothing(t *testing.T) {
 	}
 }
 
-// A long update says so.
 func TestSettleLong(t *testing.T) {
 	u, fake, logs := updater(t)
 	running(t, u, fake, 21*time.Minute+time.Second, "running 0", helperLog)
@@ -326,7 +313,6 @@ func TestStepName(t *testing.T) {
 	}
 }
 
-// hooked runs on before each command.
 type hooked struct {
 	dockercmd.Runner
 	on func(args []string)
@@ -337,13 +323,11 @@ func (h hooked) Run(ctx context.Context, args []string, o dockercmd.Opts) docker
 	return h.Runner.Run(ctx, args, o)
 }
 
-// Two checks at once record it once: the other one's result stands, and
-// this one doesn't refresh the board.
 func TestSettleOnce(t *testing.T) {
 	u, fake, _ := updater(t)
 	running(t, u, fake, time.Minute, "exited 3", helperLog)
 	u.Docker = hooked{Runner: fake, on: func(args []string) {
-		if args[0] == "logs" { // the other check writes while this one reads the log
+		if args[0] == "logs" {
 			u.DB.Write.Exec(`UPDATE server_updates SET status = 'rolled_back', log = 'the other check''s', finished_at = CURRENT_TIMESTAMP`)
 		}
 	}}

@@ -15,8 +15,6 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// A claimed restore (docs/plans/restore.md, Batch 6): generation 2 is built
-// beside the serving generation 1, then traffic switches, then 1 goes.
 func restoreHarness(t *testing.T) *harness {
 	t.Helper()
 	return restoreHarnessFor(t, shopCompose)
@@ -26,21 +24,15 @@ func restoreHarnessFor(t *testing.T, compose string) *harness {
 	t.Helper()
 	h := newHarness(t, compose)
 	h.snapshotEvery = time.Millisecond
-	// The serving generation, as Mission Control knows it: its accessories
-	// (cache isn't in this commit's compose.yml), and what a snapshot holds.
 	h.claimed = &mission.Deploy{ID: 9, Number: 4, Token: "t", Kind: "restore", Generation: 2, PreviousGeneration: 1,
 		PreviousAccessories: []string{"shop-db", "shop-cache"}, PreviousVolumes: []string{"shop_storage"}, PreviousDatabases: []string{"shop-db"}}
-	// Both generations' volumes; one no backup holds (a cache's); another
-	// project's; one that only contains the prefix.
 	h.docker.volumes = []string{"shop_storage", "shop_pgdata", "shop_objects", "shop.g2_pgdata", "shop.g2_storage", "shopfront_data", "old.shop_x"}
 	h.docker.mounts = map[string]string{"shop-db": "shop_pgdata"}
-	// kamal-proxy routes to c1, generation 1 (no label); c2 is generation 2.
 	h.docker.proxy = proxyList("shop-web", "c1")
 	h.mission.restoreData = mission.Snapshot{ID: 31, Status: "queued"}
 	h.mission.restoreDataPoll = []mission.Snapshot{{ID: 31, Status: "running"}, {ID: 31, Status: "go"}}
 	h.mission.snapshot = mission.Snapshot{ID: 32, Status: "queued"}
 	h.mission.snapshotPoll = []mission.Snapshot{{ID: 32, Status: "go", SnapshotID: "5c5edd4c" + strings.Repeat("0", 56), SHA: sha, Bytes: 5}}
-	// The restore's ref: any past commit, not the deploy rule's branch.
 	h.ref = "refs/restore/5c5edd4c"
 	h.git.refs[h.ref] = sha
 	p, err := project.Load(filepath.Join(h.dir, "compose.yml"))
@@ -54,7 +46,6 @@ func restoreHarnessFor(t *testing.T, compose string) *harness {
 	return h
 }
 
-// switchesProxy makes kamal deploy switch kamal-proxy to generation 2's c2.
 func (h *harness) switchesProxy() {
 	h.docker.onStream = func(what string, args []string) {
 		if strings.HasPrefix(what, "kamal deploy") {
@@ -65,7 +56,6 @@ func (h *harness) switchesProxy() {
 	}
 }
 
-// removed: what was removed (containers, volumes), in order.
 func (h *harness) removed() []string {
 	var out []string
 	for _, args := range h.docker.outputs {
@@ -76,7 +66,6 @@ func (h *harness) removed() []string {
 	return out
 }
 
-// emptied: the volumes a helper container emptied.
 func (h *harness) emptied() []string {
 	var out []string
 	for _, args := range h.docker.outputs {
@@ -97,12 +86,10 @@ func failKamalDeploy(what string) int {
 func TestRestore(t *testing.T) {
 	h := restoreHarness(t)
 	h.switchesProxy()
-	h.docker.held = map[string]string{"shop_storage": "old1\n"} // a stopped old app version
+	h.docker.held = map[string]string{"shop_storage": "old1\n"}
 	if code := h.run(); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.stderr.String())
 	}
-	// One sync, the restore's check (its id and token): Mission Control
-	// applies the compose.yml it keeps at the switch; the runner doesn't.
 	if want := []string{"sync", "restore data", "restore data?", "restore data?", "snapshot", "snapshot?"}; !slices.Equal(h.mission.calls, want) {
 		t.Errorf("mission calls = %v, want %v", h.mission.calls, want)
 	}
@@ -120,9 +107,6 @@ func TestRestore(t *testing.T) {
 	if !h.finishedWith("go", "") {
 		t.Errorf("reports: %+v", h.mission.reports)
 	}
-	// Generation 1 goes after the switch, only what a snapshot holds: the
-	// serving config's accessories, the old app version holding its volume,
-	// its app volume and its Postgres's. shop_objects is kept, and said so.
 	wantRemoved := []string{"rm -f shop-db shop-cache", "rm -f old1", "volume rm shop_storage shop_pgdata"}
 	if got := h.removed(); !slices.Equal(got, wantRemoved) {
 		t.Errorf("removed %v, want %v", got, wantRemoved)
@@ -196,7 +180,7 @@ func TestRestoreFailures(t *testing.T) {
 				t.Errorf("reports: %+v", h.mission.reports)
 			}
 			want := gen2
-			if c.switched { // Kamal's container goes first, in case it's still at it
+			if c.switched {
 				want = append([]string{"rm -f houston-kamal-shop"}, gen2...)
 			}
 			if got := h.removed(); !slices.Equal(got, want) {
@@ -215,9 +199,6 @@ func TestRestoreFailures(t *testing.T) {
 	}
 }
 
-// kamal deploy failed after kamal-proxy switched to generation 2: the switch
-// happened. Mission Control is told (the generation flips, the restore's
-// compose.yml applies), and neither generation is removed.
 func TestRestoreSwitchFailsAfterTheProxySwitched(t *testing.T) {
 	h := restoreHarness(t)
 	h.switchesProxy()
@@ -236,10 +217,6 @@ func TestRestoreSwitchFailsAfterTheProxySwitched(t *testing.T) {
 	}
 }
 
-// Killed mid-switch (Kamal gone before it could stop the new version):
-// generation 2's app runs, but kamal-proxy still routes to generation 1.
-// Running isn't serving: it's a failed restore, and generation 2 goes, its
-// running app included.
 func TestRestoreSwitchKilledBeforeTheProxySwitched(t *testing.T) {
 	h := restoreHarness(t)
 	h.docker.exit = failKamalDeploy
@@ -261,8 +238,6 @@ func TestRestoreSwitchKilledBeforeTheProxySwitched(t *testing.T) {
 	}
 }
 
-// kamal-proxy can't be asked after a failed switch: nothing is removed, and
-// Mission Control isn't told of a switch that may not have happened.
 func TestRestoreSwitchFailsAndTheProxyCantSay(t *testing.T) {
 	h := restoreHarness(t)
 	h.docker.exit = func(what string) int {
@@ -278,8 +253,6 @@ func TestRestoreSwitchFailsAndTheProxyCantSay(t *testing.T) {
 	}
 }
 
-// A volume something still runs on (a console someone opened) is kept:
-// emptying it would go around docker volume rm's own in-use check.
 func TestRestoreKeepsAVolumeInUse(t *testing.T) {
 	h := restoreHarness(t)
 	h.switchesProxy()
@@ -299,8 +272,6 @@ func TestRestoreKeepsAVolumeInUse(t *testing.T) {
 	}
 }
 
-// Generation 1 goes only if the safety snapshot holds it: a skipped one
-// (nothing to back up, say) keeps it.
 func TestRestoreKeepsTheOldGenerationWithoutASafetySnapshot(t *testing.T) {
 	h := restoreHarness(t)
 	h.switchesProxy()
@@ -316,17 +287,13 @@ func TestRestoreKeepsTheOldGenerationWithoutASafetySnapshot(t *testing.T) {
 	}
 }
 
-// Killed mid-switch, kamal-proxy's own deploy goes on and may switch once
-// generation 2's app passes its health check, after Houston read it. The app
-// is stopped first, the proxy read again: here it had switched just before
-// the stop, so the app is started again and the restore counts as switched.
 func TestRestoreSwitchKilledAsTheProxySwitches(t *testing.T) {
 	h := restoreHarness(t)
 	h.docker.exit = failKamalDeploy
 	h.docker.webs = "newapp\n"
 	h.docker.onOutput = func(args []string) {
 		if args[0] == "stop" {
-			h.docker.proxy = proxyList("shop-web", "c2") // it switched a moment before
+			h.docker.proxy = proxyList("shop-web", "c2")
 		}
 	}
 	h.run()
@@ -340,9 +307,6 @@ func TestRestoreSwitchKilledAsTheProxySwitches(t *testing.T) {
 	}
 }
 
-// The proxy can't be read again after generation 2's app was stopped: the
-// app is started again (the proxy may have switched to it), and nothing of
-// generation 2 is removed.
 func TestRestoreSwitchKilledAndTheProxyGoesQuiet(t *testing.T) {
 	h := restoreHarness(t)
 	h.docker.exit = failKamalDeploy
@@ -361,8 +325,6 @@ func TestRestoreSwitchKilledAndTheProxyGoesQuiet(t *testing.T) {
 	}
 }
 
-// Generation 1 goes only once Mission Control has taken the Clean up step,
-// which makes generation 2 the project's. It's retried until the fence.
 func TestRestoreKeepsTheOldGenerationUnlessTheSwitchIsConfirmed(t *testing.T) {
 	h := restoreHarness(t)
 	h.switchesProxy()
@@ -387,7 +349,6 @@ func TestRestoreKeepsTheOldGenerationUnlessTheSwitchIsConfirmed(t *testing.T) {
 	}
 }
 
-// A claim whose generations don't add up touches nothing.
 func TestRestoreRefusesABadClaim(t *testing.T) {
 	for _, g := range [][2]int{{0, 2}, {2, 2}, {3, 2}, {0, 1}, {1, 3}} {
 		h := restoreHarness(t)
@@ -401,15 +362,12 @@ func TestRestoreRefusesABadClaim(t *testing.T) {
 	}
 }
 
-// Mission Control answering 409 (no longer in flight) means another runner
-// owns the restore now: nothing more is touched, generation 2 included.
 func TestRestoreTakenOverAtItsData(t *testing.T) {
 	h := restoreHarness(t)
 	h.mission.restoreDataErr = fmt.Errorf("%w: restore #4 is no longer in flight", mission.ErrTakenOver)
 	if code := h.run(); code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
-	// (The runner's own Kamal and release containers go, as on any stop.)
 	if got := h.removed(); slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "g2") }) {
 		t.Errorf("removed %v of a restore someone else owns", got)
 	}
@@ -418,8 +376,6 @@ func TestRestoreTakenOverAtItsData(t *testing.T) {
 	}
 }
 
-// A restore stopped mid-Kamal (its deadline): Kamal's container goes before
-// generation 2, or Kamal would go on booting into volumes being removed.
 func TestRestoreStoppedRemovesKamalFirst(t *testing.T) {
 	h := restoreHarness(t)
 	h.timing.Timeout = 50 * time.Millisecond
@@ -434,9 +390,6 @@ func TestRestoreStoppedRemovesKamalFirst(t *testing.T) {
 	}
 }
 
-// kamal-proxy already routing to generation 2 (a restore that switched but
-// wasn't recorded) refuses the restore, as does a proxy that can't say.
-// Generation 2's app merely running doesn't (TestRestore's c2 isn't routed).
 func TestRestoreRefusesWhileTheProxyRoutesToTheNextGeneration(t *testing.T) {
 	for want, setup := range map[string]func(*harness){
 		"kamal-proxy routes to generation 2 already (a restore that switched but wasn't recorded); deploy once so Mission Control catches up, then restore again": func(h *harness) {
@@ -458,8 +411,6 @@ func TestRestoreRefusesWhileTheProxyRoutesToTheNextGeneration(t *testing.T) {
 	}
 }
 
-// Every sync says which generation kamal-proxy routes to, so Mission
-// Control can catch up after a restore that switched but never said so.
 func TestServingIsWhatTheProxyRoutesTo(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -486,8 +437,6 @@ func TestServingIsWhatTheProxyRoutesTo(t *testing.T) {
 	}
 }
 
-// An accessory whose data no backup holds starts empty in the restored
-// generation; the log says so, and the old one's copy is kept.
 func TestRestoreSaysWhatNoBackupHolds(t *testing.T) {
 	compose := strings.Replace(shopCompose, "volumes:\n  storage:", "  cache:\n    image: redis:7\n    volumes:\n      - cachedata:/data\nvolumes:\n  cachedata:\n  storage:", 1)
 	h := restoreHarnessFor(t, compose)

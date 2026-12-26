@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Build step 6, Batch 1's real run, a stage of install/test/orbstack.sh after
-# the agent stage (its houston-agent-test app is serving): Houston's own
-# maintenance page, routed at the real tunnel. Times how long Cloudflare
-# takes to route the app's hostname to Mission Control and back, and shows
-# the page stays up with the app's containers stopped, and a project's own.
-#
-#   install/test/maintenance-through-tunnel.sh <machine> <base domain>
-# shellcheck disable=SC2015 # ok/bad return 0
 set -uo pipefail
 
 machine="$1" base="$2"
@@ -17,7 +9,6 @@ ok() { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 vm() { orb -m "$machine" -u root "$@"; }
 code_of() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1"; }
-# shellcheck source=install/test/settle.sh
 . "$repo/install/test/settle.sh"
 
 token=$(vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner 'puts ApiToken.issue!("maintenance").first' 2>/dev/null | tail -1)
@@ -25,7 +16,6 @@ token=$(vm docker compose -f /opt/houston/compose.yml exec -T mission-control bi
 houston() { (cd "$(mktemp -d)" && HOUSTON_SERVER="https://admin.$base" HOUSTON_API_TOKEN="$token" "$repo/.houston/houston-mac" "$@"); }
 url="https://$app.$base"
 
-# Seconds until the answer's code is want (up to 5 minutes).
 until_code() {
   local want="$1" start=$SECONDS
   for _ in $(seq 1 300); do [ "$(code_of "$url/up")" = "$want" ] && break; sleep 1; done
@@ -47,8 +37,6 @@ settle 503 "$url/up"
 curl -s --max-time 10 "$url/" | grep -q "is down for maintenance" && ok "the page stays up with the app's containers stopped" || bad "the app's containers stopped: no page"
 vm sh -c "docker ps -aq --filter label=service=$app | xargs -r docker start" >/dev/null
 
-# A project's own page (x-houston.maintenance, stored as sync stores it),
-# through the same route: placeholders filled, the message escaped.
 vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner \
   "Project.find_by!(name: '$app').update!(maintenance_page: '<html><body><h1>{{project}}: our own page</h1><p>{{message}}</p></body></html>')" >/dev/null 2>&1
 body=$(curl -s --max-time 10 "$url/")

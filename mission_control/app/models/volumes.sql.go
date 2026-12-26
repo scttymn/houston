@@ -20,7 +20,6 @@ type EnsureProjectVolumeParams struct {
 	Name      string
 }
 
-// The unique (project, name) settles two syncs at once.
 func (q *Queries) EnsureProjectVolume(ctx context.Context, arg EnsureProjectVolumeParams) error {
 	_, err := q.db.ExecContext(ctx, ensureProjectVolume, arg.ProjectID, arg.Name)
 	return err
@@ -30,7 +29,6 @@ const liveStorageLocations = `-- name: LiveStorageLocations :many
 SELECT id, name, kind, settings, credentials, restic_password, is_default, acknowledged_at, verified_at, pruned_at, prune_error, created_at, updated_at FROM storage_locations WHERE kind IN ('nfs', 'local') ORDER BY id
 `
 
-// The locations that hold live volumes: an NFS export, a folder.
 func (q *Queries) LiveStorageLocations(ctx context.Context) ([]StorageLocation, error) {
 	rows, err := q.db.QueryContext(ctx, liveStorageLocations)
 	if err != nil {

@@ -14,23 +14,14 @@ import (
 	"github.com/scttymn/houston/internal/mission"
 )
 
-// CopyArgs is the copy clean-up's: the copy whose new project goes.
 type CopyArgs struct {
 	ID int64 `json:"id"`
 }
 
-// Placeholder is the host a copy's deploy leaves its service on until the
-// handover, so it's never kamal-proxy's catch-all.
 func Placeholder(name string) string { return name + ".houston-copy.invalid" }
 
-// RepoReader reads a project's repo at its branch: the head's commit and
-// what was read, or the problems (a gitremote.Git's Read).
 type RepoReader func(ctx context.Context, p Project) (sha string, in *mission.Inspection, problems string)
 
-// RequestCopy copies from to the new name its latest deploy proposes (it
-// held because compose.yml names another project): the new project, from
-// the same repo and compose file, with the secrets it references and where
-// its volumes live, and its first deploy, a copy, queued.
 func RequestCopy(ctx context.Context, d *db.DB, read RepoReader, from Project, confirm, by string, now time.Time) (ProjectCopy, error) {
 	refuse := func(format string, args ...any) (ProjectCopy, error) {
 		return ProjectCopy{}, Refused{fmt.Sprintf(format, args...)}
@@ -184,10 +175,6 @@ func slicesHasVolume(vols []Volume, name string) bool {
 	return false
 }
 
-// SettleCopy brings a copy's deploy's copy along, in q's transaction: running once
-// claimed; GO; or NO-GO, when the new project goes again (it's the
-// caller's to queue that clean-up: cleanUp) unless it already took hosts
-// over (then it's serving them, and stays).
 func SettleCopy(ctx context.Context, q *Queries, d Deploy, now time.Time) (cleanUp int64, err error) {
 	if d.Kind != "copy" {
 		return 0, nil
@@ -213,7 +200,6 @@ func SettleCopy(ctx context.Context, q *Queries, d Deploy, now time.Time) (clean
 			return 0, q.SettleCopy(ctx, SettleCopyParams{Status: "no_go", Error: fmt.Sprintf("%s; it serves the hosts it took, so %s is kept", why, c.ToName),
 				Log: c.Log, Now: now, ID: c.ID})
 		}
-		// The new project goes, and its deploys with it: the log stays here.
 		log, err := q.DeployLog(ctx, d.ID)
 		if err != nil {
 			return 0, err
@@ -223,8 +209,6 @@ func SettleCopy(ctx context.Context, q *Queries, d Deploy, now time.Time) (clean
 	return 0, nil
 }
 
-// CancelCopy ends a copy that hasn't taken hosts over: its deploy NO-GO
-// (and so the copy, and its new project goes).
 func CancelCopy(ctx context.Context, tx *db.Tx, c ProjectCopy, by string, now time.Time) (cleanUp int64, err error) {
 	q := New(tx)
 	if c.Status != "queued" && c.Status != "running" {
@@ -243,9 +227,6 @@ func CancelCopy(ctx context.Context, tx *db.Tx, c ProjectCopy, by string, now ti
 	return SettleCopy(ctx, q, d, now)
 }
 
-// WebhookTarget is the project a webhook at hooks.<base>/<name> rings: the
-// one of that name, else the copy of a deleted one, so the git host's
-// webhook keeps working after the old project is gone.
 func WebhookTarget(ctx context.Context, q *Queries, name string) (Project, error) {
 	p, err := q.ProjectByName(ctx, name)
 	if !errors.Is(err, sql.ErrNoRows) {

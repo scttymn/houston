@@ -1,7 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
 
-// The phone menu (the design's MobileMenu): a full-screen panel over the
-// page, opened by the top bar's menu button and closed by its × or Escape.
 export default class extends Controller {
   static targets = [ "button", "panel", "close" ]
 

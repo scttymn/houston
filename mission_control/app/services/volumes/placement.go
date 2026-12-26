@@ -1,8 +1,3 @@
-// Package volumes makes a project's named volumes where they were chosen
-// to live, at sync, before Kamal mounts them: a plain Docker volume on
-// local disk, or one with driver options pointing into its storage
-// location (a directory per project and volume). A volume that exists
-// already is checked, never moved.
 package volumes
 
 import (
@@ -19,20 +14,14 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// Placement makes volumes with Docker.
 type Placement struct {
 	DB     *db.DB
 	Docker dockercmd.Runner
-	// Tools is the image whose mkdir makes a volume's directory in its
-	// location (HOUSTON_TOOLS_IMAGE: Mission Control's own).
-	Tools string
+	Tools  string
 }
 
-// option is one of docker volume create's --opt, in order.
 type option struct{ key, value string }
 
-// Place makes p's volumes of one generation: its own (a restore makes the
-// next one's, from its own commit's list).
 func (pl Placement) Place(ctx context.Context, p models.Project, generation int64, vols []models.Volume) error {
 	g := models.Generation{Project: p.Name, Number: generation}
 	q := models.New(pl.DB.Write)
@@ -57,7 +46,7 @@ func (pl Placement) Place(ctx context.Context, p models.Project, generation int6
 		code, out := pl.run(ctx, "volume", "inspect", "--format", "{{json .Options}}", name)
 		if code == 0 {
 			var have map[string]string
-			json.Unmarshal([]byte(out), &have) // null: none
+			json.Unmarshal([]byte(out), &have)
 			if have["type"] != value(want, "type") || have["device"] != value(want, "device") {
 				where, err := pl.describe(ctx, have)
 				if err != nil {
@@ -90,8 +79,6 @@ func (pl Placement) Place(ctx context.Context, p models.Project, generation int6
 	return nil
 }
 
-// options are docker volume create's for where a volume lives: none for
-// local disk.
 func options(l *models.StorageLocation, directory string) []option {
 	switch {
 	case l == nil:
@@ -121,8 +108,6 @@ func whereWords(l *models.StorageLocation) string {
 	return l.Name
 }
 
-// describe is where a volume with these options lives, in words: local
-// disk, a location's name, or its device.
 func (pl Placement) describe(ctx context.Context, have map[string]string) (string, error) {
 	device := have["device"]
 	if device == "" {
@@ -144,15 +129,11 @@ func (pl Placement) describe(ctx context.Context, have map[string]string) (strin
 	return device, nil
 }
 
-// volumeName is an NFS location's own Docker volume.
 func volumeName(l models.StorageLocation) string { return "houston-storage-" + l.Name }
 
-// makeDirectory makes the volume's directory in its location: it must
-// exist before a volume can point into it.
 func (pl Placement) makeDirectory(ctx context.Context, l models.StorageLocation, g models.Generation, volume string) error {
 	root := l.Settings.V["path"]
 	if l.Kind == "nfs" {
-		// docker run -v with a missing named volume would make an empty local one.
 		root = volumeName(l)
 		if code, _ := pl.run(ctx, "volume", "inspect", root); code != 0 {
 			s := l.Settings.V
@@ -169,7 +150,6 @@ func (pl Placement) makeDirectory(ctx context.Context, l models.StorageLocation,
 	return nil
 }
 
-// run is docker args' exit code and output (stdout and stderr together).
 func (pl Placement) run(ctx context.Context, args ...string) (int, string) {
 	r := pl.Docker.Run(ctx, args, dockercmd.Opts{Timeout: 2 * time.Minute})
 	if r.OK {

@@ -1,7 +1,3 @@
-// Package storage adds a backup location:
-// the form's fields checked, the location saved with a new restic password
-// (before restic init, so a retry after a crash reuses it and can open what
-// it made), and restic made to write there.
 package storage
 
 import (
@@ -23,7 +19,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// Kinds are the kinds of location.
 var Kinds = []string{"nfs", "local", "s3", "b2"}
 
 var (
@@ -36,8 +31,6 @@ var (
 	control  = regexp.MustCompile(`[\x00-\x1f]`)
 )
 
-// absolute is an absolute path with no .. part and no control character
-// (so no second line a check wouldn't see).
 func absolute(p string) bool {
 	if !strings.HasPrefix(p, "/") || control.MatchString(p) {
 		return false
@@ -50,7 +43,6 @@ func absolute(p string) bool {
 	return true
 }
 
-// Setup is the form's.
 type Setup struct {
 	Kind, Name                                          string
 	NFSServer, NFSExport, LocalPath                     string
@@ -58,18 +50,14 @@ type Setup struct {
 	B2Bucket, B2KeyID, B2ApplicationKey                 string
 }
 
-// Problem is a field's, as the form shows it: "Name must be…".
 type Problem struct{ Field, Message string }
 
-// labels are the fields' names as the form says them.
 var labels = map[string]string{"kind": "Kind", "name": "Name", "nfs_server": "Nfs server", "nfs_export": "Nfs export", "local_path": "Local path",
 	"s3_endpoint": "S3 endpoint", "s3_bucket": "S3 bucket", "s3_access_key_id": "S3 access key", "s3_secret_access_key": "S3 secret access key",
 	"b2_bucket": "B2 bucket", "b2_key_id": "B2 key", "b2_application_key": "B2 application key"}
 
-// Label is a field's name in the form's words.
 func Label(field string) string { return labels[field] }
 
-// Problems are what's wrong with the form, field by field, in its order.
 func (s Setup) Problems() []Problem {
 	var out []Problem
 	add := func(field, message string) { out = append(out, Problem{field, message}) }
@@ -151,10 +139,8 @@ func (s Setup) credentials() string {
 	return string(b)
 }
 
-// base58 is Bitcoin's alphabet: no 0, O, I or l.
 const base58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
-// Password is a new restic password: 40 base58 characters.
 func Password() string {
 	b := make([]byte, 40)
 	for i := range b {
@@ -164,21 +150,14 @@ func Password() string {
 	return string(b)
 }
 
-// Saved is how saving went: the location (with Problems or a Failed check,
-// nothing more happened).
 type Saved struct {
 	Location models.StorageLocation
 	Problems []Problem
-	Failed   string // what restic or Docker said, as a check that failed
+	Failed   string
 }
 
-// OK is a location ready to confirm.
 func (s Saved) OK() bool { return len(s.Problems) == 0 && s.Failed == "" }
 
-// Save checks the form, saves the location (reusing one of the name not
-// yet confirmed, and its password), makes an NFS share's volume, and has
-// restic write a repository there (or open the one there with its
-// password).
 func (s Setup) Save(ctx context.Context, d *db.DB, docker dockercmd.Runner, now time.Time) (Saved, error) {
 	if problems := s.Problems(); problems != nil {
 		return Saved{Problems: problems}, nil
@@ -224,9 +203,6 @@ func (s Setup) Save(ctx context.Context, d *db.DB, docker dockercmd.Runner, now 
 	return out, err
 }
 
-// EnsureVolume makes an NFS share's Docker volume, houston-storage-<name>,
-// unless it's there: restic and live volumes mount it. Other kinds need
-// none.
 func EnsureVolume(ctx context.Context, docker dockercmd.Runner, l models.StorageLocation) dockercmd.Result {
 	if l.Kind != "nfs" {
 		return dockercmd.Result{OK: true}

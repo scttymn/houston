@@ -8,8 +8,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// defaultXHouston is the x-houston block `houston init` writes: health, and
-// every other key as a commented example of what can be set.
 const defaultXHouston = `x-houston:
   health: /
   # app_port: 8080                # production's port, when the production image listens elsewhere
@@ -23,11 +21,8 @@ const defaultXHouston = `x-houston:
   # backups: { schedule: "daily 03:00", keep: { auto: 14, deploy: 10 } }
 `
 
-// appPortLine is the app_port init adds when Houston can't tell the port
-// from `expose` or `ports` (none, or several); indented by the caller.
 const appPortLine = "app_port: 8080                # the port your app listens on; change it"
 
-// defaultCompose is the compose.yml `houston init` writes where there's none.
 func defaultCompose(name string) string {
 	return fmt.Sprintf(`name: %s
 
@@ -41,16 +36,10 @@ services:
 `, name, name) + defaultXHouston
 }
 
-// upsertXHouston adds what Houston requires to an existing compose file: a
-// missing x-houston block (appended), or the keys a present block lacks
-// (health; app_port when the one built service has no single `ports`
-// entry), as lines right after `x-houston:` at the block's indentation, so
-// comments and formatting stay. A block written on one line can't take
-// lines: it's an error naming what to add.
 func upsertXHouston(src string) (content string, added []string, appended bool, err error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(src), &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return src, nil, false, nil // project.Parse says what's wrong with it
+		return src, nil, false, nil
 	}
 	top := doc.Content[0]
 	needPort := appNeedsPort(top)
@@ -93,8 +82,7 @@ func upsertXHouston(src string) (content string, added []string, appended bool, 
 	case value.Kind == yaml.MappingNode && len(value.Content) > 0:
 		indent = strings.Repeat(" ", value.Content[0].Column-1)
 	case value.Kind == yaml.ScalarNode && value.Tag == "!!null" && value.Value == "":
-		// an empty `x-houston:` takes the lines at the default indentation
-	default: // ~, null, a string, a list
+	default:
 		return src, nil, false, errors.New("x-houston must be a mapping of keys (health:, domains:, …)")
 	}
 	cr := ""
@@ -103,7 +91,7 @@ func upsertXHouston(src string) (content string, added []string, appended bool, 
 	}
 
 	all := strings.Split(src, "\n")
-	at := key.Line // the line after `x-houston:` (Line is 1-based)
+	at := key.Line
 	insert := make([]string, len(lines))
 	for i, l := range lines {
 		insert[i] = indent + l + cr
@@ -112,9 +100,6 @@ func upsertXHouston(src string) (content string, added []string, appended bool, 
 	return strings.Join(all, "\n"), added, false, nil
 }
 
-// appNeedsPort reports whether the one service with build: has no single
-// `expose` or `ports` entry. With no built service, or several, it's false:
-// Parse says which is the problem.
 func appNeedsPort(top *yaml.Node) bool {
 	_, services := entry(top, "services")
 	if services == nil || services.Kind != yaml.MappingNode {
@@ -136,7 +121,6 @@ func appNeedsPort(top *yaml.Node) bool {
 	return !one("expose") && !one("ports")
 }
 
-// entry is a mapping's key and value nodes for name, or nils.
 func entry(m *yaml.Node, name string) (key, value *yaml.Node) {
 	if m == nil || m.Kind != yaml.MappingNode {
 		return nil, nil

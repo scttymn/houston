@@ -13,12 +13,8 @@ import (
 	"github.com/scttymn/gantry/db"
 )
 
-// uncarriable are what Kamal's docker env files can't carry unchanged: a
-// backslash, a tab, a line break or any other control character.
 var uncarriable = regexp.MustCompile(`[\\\x00-\x1f\x7f]`)
 
-// ValidSecret checks a value for key, in words: it's
-// refused where the admin can still do something about it.
 func ValidSecret(key, value string) error {
 	var problems []string
 	if strings.TrimSpace(value) == "" {
@@ -33,17 +29,12 @@ func ValidSecret(key, value string) error {
 	return nil
 }
 
-// GeneratedSecret is a value nobody needs to know: 64 random bytes, URL-safe
-// base64 (86 characters). Frameworks' keys want at least 64 bytes; any
-// password takes it too.
 func GeneratedSecret() string {
 	b := make([]byte, 64)
 	rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// RequestManualBackup queues a backup now, to p's backup location; one
-// already queued is returned as it is (a double click).
 func RequestManualBackup(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], p Project, now time.Time) (BackupRun, error) {
 	q := New(tx)
 	if err := refuseWhileDeleting(ctx, q, p); err != nil {

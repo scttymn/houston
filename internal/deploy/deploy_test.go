@@ -55,37 +55,31 @@ x-houston:
 `
 )
 
-// fakeDocker records docker calls; exit decides each one's exit code.
 type fakeDocker struct {
-	mu       sync.Mutex
-	calls    []dockerCall
-	outputs  [][]string
-	labels   map[string]string // container → its houston.config label
-	proxy    string            // kamal-proxy list (see proxyList)
-	proxyErr bool              // kamal-proxy can't be asked
-	mounts   map[string]string // container → the volumes it mounts
-	held     map[string]string // docker ps -aq --filter volume=: containers holding it
-	up       map[string]bool   // which of those run
-	names    map[string]string // container ID → its name
-	webs     string            // docker ps -q: a generation's web containers
-	onOutput func(args []string)
-	volumes  []string // docker volume ls
-	exit     func(what string) int
-	onStream func(what string, args []string)
-	// block, when it says so, holds a call until its context ends.
-	block func(what string) bool
-	// hold keeps a call running this long (without watching the context).
-	hold func(what string) time.Duration
-	// emit is extra output a call writes.
-	emit func(what string) string
-	// cores is what docker info says the server has ("" for 8); infoErr
-	// and updateErr make docker info and docker update fail.
+	mu                 sync.Mutex
+	calls              []dockerCall
+	outputs            [][]string
+	labels             map[string]string
+	proxy              string
+	proxyErr           bool
+	mounts             map[string]string
+	held               map[string]string
+	up                 map[string]bool
+	names              map[string]string
+	webs               string
+	onOutput           func(args []string)
+	volumes            []string
+	exit               func(what string) int
+	onStream           func(what string, args []string)
+	block              func(what string) bool
+	hold               func(what string) time.Duration
+	emit               func(what string) string
 	cores              string
 	infoErr, updateErr bool
 }
 
 type dockerCall struct {
-	what string // build, push, kamal <args>, release, post_deploy
+	what string
 	args []string
 	env  []string
 }
@@ -100,23 +94,23 @@ func (f *fakeDocker) Output(args ...string) ([]byte, error) {
 		switch {
 		case strings.Contains(args[2], ".Mounts"):
 			return []byte(f.mounts[id] + "\n"), nil
-		case strings.Contains(args[2], ".Name"): // label|/name
+		case strings.Contains(args[2], ".Name"):
 			return []byte(f.labels[id] + "|/" + f.names[id] + "\n"), nil
 		}
 		return []byte(f.labels[id] + "\n"), nil
-	case "exec": // kamal-proxy list
+	case "exec":
 		if f.proxyErr {
 			return nil, errors.New("exit status 1")
 		}
 		return []byte(f.proxy), nil
 	case "rm":
-		for vol, ids := range f.held { // gone from whatever it held
+		for vol, ids := range f.held {
 			f.held[vol] = strings.Join(slices.DeleteFunc(strings.Fields(ids), func(id string) bool { return slices.Contains(args, id) }), "\n")
 		}
 		return nil, nil
 	case "run":
 		return nil, nil
-	case "info": // docker info --format {{.NCPU}}
+	case "info":
 		if f.infoErr {
 			return nil, errors.New("exit status 1")
 		}
@@ -140,10 +134,9 @@ func (f *fakeDocker) Output(args ...string) ([]byte, error) {
 		}
 		return nil, nil
 	case "ps":
-		if args[1] == "-q" { // a generation's web containers
+		if args[1] == "-q" {
 			return []byte(f.webs), nil
 		}
-		// docker ps -aq --filter volume=<v> [--filter status=exited …]
 		held := strings.Fields(f.held[strings.TrimPrefix(args[3], "volume=")])
 		if slices.Contains(args, "status=exited") {
 			held = slices.DeleteFunc(held, func(id string) bool { return f.up[id] })
@@ -153,8 +146,6 @@ func (f *fakeDocker) Output(args ...string) ([]byte, error) {
 	return nil, errors.New("unexpected docker " + strings.Join(args, " "))
 }
 
-// proxyList is kamal-proxy list routing service to target, colored as the
-// real one is even without a terminal.
 func proxyList(service, target string) string {
 	c := func(s string) string { return "\x1b[m" + s + "\x1b[0m    " }
 	header := "\x1b[3;94mService\x1b[0m    \x1b[3;94mHost\x1b[0m    \x1b[3;94mPath\x1b[0m    \x1b[3;94mTarget\x1b[0m    \x1b[3;94mState\x1b[0m    \x1b[3;94mTLS\x1b[0m\n"
@@ -234,7 +225,6 @@ func describe(args []string) string {
 	return strings.Join(args, " ")
 }
 
-// fakeExec records non-docker commands (houston test, for step 00).
 type fakeExec struct {
 	calls [][]string
 	exit  int
@@ -271,31 +261,27 @@ func (g *fakeGit) Output(dir string, args ...string) (string, error) {
 }
 
 type fakeMission struct {
-	mu    sync.Mutex
-	calls []string
-	// The pre-deploy snapshot: what the POST answers, then each GET in turn
-	// (the last one repeats). Default: nothing deployed yet, skipped.
-	snapshot     mission.Snapshot
-	snapshotErr  error
-	snapshotPoll []mission.Snapshot
-	onSnapshot   func() // called when the snapshot is asked for
-	// A restore's data: what the POST answers, then each GET in turn.
+	mu              sync.Mutex
+	calls           []string
+	snapshot        mission.Snapshot
+	snapshotErr     error
+	snapshotPoll    []mission.Snapshot
+	onSnapshot      func()
 	restoreData     mission.Snapshot
 	restoreDataErr  error
 	restoreDataPoll []mission.Snapshot
-	// A copy's data and handover (docs/plans/copy-project.md).
-	copyData     mission.Snapshot
-	copyDataPoll []mission.Snapshot
-	handoverErr  error
-	generation   int // what sync reports
-	syncs        []mission.SyncRequest
-	syncErr      error
-	secrets      map[string]string
-	startErr     error
-	deploy       mission.Deploy
-	reports      []mission.Progress
-	reportErr    func(p mission.Progress) error
-	domains      map[string]mission.DomainState
+	copyData        mission.Snapshot
+	copyDataPoll    []mission.Snapshot
+	handoverErr     error
+	generation      int
+	syncs           []mission.SyncRequest
+	syncErr         error
+	secrets         map[string]string
+	startErr        error
+	deploy          mission.Deploy
+	reports         []mission.Progress
+	reportErr       func(p mission.Progress) error
+	domains         map[string]mission.DomainState
 }
 
 func (m *fakeMission) Sync(ctx context.Context, req mission.SyncRequest) (mission.SyncResult, error) {
@@ -439,25 +425,23 @@ func (m *fakeMission) log() string {
 }
 
 type harness struct {
-	dir     string
-	docker  *fakeDocker
-	git     *fakeGit
-	mission *fakeMission
-	stdout  bytes.Buffer
-	stderr  bytes.Buffer
-	ref     string
-	timing  Options // Timeout, HeartbeatEvery, FenceAfter; zero means the defaults
-	exec    *fakeExec
-	claimed *mission.Deploy
-	tests   bool
-	fresh   bool   // houston rebuild on the server: Options.Fresh
-	project string // the claimed job's project, as a runner passes it
-	// snapshotEvery: how often the pre-deploy snapshot is polled.
+	dir           string
+	docker        *fakeDocker
+	git           *fakeGit
+	mission       *fakeMission
+	stdout        bytes.Buffer
+	stderr        bytes.Buffer
+	ref           string
+	timing        Options
+	exec          *fakeExec
+	claimed       *mission.Deploy
+	tests         bool
+	fresh         bool
+	project       string
 	snapshotEvery time.Duration
-	http          *http.Client // the warm-up's; nil: no warm-up
+	http          *http.Client
 }
 
-// reported: some progress report named step.
 func (h *harness) reported(step string) bool {
 	for _, r := range h.mission.reports {
 		if r.Step == step {
@@ -467,7 +451,6 @@ func (h *harness) reported(step string) bool {
 	return false
 }
 
-// finishedWith: the deploy was finished with status and error.
 func (h *harness) finishedWith(status, err string) bool {
 	for _, r := range h.mission.reports {
 		if r.Status == status {
@@ -477,7 +460,6 @@ func (h *harness) finishedWith(status, err string) bool {
 	return false
 }
 
-// indexOf is the first call in whats that starts with prefix, or -1.
 func indexOf(whats []string, prefix string) int {
 	for i, w := range whats {
 		if strings.HasPrefix(w, prefix) {
@@ -496,7 +478,6 @@ func newHarness(t *testing.T, compose string) *harness {
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The accessories' running labels match deploy.yml unless a test says not.
 	p, err := project.Load(filepath.Join(dir, "compose.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -588,8 +569,6 @@ func TestDeployHappyPath(t *testing.T) {
 	if _, err := os.Stat(envFile); !os.IsNotExist(err) {
 		t.Errorf("release env file left behind: %v", err)
 	}
-	// Outside the checkout (security fixes, L5): a crash can't leave the
-	// app's secrets in the repo's working tree.
 	if real, _ := filepath.EvalSymlinks(h.dir); strings.HasPrefix(envFile, h.dir) || strings.HasPrefix(envFile, real) {
 		t.Errorf("release env file is in the checkout: %s", envFile)
 	}
@@ -617,8 +596,6 @@ func TestDeployHappyPath(t *testing.T) {
 	}
 }
 
-// A runner deploys the project it claimed: a compose.yml naming another
-// project stops before anything is synced (security fixes, batch 1).
 func TestDeployRefusesAComposeForAnotherProject(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	h.claimed = &mission.Deploy{ID: 9, Number: 4, Token: "t"}
@@ -629,14 +606,11 @@ func TestDeployRefusesAComposeForAnotherProject(t *testing.T) {
 	if slices.Contains(h.mission.calls, "sync") || len(h.docker.whats()) > 0 {
 		t.Errorf("synced or built anyway: %v %v", h.mission.calls, h.docker.whats())
 	}
-	// Since docs/plans/copy-project.md it holds, offering a copy, instead of NO-GO.
 	if f := h.mission.final(); f.Status != "hold" || !strings.Contains(f.Error, `names "shop"`) || !strings.Contains(f.Error, "equip") {
 		t.Errorf("final = %+v", f)
 	}
 }
 
-// A claimed deploy's sync carries the claim, so Mission Control can check
-// the compose.yml is that deploy's project.
 func TestClaimedDeploySyncCarriesTheClaim(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	h.claimed = &mission.Deploy{ID: 9, Number: 4, Token: "t"}
@@ -647,7 +621,6 @@ func TestClaimedDeploySyncCarriesTheClaim(t *testing.T) {
 	}
 }
 
-// A context symlinked out of the checkout builds nothing.
 func TestDeployRefusesABuildOutsideTheCheckout(t *testing.T) {
 	h := newHarness(t, strings.Replace(shopCompose, "build: { context: ., target: dev }", "build: { context: ctx, target: dev }", 1))
 	if err := os.Symlink(t.TempDir(), filepath.Join(h.dir, "ctx")); err != nil {
@@ -804,7 +777,6 @@ func TestDeploySecretsTravelAsEnvironmentOnly(t *testing.T) {
 		t.Errorf("the release hook gets the raw value, not the carrier:\n%s", releaseEnv)
 	}
 
-	// A value Kamal can't carry stops the deploy before anything is built.
 	h = newHarness(t, shopCompose)
 	h.mission.secrets["SECRET_KEY_BASE"] = `back\slash`
 	if code := h.run(); code != 1 {
@@ -892,7 +864,6 @@ func TestDeployNeedsTheRunnerToken(t *testing.T) {
 
 func TestDeployStopsWhenTakenOver(t *testing.T) {
 	h := newHarness(t, shopCompose)
-	// The deadline only bounds the test if the takeover goes unnoticed.
 	h.timing = Options{HeartbeatEvery: 5 * time.Millisecond, Timeout: 2 * time.Second}
 	building := make(chan struct{})
 	h.docker.onStream = func(what string, args []string) {
@@ -1077,8 +1048,6 @@ func TestDeployRebootsAChangedAccessory(t *testing.T) {
 	}
 }
 
-// .houston/ ignores itself, as it does for houston dev; otherwise the first
-// deploy's files would make the checkout dirty and refuse the next deploy.
 func TestDeployKeepsItsFilesOutOfGit(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	if code := h.run(); code != 0 {
@@ -1135,8 +1104,6 @@ func TestDeployContinuesAClaimedDeploy(t *testing.T) {
 	}
 }
 
-// A rebuild (docs/plans/rebuild.md) builds without Docker's layer cache: its
-// tests (houston test --no-cache) and its image (--no-cache).
 func TestFreshBuild(t *testing.T) {
 	withTests := strings.Replace(shopCompose, "  hooks:\n", "  commands: { test: bin/rails test }\n  hooks:\n", 1)
 	claimed := mission.Deploy{ID: 21, Number: 6, Token: "claimed", Fresh: true}
@@ -1152,7 +1119,6 @@ func TestFreshBuild(t *testing.T) {
 		t.Errorf("build = %v", got)
 	}
 
-	// houston rebuild on the server: Options.Fresh, nothing claimed.
 	h = newHarness(t, shopCompose)
 	h.fresh = true
 	if code := h.run(); code != 0 {
@@ -1223,8 +1189,6 @@ func TestDeployLogsDomainStates(t *testing.T) {
 	}
 }
 
-// The pre-deploy snapshot runs after the image is pushed and before the
-// accessories: after the long build, before anything touches the data.
 func TestDeploySnapshot(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	h.snapshotEvery = time.Millisecond
@@ -1247,7 +1211,6 @@ func TestDeploySnapshot(t *testing.T) {
 		t.Error("no Snapshot step reported")
 	}
 
-	// A first deploy: nothing deployed yet, skipped, and the deploy goes on.
 	h = newHarness(t, shopCompose)
 	if code := h.run(); code != 0 || !strings.Contains(h.stdout.String(), "no snapshot: nothing deployed yet") {
 		t.Errorf("skipped: exit %d\n%s", code, h.stdout.String())
@@ -1277,7 +1240,6 @@ func TestDeploySnapshotStops(t *testing.T) {
 		t.Errorf("refused: exit %d, reports %+v", code, h.mission.reports)
 	}
 
-	// The deploy's deadline passes while it waits.
 	h = newHarness(t, shopCompose)
 	h.snapshotEvery = time.Millisecond
 	h.timing.Timeout = 300 * time.Millisecond
@@ -1288,8 +1250,6 @@ func TestDeploySnapshotStops(t *testing.T) {
 	}
 }
 
-// Generation 2 (a restore's): Kamal's config, the release hook's volumes and
-// the changed-accessory check all use generation 2's names.
 func TestDeployGeneration2(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	h.mission.generation = 2
@@ -1330,8 +1290,6 @@ func TestDeployGeneration2(t *testing.T) {
 	}
 }
 
-// A committed .houston symlink, or a generated file committed as a symlink,
-// can't make a deploy write outside the checkout (security fixes, L9).
 func TestDeployWritesNothingThroughSymlinks(t *testing.T) {
 	outside := t.TempDir()
 	target := filepath.Join(outside, "authorized_keys")
@@ -1355,11 +1313,6 @@ func TestDeployWritesNothingThroughSymlinks(t *testing.T) {
 	}
 }
 
-// Kamal runs hooks from .kamal/hooks in its working directory, and reads
-// .kamal/secrets-common: a repo that commits .houston/kamal must not get
-// either in front of Kamal, which runs with the Docker socket, houston's
-// SSH key and every secret (security fixes, review). Kamal sees only what
-// Houston generated.
 func TestKamalSeesOnlyWhatHoustonGenerated(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	kdir := filepath.Join(h.dir, ".houston", "kamal")
@@ -1387,9 +1340,6 @@ func TestKamalSeesOnlyWhatHoustonGenerated(t *testing.T) {
 	}
 }
 
-// docs/plans/copy-project.md, Batch 2: a claimed deploy whose compose.yml
-// names another project is a proposal, not a failure: HOLD, with the name it
-// found, and nothing synced or built.
 func TestClaimedDeployNamingAnotherProjectHolds(t *testing.T) {
 	h := newHarness(t, shopCompose)
 	h.claimed = &mission.Deploy{ID: 9, Number: 4, Token: "t"}
@@ -1410,10 +1360,6 @@ func TestClaimedDeployNamingAnotherProjectHolds(t *testing.T) {
 	}
 }
 
-// A copy's deploy (docs/plans/copy-project.md, Batch 4): a first deploy of
-// the new project that copies the old one's data once its accessories are
-// up, leaves the shared hosts for the handover, and asks for the handover
-// once its app passes the health check.
 func copyHarness(t *testing.T) *harness {
 	h := newHarness(t, shopCompose)
 	h.claimed = &mission.Deploy{ID: 9, Number: 1, Token: "t", Kind: "copy", Generation: 1,
@@ -1483,7 +1429,6 @@ func TestCopyDeployFailures(t *testing.T) {
 	}
 }
 
-// steps is every step reported, in order.
 func (m *fakeMission) steps() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1496,8 +1441,6 @@ func (m *fakeMission) steps() []string {
 	return steps
 }
 
-// Once the new version serves, the deploy fetches its hosts' pages and
-// files (docs/plans/warm-up.md), then says GO; without a client it doesn't.
 func TestDeployWarmsUp(t *testing.T) {
 	withDomain := strings.Replace(shopCompose, "  health: /up\n", "  health: /up\n  domains: [shop.example]\n", 1)
 	s := &sites{hosts: map[string]http.Handler{
@@ -1533,7 +1476,6 @@ func TestDeployWarmsUp(t *testing.T) {
 	}
 }
 
-// updates are the docker update calls a deploy made.
 func (f *fakeDocker) updates() [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1546,10 +1488,6 @@ func (f *fakeDocker) updates() [][]string {
 	return u
 }
 
-// A deploy that's done gives kamal-proxy a quarter of the server's cores, at
-// least one: Kamal starts the proxy with none, and overloaded it spins on
-// what it can't pass (2 of 8 cores, the tunnel pinned at its own cap:
-// docs/plans/tunnel-cpus.md), taking the machine from every other app.
 func TestDeployCapsKamalProxy(t *testing.T) {
 	for cores, want := range map[string]string{"8": "2", "2": "1", "1": "1", "48": "12"} {
 		h := newHarness(t, shopCompose)
@@ -1563,9 +1501,6 @@ func TestDeployCapsKamalProxy(t *testing.T) {
 	}
 }
 
-// The proxy's cap is the deploy's last care, not its condition: when Docker
-// can't say the cores, or can't set the cap, the deploy is still GO, and
-// says so.
 func TestDeployCapsKamalProxyBestEffort(t *testing.T) {
 	for name, set := range map[string]func(*fakeDocker){
 		"no cores":  func(f *fakeDocker) { f.infoErr = true },

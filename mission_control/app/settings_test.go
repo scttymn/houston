@@ -19,7 +19,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/release"
 )
 
-// settingsFor is the admin on Settings, with Houston set up on svnmns.com.
 func settingsFor(t *testing.T) (*app.App, *browser, *dockercmdtest.Fake) {
 	t.Helper()
 	a, b := signedIn(t)
@@ -94,7 +93,6 @@ func TestSettingsTimeZoneAndTokens(t *testing.T) {
 	}
 }
 
-// Cloudflare: its panel asked after the page, a new token checked, repair.
 func TestSettingsCloudflare(t *testing.T) {
 	a, b, _ := settingsFor(t)
 	fake := cloudflaretest.New(t)
@@ -109,7 +107,6 @@ func TestSettingsCloudflare(t *testing.T) {
 	page := b.do("GET", "/settings", nil).Body.String()
 	contains(t, page, `<turbo-frame id="cloudflare-live" src="/settings/cloudflare" loading="lazy">`, "Check and replace")
 
-	// With the old token Cloudflare says no: what it said.
 	contains(t, b.do("GET", "/settings/cloudflare", nil).Body.String(), `Cloudflare didn&#39;t answer everything: tunnel: Invalid API Token`)
 	w := b.do("POST", "/settings/cloudflare/token", url.Values{"_method": {"patch"}, "api_token": {"wrong"}})
 	if w.Code != 422 || !strings.Contains(w.Body.String(), `The token isn&#39;t valid (Cloudflare: Invalid API Token)`) || !strings.Contains(w.Body.String(), "The old token is still in use.") {
@@ -119,14 +116,13 @@ func TestSettingsCloudflare(t *testing.T) {
 	contains(t, b.do("GET", "/settings", nil).Body.String(), `<span class="mono facts-strip__label">TUNNEL</span> <span><span class="status__nogo">NO-GO</span>`)
 	w = b.do("POST", "/settings/cloudflare/token", url.Values{"_method": {"patch"}, "api_token": {"cf-token"}})
 	contains(t, b.do("GET", strings.Split(location(w), "#")[0], nil).Body.String(), "Cloudflare token replaced: it passed every check.",
-		`<span class="status__go">GO</span> <span class="mono muted">· 1 CONN</span>`) // asked again with the new token
+		`<span class="status__go">GO</span> <span class="mono muted">· 1 CONN</span>`)
 
 	page = b.do("GET", "/settings/cloudflare", nil).Body.String()
 	contains(t, page, `<turbo-frame id="cloudflare-live">`, `<span class="mono">houston-svnmns</span> <span class="mono state state--go">healthy</span>`,
 		`<td class="mono" data-label="Data center">MCI01</td>`, `<td data-label="Connected">about 1 hour ago</td>`,
 		`ROUTES · WHERE THE TUNNEL SENDS EACH NAME · DRIFT: REPAIR PUTS THEM BACK`, `<span class="mono state state--nogo">MISSING</span>`,
 		`<td class="mono" data-label="Name">admin.svnmns.com</td><td data-label="For">Mission Control</td>`)
-	// Kept: the page shows it at once, without asking again.
 	contains(t, b.do("GET", "/settings", nil).Body.String(), `<turbo-frame id="cloudflare-live"><p class="cf-checked">`)
 
 	page = b.do("POST", "/settings/cloudflare/repair", url.Values{}).Body.String()
@@ -136,7 +132,6 @@ func TestSettingsCloudflare(t *testing.T) {
 	}
 }
 
-// Releases: a check says what it found; an update starts, and has a page.
 func TestSettingsReleases(t *testing.T) {
 	a, b, fake := settingsFor(t)
 	tag := "v0.4.5"
@@ -179,8 +174,6 @@ func TestSettingsReleases(t *testing.T) {
 	}
 }
 
-// Port 3000: what it's bound to, and closing it from the port itself goes
-// on to admin.<base>.
 func TestSettingsPort(t *testing.T) {
 	a, b, fake := settingsFor(t)
 	fake.On(dockercmdtest.OK(`{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"3000"}]}`), "inspect", "--format", "{{json .HostConfig.PortBindings}}")
@@ -192,7 +185,7 @@ func TestSettingsPort(t *testing.T) {
 	if location(w) != "https://admin.svnmns.com/settings#security" {
 		t.Errorf("close = %v", w.Header())
 	}
-	b.tunnel = true // through the tunnel: this page stays
+	b.tunnel = true
 	b.signIn("one@example.com", password)
 	w = b.do("POST", "/settings/port", url.Values{"_method": {"patch"}, "open": {"0"}})
 	if location(w) != "/settings#security" {
@@ -203,8 +196,6 @@ func TestSettingsPort(t *testing.T) {
 	contains(t, b.do("GET", "/settings", nil).Body.String(), "Port 3000 is unchanged: Houston can&#39;t change it from here yet")
 }
 
-// Adding storage: the form, checked; restic writes there; its password
-// shown once, then confirmed; then it can be the default.
 func TestSettingsStorage(t *testing.T) {
 	a, b, fake := settingsFor(t)
 	contains(t, b.do("GET", "/settings/storage/new", nil).Body.String(), `<input type="radio" value="nfs" checked name="storage[kind]"`, "Test and save")

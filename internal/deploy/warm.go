@@ -14,8 +14,6 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Warm-up's limits: files in all, fetched at once, and time in all (a
-// variable, for its test).
 const (
 	warmMaxFiles = 300
 	warmWorkers  = 4
@@ -23,11 +21,6 @@ const (
 
 var warmTimeout = 30 * time.Second
 
-// warmUp fetches each host's home page and every file it asks for from its
-// own site, through the public address, so Cloudflare's cache has them
-// before the first visitor asks (docs/plans/warm-up.md). A host that
-// answers with anything but a page (a redirect) is skipped. Nothing it
-// finds fails the deploy: it logs what it did.
 func warmUp(ctx context.Context, client *http.Client, hosts []string, logf func(format string, args ...any)) {
 	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
 	defer cancel()
@@ -67,8 +60,6 @@ func plural(n int) string {
 	return "s"
 }
 
-// pageFiles are the files a page asks for from its own site, in order,
-// each once.
 func pageFiles(ctx context.Context, client *http.Client, page string) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", page, nil)
 	if err != nil {
@@ -98,7 +89,7 @@ func pageFiles(ctx context.Context, client *http.Client, page string) ([]string,
 		if ref == "" || strings.HasPrefix(ref, "#") {
 			return
 		}
-		u, err := base.Parse(ref) // a data: URL has no host: not this site's
+		u, err := base.Parse(ref)
 		if err != nil || u.Host != base.Host || (u.Scheme != "https" && u.Scheme != "http") {
 			return
 		}
@@ -140,17 +131,12 @@ func pageFiles(ctx context.Context, client *http.Client, page string) ([]string,
 	return files, nil
 }
 
-// noRedirects is client without following redirects: a host that redirects
-// isn't this host's page.
 func noRedirects(client *http.Client) *http.Client {
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &c
 }
 
-// fetchAll fetches files, warmWorkers at a time: cold is how many Cloudflare
-// fetched from here (cf-cache-status other than HIT), failed each that
-// didn't load.
 func fetchAll(ctx context.Context, client *http.Client, files []string) (cold int, failed []string) {
 	var mu sync.Mutex
 	jobs := make(chan string)
@@ -197,6 +183,6 @@ func fetch(ctx context.Context, client *http.Client, file string) (status int, c
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body) // the whole file, so Cloudflare keeps it
+	io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode, resp.Header.Get("Cf-Cache-Status"), nil
 }

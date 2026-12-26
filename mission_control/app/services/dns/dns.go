@@ -1,7 +1,3 @@
-// Package dns points a project's names at the tunnel through Cloudflare:
-// its <name>.<base> when DNS is host by host, its custom domains, and the
-// tunnel's routes. Houston never changes a record it didn't make for that
-// project.
 package dns
 
 import (
@@ -15,22 +11,17 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/cloudflare"
 )
 
-// DNS is Cloudflare, as the installation connected it.
 type DNS struct {
 	Installation models.Installation
-	// API is Cloudflare's address: cloudflare.API, or a test's fake.
-	API string
+	API          string
 }
 
 func (d DNS) client() cloudflare.Client {
 	return cloudflare.Client{Token: d.Installation.CloudflareApiToken.Reveal(), Base: d.API}
 }
 
-// comment is what marks a record as project p's.
 func comment(p models.Project) string { return cloudflare.Managed + " project:" + p.Name }
 
-// PointHost points <name>.<base> at the tunnel, host by host. A record
-// there Houston didn't make is Refused: it's someone else's.
 func (d DNS) PointHost(ctx context.Context, p models.Project) error {
 	records := cloudflare.Records{Client: d.client(), Zone: d.Installation.CloudflareZoneID}
 	name := p.Host(d.Installation.BaseDomain)
@@ -46,9 +37,6 @@ func (d DNS) PointHost(ctx context.Context, p models.Project) error {
 
 var owner = regexp.MustCompile(`^` + regexp.QuoteMeta(cloudflare.Managed) + ` project:(\S+)$`)
 
-// PointDomain points one of p's custom domains at the tunnel, and is where
-// it stands. A domain it can't or mustn't point only gets a state (the app
-// still deploys at <name>.<base>); Cloudflare's errors are one too.
 func (d DNS) PointDomain(ctx context.Context, p models.Project, domain string) models.DomainState {
 	state, err := d.pointDomain(ctx, p, domain)
 	var cf *cloudflare.Error
@@ -99,8 +87,6 @@ func (d DNS) pointDomain(ctx context.Context, p models.Project, domain string) (
 	return models.DomainState{State: "DNS OK"}, nil
 }
 
-// RemoveDomain removes the record of a domain p no longer has, only if
-// it's p's. Its error is for the log: the next sync finds what's left.
 func (d DNS) RemoveDomain(ctx context.Context, p models.Project, domain string) error {
 	zone := &cloudflare.Zone{ID: d.Installation.CloudflareZoneID}
 	if !d.underBase(domain) {
@@ -111,8 +97,6 @@ func (d DNS) RemoveDomain(ctx context.Context, p models.Project, domain string) 
 	}
 	records := cloudflare.Records{Client: d.client(), Zone: zone.ID}
 	existing, err := records.Find(ctx, domain)
-	// Only its own: a record another server's Houston points at its tunnel
-	// stays.
 	if err != nil || existing == nil || existing.Comment != comment(p) || existing.Content != cloudflare.Target(d.Installation.TunnelID) {
 		return err
 	}
@@ -123,23 +107,17 @@ func (d DNS) underBase(domain string) bool {
 	return strings.HasSuffix(domain, "."+d.Installation.BaseDomain)
 }
 
-// Rule is one of the tunnel's ingress rules.
 type Rule struct {
 	Hostname string `json:"hostname,omitempty"`
 	Path     string `json:"path,omitempty"`
 	Service  string `json:"service"`
 }
 
-// Services are where the tunnel sends what it routes.
 type Services struct {
-	MissionControl string // HOUSTON_MISSION_CONTROL_URL
-	Apps           string // HOUSTON_APPS_URL: kamal-proxy
+	MissionControl string
+	Apps           string
 }
 
-// Rules are the tunnel's ingress, from the database: Mission Control
-// answers admin.<base>, hooks.<base>'s webhook paths, and the hostnames of
-// projects in maintenance (Houston's maintenance page); everything else
-// goes to kamal-proxy.
 func Rules(ctx context.Context, q *models.Queries, base string, to Services) ([]Rule, error) {
 	projects, err := q.ProjectsInMaintenance(ctx)
 	if err != nil {
@@ -162,8 +140,6 @@ func Rules(ctx context.Context, q *models.Queries, base string, to Services) ([]
 	return append(rules, Rule{Service: to.Apps}), nil
 }
 
-// PushRoutes replaces the tunnel's configuration with the rules as the
-// database has them now.
 func (d DNS) PushRoutes(ctx context.Context, q *models.Queries, to Services) error {
 	rules, err := Rules(ctx, q, d.Installation.BaseDomain, to)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// docs/plans/delete-project.md, Batch 5: houston delete.
 func TestDelete(t *testing.T) {
 	followEvery = time.Millisecond
 	t.Cleanup(func() { followEvery = 2 * time.Second })
@@ -94,8 +93,6 @@ func TestDeleteFollowNoGo(t *testing.T) {
 	}
 }
 
-// houston status says a project is being deleted, and how to finish one
-// that stopped partway.
 func TestStatusWhileDeleting(t *testing.T) {
 	deleting := `{"id":4,"status":"running","step":"volumes"}`
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
@@ -121,8 +118,6 @@ func TestStatusWhileDeleting(t *testing.T) {
 	}
 }
 
-// A deleted project's final snapshot, listed once a project of its name is
-// added again.
 func TestSnapshotNoteFinal(t *testing.T) {
 	if got := snapshotNote(server.Snapshot{Kind: "final", Reason: "delete"}); got != "before it was deleted" {
 		t.Errorf("final: %q", got)

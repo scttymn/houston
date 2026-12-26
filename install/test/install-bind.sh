@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Where Mission Control's port 3000 listens (docs/plans/security-fixes.md,
-# H3), in a Debian container: install.sh loaded as a library
-# (HOUSTON_INSTALL_LIB=1), with docker stubbed.
-#   - compose.yml binds it to ${HOUSTON_BIND:-127.0.0.1}: closed unless a run
-#     says otherwise
-#   - a first install opens it to the network, for setup in a browser
-#   - a rerun keeps the choice saved in Settings › Security: open or closed
-#   - a rerun that can't ask binds 127.0.0.1, and says how to open it
-#   - HOUSTON_BIND chooses; anything but an IPv4 address is refused before
-#     anything changes
-#   - the report says where to sign in, and how to reach port 3000 with ssh
-#
-#   install/test/install-bind.sh
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,11 +8,7 @@ failures=0
 ok() { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 
-# docker: logs its arguments. The saved choice: "task port" says open
-# ($SAVED=0) or closed (4); "task setup-code" prints a code only when
-# $SETUP_CODE is set.
-mkdir -p /stub /fake && cat > /stub/docker <<'SH' && chmod 755 /stub/docker
-#!/bin/sh
+mkdir -p /stub /fake && { printf '#!/bin/sh\n'; cat <<'SH'; } > /stub/docker && chmod 755 /stub/docker
 echo "HOUSTON_BIND=${HOUSTON_BIND:-} docker $*" >> /fake/docker.log
 case "$*" in
   *"task port"*) case "${SAVED:-1}" in 0) echo open ;; 4) echo closed ;; *) exit 1 ;; esac ;;
@@ -34,21 +17,15 @@ case "$*" in
 esac
 exit 0
 SH
-cat > /stub/getent <<'SH' && chmod 755 /stub/getent
-#!/bin/sh
+{ printf '#!/bin/sh\n'; cat <<'SH'; } > /stub/getent && chmod 755 /stub/getent
 case "$1" in group) echo "docker:x:999:" ;; passwd) echo "houston:x:1001:1001::/home/houston:/bin/sh" ;; esac
 SH
-cat > /stub/id <<'SH' && chmod 755 /stub/id
-#!/bin/sh
-echo 1001
-SH
+printf '#!/bin/sh\necho 1001\n' > /stub/id && chmod 755 /stub/id
 export PATH="/stub:$PATH"
 
-# lib <env...>: install.sh's functions in a fresh subshell, with LIB_CMD.
 lib() { env HOUSTON_INSTALL_LIB=1 HOUSTON_DIR=/opt/houston "$@" sh -c '. /install/install.sh; '"$LIB_CMD"; }
 ports() { sed -n '/^  mission-control:/,/^  [a-z]/p' /opt/houston/compose.yml | grep -A1 '^    ports:' | tail -1 | sed 's/^ *- *//'; }
 
-# bound <want> <what> <env...>: the address compose is run with.
 bound() {
   local want=$1 what=$2; shift 2
   : > /fake/docker.log

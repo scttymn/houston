@@ -67,7 +67,6 @@ const failedBackupProjects = `-- name: FailedBackupProjects :many
 SELECT project_id FROM backup_runs WHERE id IN (SELECT MAX(id) FROM backup_runs WHERE operation = 'backup' GROUP BY project_id) AND status = 'no_go'
 `
 
-// The projects whose latest backup is NO-GO.
 func (q *Queries) FailedBackupProjects(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, failedBackupProjects)
 	if err != nil {
@@ -95,7 +94,6 @@ const lastGoBackups = `-- name: LastGoBackups :many
 SELECT id, project_id, location_id, operation, kind, reason, status, deploy_number, scheduled_for, sha, snapshot_id, source_snapshot_id, bytes, found, error, log, token_digest, heartbeat_at, started_at, finished_at, created_at, updated_at FROM backup_runs WHERE id IN (SELECT MAX(id) FROM backup_runs WHERE operation = 'backup' AND status = 'go' GROUP BY project_id)
 `
 
-// Each project's last good backup.
 func (q *Queries) LastGoBackups(ctx context.Context) ([]BackupRun, error) {
 	rows, err := q.db.QueryContext(ctx, lastGoBackups)
 	if err != nil {
@@ -147,8 +145,6 @@ SELECT id, to_version, from_version, status, step, log, started_at, finished_at,
 ORDER BY status = 'running' DESC, finished_at DESC LIMIT 1
 `
 
-// What the board says of the server's update: the running one, or the last
-// to finish since @since.
 func (q *Queries) ShownUpdate(ctx context.Context, since sql.NullTime) (ServerUpdate, error) {
 	row := q.db.QueryRowContext(ctx, shownUpdate, since)
 	var i ServerUpdate

@@ -12,13 +12,10 @@ import (
 	"github.com/scttymn/houston/internal/execstream"
 )
 
-// nowhere is a compose file path that doesn't exist: run outside a project.
 func nowhere(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "compose.yml")
 }
 
-// execRoute is Mission Control's exec route for project: it records the
-// command it's sent and answers with frames.
 func execRoute(t *testing.T, project string, got *[]string, answer func(*execstream.Writer)) map[string]func(http.ResponseWriter, *http.Request) {
 	return map[string]func(http.ResponseWriter, *http.Request){
 		"/api/v1/projects/" + project + "/exec": func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +32,6 @@ func execRoute(t *testing.T, project string, got *[]string, answer func(*execstr
 	}
 }
 
-// noSSH fails the test if anything runs ssh.
 func noSSH(t *testing.T) {
 	was := runSSH
 	runSSH = func(args []string) int { t.Errorf("ssh ran: %q", args); return 0 }
@@ -71,7 +67,6 @@ func TestExecServer_ProjectFromComposeFile(t *testing.T) {
 	remoteServer(t, execRoute(t, "phoenixapp", &got, func(w *execstream.Writer) { w.Exit(0) }))
 	_, path := newProject(t, phoenix, nil)
 
-	// Flags after the command are the command's.
 	code, _, errOut := run(&fakeDocker{}, "-f", path, "exec", "--server", "ls", "-la", "--server")
 
 	if code != 0 || !reflect.DeepEqual(got, []string{"ls", "-la", "--server"}) {

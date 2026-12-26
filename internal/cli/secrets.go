@@ -33,8 +33,6 @@ func runSecretsList(file, projectFlag string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runSecretsSet reads the value from stdin (a hidden prompt on a terminal,
-// all of a pipe), never from arguments, and never prints it.
 func runSecretsSet(file, projectFlag, key string, stdin io.Reader, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {

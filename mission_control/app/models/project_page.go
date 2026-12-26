@@ -10,7 +10,6 @@ var repoHosts = map[string]string{"github.com": "GitHub", "gitlab.com": "GitLab"
 
 var repoWordsParts = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$`)
 
-// RepoWords are the repo in words: "GitHub · scttymn/shop"; "" unlinked.
 func (p Project) RepoWords() string {
 	if p.RepoUrl == "" {
 		return ""
@@ -26,8 +25,6 @@ func (p Project) RepoWords() string {
 	return host + " · " + m[2]
 }
 
-// ResourcesWords are the app's limits from compose.yml: "2 CPUs · 2 GB";
-// "" without.
 func (p Project) ResourcesWords() string {
 	d := p.Details.V
 	var parts []string
@@ -44,7 +41,6 @@ func (p Project) ResourcesWords() string {
 	return strings.Join(parts, " · ")
 }
 
-// NameRefusal is why name can't be a new project's, or "".
 func NameRefusal(ctx context.Context, q *Queries, name string) (string, error) {
 	if !ValidName(name) {
 		return name + " can't be a project's name", nil
@@ -56,7 +52,6 @@ func NameRefusal(ctx context.Context, q *Queries, name string) (string, error) {
 	return name + " is another project", nil
 }
 
-// HasVariable is whether compose.yml references key.
 func (p Project) HasVariable(key string) bool {
 	for _, v := range p.Variables.V {
 		if v.Name == key {

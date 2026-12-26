@@ -1,6 +1,3 @@
-// Package backup is what a backup runs besides restic: finding and copying
-// the app's SQLite databases (its own subcommand, run in a helper container
-// from Mission Control's image).
 package backup
 
 import (
@@ -23,9 +20,6 @@ const (
 	maxWarnings  = 20
 )
 
-// Copied is a database copied for a backup: where it was, where its copy
-// is in the staging volume, and its owner and permissions (a restore puts
-// the copy back as the app's to write).
 type Copied struct {
 	Volume string `json:"volume"`
 	Path   string `json:"path"`
@@ -35,25 +29,18 @@ type Copied struct {
 	Mode   int    `json:"mode"`
 }
 
-// Problem is a database that couldn't be copied.
 type Problem struct {
 	Volume  string `json:"volume"`
 	Path    string `json:"path"`
 	Message string `json:"message"`
 }
 
-// Report is what CopySQLite did: the last line of its subcommand's output.
 type Report struct {
 	SQLite   []Copied  `json:"sqlite"`
 	Warnings []string  `json:"warnings"`
 	Errors   []Problem `json:"errors"`
 }
 
-// CopySQLite finds the SQLite databases in the volumes under data (each at
-// data/<volume>) and copies each, consistently while the app writes, to
-// out/sqlite/<n>.sqlite3. out/.houston/exclude lists each live file and its
-// -wal, -shm and -journal as literal restic patterns, so the file copy
-// leaves them out.
 func CopySQLite(data, out string) Report {
 	r := Report{SQLite: []Copied{}, Warnings: []string{}, Errors: []Problem{}}
 	type found struct{ volume, path string }
@@ -136,11 +123,8 @@ func CopySQLite(data, out string) Report {
 	return r
 }
 
-// globEscape makes a path a literal restic pattern.
 var globEscape = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
-// copyDatabase copies a database that may be in use: VACUUM INTO reads it
-// in one transaction, so the copy is consistent however the app writes.
 func copyDatabase(from, to string) error {
 	d, err := sql.Open("sqlite", fileURI(from)+"?mode=ro&_pragma=busy_timeout(10000)")
 	if err != nil {
@@ -151,8 +135,6 @@ func copyDatabase(from, to string) error {
 	return err
 }
 
-// fileURI is path as an SQLite URI filename: its %, ? and # escaped, so
-// a database named "a?.db" is that file.
 func fileURI(path string) string {
 	return "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
 }

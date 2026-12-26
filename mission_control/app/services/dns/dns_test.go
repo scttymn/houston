@@ -18,8 +18,6 @@ import (
 	"github.com/scttymn/houston/mission_control/test"
 )
 
-// cloudflareFor is a fake Cloudflare with the base zone (svnmns.com), and
-// DNS through it: host by host when perHost.
 func cloudflareFor(t *testing.T, perHost bool) (*cloudflaretest.Fake, dns.DNS) {
 	f := cloudflaretest.New(t)
 	f.Zone("zbase", "svnmns.com", "active")
@@ -44,14 +42,12 @@ func TestPointHost(t *testing.T) {
 		t.Errorf("made %+v", got)
 	}
 
-	// One of Houston's (another project's, before a rename): changed.
 	f2, d2 := cloudflareFor(t, true)
 	f2.Record("zbase", cloudflare.Record{Type: "CNAME", Name: "shop.svnmns.com", Content: "old.cfargotunnel.com", Comment: "managed-by:houston project:old"})
 	if err := d2.PointHost(ctx, shop); err != nil || f2.Records("zbase")[0].Content != "tun.cfargotunnel.com" || len(f2.Records("zbase")) != 1 {
 		t.Errorf("Houston's: %v %+v", err, f2.Records("zbase"))
 	}
 
-	// Someone else's: refused, left alone.
 	f3, d3 := cloudflareFor(t, true)
 	f3.Record("zbase", cloudflare.Record{Type: "A", Name: "shop.svnmns.com", Content: "1.2.3.4"})
 	err := d3.PointHost(ctx, shop)
@@ -62,8 +58,6 @@ func TestPointHost(t *testing.T) {
 	}
 }
 
-// A custom domain gets a state, whatever happens: pointed, waiting on its
-// zone, refused, or Cloudflare's error.
 func TestPointDomain(t *testing.T) {
 	ctx := context.Background()
 	f, d := cloudflareFor(t, false)
@@ -71,10 +65,8 @@ func TestPointDomain(t *testing.T) {
 	f.Zone("zpend", "pending.dev", "pending")
 	f.Record("zcom", cloudflare.Record{Name: "old.example.com", Comment: "managed-by:houston project:blog"})
 	f.Record("zcom", cloudflare.Record{Name: "hand.example.com", Comment: "made by hand"})
-	// An apex with its mail, but no address: the CNAME goes beside them.
 	f.Record("zcom", cloudflare.Record{Type: "MX", Name: "example.com", Content: "smtp.google.com"})
 	f.Record("zcom", cloudflare.Record{Type: "TXT", Name: "example.com", Content: "v=spf1 include:_spf.google.com ~all"})
-	// An apex still on its old host.
 	f.Zone("zold", "old.dev", "active")
 	f.Record("zold", cloudflare.Record{Type: "MX", Name: "old.dev", Content: "smtp.google.com"})
 	f.Record("zold", cloudflare.Record{Type: "A", Name: "old.dev", Content: "198.51.100.7"})
@@ -100,7 +92,7 @@ func TestPointDomain(t *testing.T) {
 			made = append(made, r.Name)
 		}
 	}
-	slices.Sort(made) // the domains are a map's, in no order
+	slices.Sort(made)
 	if strings.Join(made, " ") != "example.com www.shop.example.com" {
 		t.Errorf("made %v", made)
 	}
@@ -110,14 +102,12 @@ func TestPointDomain(t *testing.T) {
 	if got := f.Records("zold"); len(got) != 2 || got[1].Content != "198.51.100.7" {
 		t.Errorf("the old host's address changed: %+v", got)
 	}
-	// The zone is the domain's nearest parent, never a TLD alone.
 	for _, call := range f.Calls() {
 		if strings.HasSuffix(call, "zones?name=com") || strings.HasSuffix(call, "zones?name=org") {
 			t.Errorf("asked for a TLD's zone: %s", call)
 		}
 	}
 
-	// Host by host, a domain under the base is pointed in the base zone.
 	f2, d2 := cloudflareFor(t, true)
 	if got := d2.PointDomain(ctx, shop, "api.svnmns.com"); got.State != "DNS OK" || len(f2.Records("zbase")) != 1 {
 		t.Errorf("under the base, host by host: %+v %+v", got, f2.Records("zbase"))
@@ -128,20 +118,17 @@ func TestPointDomain(t *testing.T) {
 		t.Errorf("Cloudflare failing: %+v", got)
 	}
 
-	// A state without a reason says so in JSON as null.
 	if b, _ := json.Marshal(models.DomainState{State: "DNS OK"}); string(b) != `{"state":"DNS OK","reason":null}` {
 		t.Errorf("json %s", b)
 	}
 }
 
-// A dropped domain's record goes, only if it's the project's own.
 func TestRemoveDomain(t *testing.T) {
 	ctx := context.Background()
 	f, d := cloudflareFor(t, false)
 	f.Zone("zcom", "example.com", "active")
 	f.Record("zcom", cloudflare.Record{Name: "shop.example.com", Comment: "managed-by:houston project:shop", Content: "tun.cfargotunnel.com"})
 	f.Record("zcom", cloudflare.Record{Name: "blog.example.com", Comment: "managed-by:houston project:blog", Content: "tun.cfargotunnel.com"})
-	// Another server's shop, in the same zone.
 	f.Record("zcom", cloudflare.Record{Name: "www.example.com", Comment: "managed-by:houston project:shop", Content: "other.cfargotunnel.com"})
 	f.Record("zbase", cloudflare.Record{Name: "api.svnmns.com", Comment: "managed-by:houston project:shop", Content: "tun.cfargotunnel.com"})
 	for _, domain := range []string{"shop.example.com", "blog.example.com", "api.svnmns.com", "shop.example.org", "www.example.com"} {
@@ -154,9 +141,6 @@ func TestRemoveDomain(t *testing.T) {
 	}
 }
 
-// The tunnel's routes: Mission Control's hosts, then every hostname of a
-// project in maintenance (each once, though two list it), then kamal-proxy
-// for the rest.
 func TestRoutes(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)

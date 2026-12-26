@@ -66,7 +66,6 @@ const liveRunners = `-- name: LiveRunners :one
 SELECT count(*) FROM runners WHERE last_seen_at >= ?
 `
 
-// Runners heard from in the last minute.
 func (q *Queries) LiveRunners(ctx context.Context, lastSeenAt time.Time) (int64, error) {
 	row := q.db.QueryRowContext(ctx, liveRunners, lastSeenAt)
 	var count int64
@@ -110,7 +109,6 @@ const useSetupCode = `-- name: UseSetupCode :execrows
 DELETE FROM setup_codes WHERE id = ?
 `
 
-// Exactly one request can use a code: the one whose delete removes it.
 func (q *Queries) UseSetupCode(ctx context.Context, id int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, useSetupCode, id)
 	if err != nil {

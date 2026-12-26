@@ -11,11 +11,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// Webhooks' limits, a minute at a time (docs/plans/security-fixes.md,
-// M4): requests that don't verify are counted per client address and name,
-// and checked before the body is read, so junk can't block real pushes
-// from another address, nor (sent through GitHub, from GitHub's addresses)
-// to another project. Verified ones are counted per project.
 const (
 	maxWebhookBody = 5 << 20
 	unverifiedMax  = 30
@@ -24,10 +19,6 @@ const (
 
 var webhookName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-// Webhook is POST hooks.<base>/{name}: the doorbell. A verified push only
-// makes Houston look at the repo's refs itself (the change check); the
-// payload is never read. Anything unverified gets the same empty 404 as
-// an unknown project. The polling check catches a push whose ring was lost.
 func (c Controller) Webhook(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("name")
 	if !webhookName.MatchString(name) {

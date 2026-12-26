@@ -16,7 +16,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// An export's refusals, all before its first byte.
 type (
 	NotFound string
 	Busy     string
@@ -29,22 +28,12 @@ func (e Failed) Error() string   { return string(e) }
 
 const (
 	exportContainer = "houston-export"
-	// exportLabel carries each download's own token, so its cleanup
-	// removes only its own container: by then the name may be the next's.
-	exportLabel    = "houston.export"
-	exportDeadline = 3 * time.Hour
-	// exportStale: a container older than this outlived its deadline, and
-	// nothing will stop it.
-	exportStale = exportDeadline + 10*time.Minute
-	zipMagic    = "PK\x03\x04"
+	exportLabel     = "houston.export"
+	exportDeadline  = 3 * time.Hour
+	exportStale     = exportDeadline + 10*time.Minute
+	zipMagic        = "PK\x03\x04"
 )
 
-// Export is one download of a snapshot: everything it holds (the volumes'
-// files under data/, the databases and houston.json under out/) as a zip,
-// streamed out of restic as it's read. One runs at a time, server-wide:
-// the restic container's name is the lock, and Docker takes it atomically.
-// Only the project's own listed snapshots can be downloaded; repositories
-// are shared between projects.
 type Export struct {
 	Filename string
 	docker   dockercmd.Downloader
@@ -54,8 +43,6 @@ type Export struct {
 	what     string
 }
 
-// OpenExport starts the download of snapshot (its id or short id) of p
-// from the location named location.
 func OpenExport(ctx context.Context, q *models.Queries, docker dockercmd.Downloader, snapshots *Snapshots, log *slog.Logger,
 	p models.Project, location, snapshot, by string) (*Export, error) {
 	locations, err := LocationsFor(ctx, q, p)
@@ -104,7 +91,7 @@ func OpenExport(ctx context.Context, q *models.Queries, docker dockercmd.Downloa
 func (e *Export) start(ctx context.Context, l models.StorageLocation, id string) error {
 	env := ResticEnv(l)
 	args := ResticArgs(l, env, []string{"dump", "--quiet", "--retry-lock", "30s", "--archive", "zip", id, "/"}, exportContainer, nil)
-	args = append(args[:4:4], append([]string{"--label", exportLabel + "=" + e.token}, args[4:]...)...) // after --name
+	args = append(args[:4:4], append([]string{"--label", exportLabel + "=" + e.token}, args[4:]...)...)
 	dump := func() (*dockercmd.Download, dockercmd.Result) {
 		return e.docker.Download(ctx, args, dockercmd.Opts{Env: env, Timeout: exportDeadline})
 	}
@@ -129,8 +116,6 @@ func inUse(r dockercmd.Result) bool {
 	return r.Code == 125 && strings.Contains(r.Output, "is already in use")
 }
 
-// holder is the container holding the export's name now: its id, when it
-// started, and its token; ok is false when there's none.
 func (e *Export) holder(ctx context.Context) (id string, started time.Time, token string, ok bool) {
 	r := e.docker.Run(ctx, []string{"inspect", "-f", `{{.Id}} {{.Created}} {{index .Config.Labels "` + exportLabel + `"}}`, exportContainer}, dockercmd.Opts{})
 	if !r.OK {
@@ -150,9 +135,6 @@ func (e *Export) holder(ctx context.Context) (id string, started time.Time, toke
 	return fields[0], started, token, true
 }
 
-// staleRemoved removes the container holding the name, by its id, if it
-// started too long ago to be alive and well: by name, a download that took
-// the name since would be hit. None there: the name is free.
 func (e *Export) staleRemoved(ctx context.Context) bool {
 	id, started, _, ok := e.holder(ctx)
 	if !ok {
@@ -183,8 +165,6 @@ func (e *Export) refuse(ctx context.Context, r dockercmd.Result) error {
 	return Failed(fmt.Sprintf("restic couldn't read the snapshot (exit %d): %s", r.Code, out))
 }
 
-// Headers are the response's: a zip to save, never cached, never buffered
-// by a proxy.
 func (e *Export) Headers(h http.Header) {
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", `attachment; filename="`+e.Filename+`"; filename*=UTF-8''`+e.Filename)
@@ -192,8 +172,6 @@ func (e *Export) Headers(h http.Header) {
 	h.Set("X-Accel-Buffering", "no")
 }
 
-// Send writes the zip to w as restic reads it. A client that goes away
-// (ctx) stops it; its container is removed if it's still this one's.
 func (e *Export) Send(ctx context.Context, w io.Writer) error {
 	sent, err := w.Write(e.download.First)
 	written := int64(sent)
@@ -215,8 +193,6 @@ func (e *Export) Send(ctx context.Context, w io.Writer) error {
 	return nil
 }
 
-// stop stops the docker CLI, then removes this download's container if
-// it's still there (stopping the CLI doesn't stop the container).
 func (e *Export) stop(ctx context.Context) {
 	e.download.Close()
 	if id, _, token, ok := e.holder(ctx); ok && token == e.token {

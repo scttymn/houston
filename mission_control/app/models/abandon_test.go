@@ -43,12 +43,6 @@ func deployByID(t *testing.T, d *db.DB, id int64) models.Deploy {
 	return got
 }
 
-// C4 / C10 (TLA trace: Claim -> Tick -> Tick -> Claim). A runner claims a queued
-// push; it is still fetching (no heartbeat before deploy.go:227) or its claim
-// answer was lost. Past StaleAfter the next claim must still deploy that
-// commit: the row goes back on the queue and is handed to the next runner,
-// not recorded NO-GO and dropped. seen_refs already moved, so the poll
-// will not queue it again.
 func TestTLA_C10_AbandonedClaimLosesThePush(t *testing.T) {
 	t0 := time.Now()
 	d, p := shopWith(t, `{}`)
@@ -57,7 +51,6 @@ func TestTLA_C10_AbandonedClaimLosesThePush(t *testing.T) {
 	if first == nil || first.Deploy.ID == 0 {
 		t.Fatal("nothing claimed")
 	}
-	// houston-runner-1 is still in git fetch; houston-runner-2 polls every second.
 	second := claimAt(t, d, "houston-runner-2", t0.Add(models.StaleAfter+time.Second))
 	if second == nil || second.Deploy.ID != first.Deploy.ID || second.Deploy.Sha != sha("a") || second.Deploy.Runner != "houston-runner-2" {
 		if second == nil {

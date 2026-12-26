@@ -12,7 +12,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/knownhosts"
 )
 
-// hashed is host as ssh writes it with HashKnownHosts: |1|salt|hmac.
 func hashed(host string) string {
 	salt := []byte("0123456789abcdefghij")
 	mac := hmac.New(sha1.New, salt)
@@ -20,9 +19,6 @@ func hashed(host string) string {
 	return "|1|" + base64.StdEncoding.EncodeToString(salt) + "|" + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// The lines recorded for a repo's SSH host, as they are in the file:
-// plain or hashed, [host]:port for another port. None for HTTPS, an unseen
-// host, or no file yet (as ssh-keygen -F answers).
 func TestFor(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "known_hosts")
 	lines := []string{
@@ -43,7 +39,7 @@ func TestFor(t *testing.T) {
 		"git@git.corp.example:team/app.git":               {lines[5]},
 		"https://github.com/scttymn/shop.git":             nil,
 		"git@bitbucket.org:x/y.git":                       nil,
-		"ssh://git@git.example.com/scttymn/shop.git":      nil, // port 22: not [host]:2222
+		"ssh://git@git.example.com/scttymn/shop.git":      nil,
 	} {
 		if got := knownhosts.For(file, repo); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, want %q", repo, got, want)

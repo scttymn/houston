@@ -1,21 +1,8 @@
 #!/usr/bin/env bash
-# The houston-update helper on a real host (docs/plans/update-from-mission-control.md,
-# row 12): a fresh OrbStack machine (Ubuntu, systemd, Docker) runs
-# mission_control/app/services/serverupdate/update-helper.sh the way the
-# server update starts it, from the runner's base image. The release images
-# are amd64 only and OrbStack's amd64 machines can't run containers, so a
-# stand-in installer takes the release's place: the host's curl is wrapped
-# to hand it out (and to 404 for v0.0.99, a release that doesn't exist). It writes down what it was run
-# with, as whom and where, and checks it can use the host's Docker, as the
-# real installer does.
-#
-#   install/test/update-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-update-e2e"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-# The runner image is FROM this (install/runner.Dockerfile); busybox's nsenter is the one used.
 image="docker:29-cli"
 failures=0
 ok() { printf '  ok    %s\n' "$*"; }
@@ -25,9 +12,6 @@ vm() { orb -m "$name" -u root "$@"; }
 cleanup() { if [ "${KEEP:-}" = 1 ]; then echo "kept machine $name"; else orb delete -f "$name" >/dev/null 2>&1 || true; fi; }
 trap cleanup EXIT
 
-# helper TO FROM: runs houston-update as ServerUpdate.start! does (with a
-# secret in the container's environment that mustn't reach the installer)
-# and prints its exit code once it has ended.
 helper() {
   vm docker rm houston-update >/dev/null 2>&1
   vm docker run -d --name houston-update --privileged --pid=host --user 0 \
@@ -44,9 +28,7 @@ orb create ubuntu:noble "$name" >/dev/null
 vm sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io curl >/dev/null 2>&1' || { echo "couldn't install Docker"; exit 1; }
 vm docker pull -q "$image" >/dev/null
 
-# The stand-in: /usr/local/bin comes first on the PATH the helper gives the host.
-vm sh -c 'cat > /usr/local/bin/curl' <<'CURL'
-#!/bin/sh
+vm sh -c '{ printf "#!/bin/sh\n"; cat; } > /usr/local/bin/curl' <<'CURL'
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
 case "$url" in https://github.com/scttymn/houston/releases/download/v0.0.99/install.sh) exit 22 ;; https://github.com/scttymn/houston/releases/download/*/install.sh) ;; *) exit 2 ;; esac
 cat > "$out" <<'INSTALLER'

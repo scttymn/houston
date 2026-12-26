@@ -11,17 +11,11 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// How often houston update asks how it's going, and for how long. The
-// server's helper gives each install 20 minutes, and the old version's
-// reinstall 20 more.
 var (
 	updatePoll = 5 * time.Second
 	updateWait = 45 * time.Minute
 )
 
-// houston update [vX.Y.Z]: update the server to a release from anywhere
-// (docs/plans/update-from-mission-control.md), then follow it. Mission
-// Control restarts on the way, so for a while it doesn't answer.
 func runUpdate(file, version string, stdout, stderr io.Writer) int {
 	client, _, code := remote(file, "", false, stderr)
 	if code != 0 {
@@ -77,8 +71,6 @@ func runUpdate(file, version string, stdout, stderr io.Writer) int {
 	return exitFailure
 }
 
-// houston update --check: the server asks GitHub for the latest release now,
-// as Settings › Releases' Check for updates does.
 func runUpdateCheck(file string, stdout, stderr io.Writer) int {
 	client, _, code := remote(file, "", false, stderr)
 	if code != 0 {

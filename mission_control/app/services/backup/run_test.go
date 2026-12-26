@@ -20,8 +20,6 @@ import (
 
 const sha = "5ade5ade5ade5ade5ade5ade5ade5ade5ade5ade"
 
-// setUp is shop (a volume and a Postgres), deployed, backing up to nas,
-// and a queued run of reason; its id.
 func setUp(t *testing.T, reason string) (*db.DB, *dockercmdtest.Fake, backup.Runner, int64) {
 	t.Helper()
 	keys, _ := crypt.ParseKeys(crypt.NewKey())
@@ -56,10 +54,6 @@ func runRow(t *testing.T, d *db.DB, id int64) models.BackupRun {
 
 const list = `psql -U "${POSTGRES_USER:-postgres}" -d postgres -Atc "select encode(convert_to(datname, 'UTF8'), 'hex') from pg_database where not datistemplate order by datname"`
 
-// A backup: the staging volume made, each Postgres database dumped, the
-// SQLite databases copied, a manifest written, one restic snapshot of it
-// all with the app's volumes, old snapshots forgotten, the staging volume
-// removed. Secrets reach docker only through its environment.
 func TestBackup(t *testing.T) {
 	d, docker, r, id := setUp(t, "manual")
 	docker.On(dockercmdtest.OK("617070\n71\n"), "exec", "shop-db", "sh", "-c", list)
@@ -113,8 +107,6 @@ func TestBackup(t *testing.T) {
 	}
 }
 
-// Nothing to back up is skipped; a failure is the run's NO-GO, the
-// staging volume removed either way; past the deadline it's stopped.
 func TestBackupEnds(t *testing.T) {
 	d, docker, r, id := setUp(t, "manual")
 	d.Write.Exec(`UPDATE projects SET volumes = '[]', databases = '[]'`)
@@ -153,8 +145,6 @@ func TestBackupEnds(t *testing.T) {
 	}
 }
 
-// One running backup a project: a live one makes another wait, a silent
-// one is abandoned; while a restore is underway only its own runs go.
 func TestBackupWaits(t *testing.T) {
 	ctx := context.Background()
 	d, docker, r, id := setUp(t, "manual")
@@ -184,13 +174,11 @@ func TestBackupWaits(t *testing.T) {
 		t.Errorf("the restore's own: %v", err)
 	}
 
-	// A second delivery of its job finds it done.
 	if err := r.Do(ctx, id); err != nil {
 		t.Errorf("again: %v", err)
 	}
 }
 
-// A run beats while it works.
 func TestBackupBeats(t *testing.T) {
 	d, docker, r, id := setUp(t, "manual")
 	r.HeartbeatEvery = 20 * time.Millisecond
@@ -204,9 +192,6 @@ func TestBackupBeats(t *testing.T) {
 	}
 }
 
-// What varies: a project with only Postgres (no SQLite to look for), files
-// restic couldn't read (a GO, with a warning), a final snapshot (never
-// forgotten), a database that couldn't be copied, a list that isn't one.
 func TestBackupCases(t *testing.T) {
 	ctx := context.Background()
 	d, docker, r, id := setUp(t, "manual")
@@ -241,8 +226,6 @@ func TestBackupCases(t *testing.T) {
 	}
 }
 
-// A GO backup forgets the project's cached snapshot list at its location:
-// the next look lists it again, with the new one.
 func TestBackupForgetsTheList(t *testing.T) {
 	ctx := context.Background()
 	d, docker, r, id := setUp(t, "manual")

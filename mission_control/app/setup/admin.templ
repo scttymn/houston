@@ -9,7 +9,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// AdminPage is step 1: the setup code, and the admin's email and password.
 templ AdminPage(page layout.Page, r *http.Request, form models.Admin, errs web.Invalid) {
 	@layout.Layout(page) {
 		<main class="setup">
@@ -68,7 +67,6 @@ templ AdminPage(page layout.Page, r *http.Request, form models.Admin, errs web.I
 	}
 }
 
-// invalid is a field's aria-invalid: whether it has errors.
 func invalid(errs web.Invalid, field string) string {
 	if len(errs[field]) > 0 {
 		return "true"

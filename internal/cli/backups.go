@@ -16,7 +16,6 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// runSnapshots lists a project's snapshots on the server, newest first.
 func runSnapshots(file, projectFlag string, asJSON bool, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -55,11 +54,6 @@ func snapshotNote(s server.Snapshot) string {
 	return s.Reason
 }
 
-// runSnapshotsDownload saves everything in a snapshot as a zip: to the
-// server's name for it in this directory, or to output. It's written to
-// <file>.part, checked to open as a zip (a cut-off one doesn't), then linked
-// into place, so an existing file is never overwritten and a failed
-// download leaves nothing behind.
 func runSnapshotsDownload(file, projectFlag, snapshot, location, output string, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -102,12 +96,8 @@ func runSnapshotsDownload(file, projectFlag, snapshot, location, output string, 
 	return 0
 }
 
-// linkFile is os.Link; tests stand in a drive without hard links.
 var linkFile = os.Link
 
-// place moves a finished download to target, never over a file there. A
-// hard link fails if target exists; where there are no hard links (exFAT,
-// some network shares), target is checked, then part renamed.
 func place(part, target string) error {
 	err := linkFile(part, target)
 	if err == nil {
@@ -134,8 +124,6 @@ func save(path string, r io.Reader) (int64, error) {
 	return n, err
 }
 
-// checkZip opens the zip's central directory, which is written last: a
-// download cut off anywhere has none.
 func checkZip(path string) error {
 	z, err := zip.OpenReader(path)
 	if err != nil {
@@ -144,8 +132,6 @@ func checkZip(path string) error {
 	return z.Close()
 }
 
-// runBackup queues a backup (Create, on the Snapshots panel); with follow, waits for its
-// result: exit 0 on GO or nothing to back up, 1 on NO-GO.
 func runBackup(file, projectFlag string, follow bool, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -183,7 +169,6 @@ func runBackup(file, projectFlag string, follow bool, stdout, stderr io.Writer) 
 	}
 }
 
-// backupLine is houston status's summary of a project's last backup.
 func backupLine(b *server.Backup) string {
 	switch {
 	case b == nil:
@@ -211,7 +196,6 @@ func short8(id string) string {
 	return id
 }
 
-// runSettings shows Houston's settings; with a time zone, sets it first.
 func runSettings(timeZone string, stdout, stderr io.Writer) int {
 	client, _, code := remote("", "", false, stderr)
 	if code != 0 {
@@ -232,7 +216,6 @@ func runSettings(timeZone string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runVolumes lists a project's volumes and where they live.
 func runVolumes(file, projectFlag string, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -255,7 +238,6 @@ func runVolumes(file, projectFlag string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runVolumePlace chooses where a volume lives, until it's made.
 func runVolumePlace(file, projectFlag string, args []string, localDisk bool, stdout, stderr io.Writer) int {
 	if (len(args) == 2) == localDisk {
 		fmt.Fprintln(stderr, "houston volumes place VOLUME LOCATION: give a location, or --local-disk")
@@ -281,7 +263,6 @@ func runVolumePlace(file, projectFlag string, args []string, localDisk bool, std
 	return 0
 }
 
-// runStorage lists the storage locations (never a password or credential).
 func runStorage(stdout, stderr io.Writer) int {
 	client, _, code := remote("", "", false, stderr)
 	if code != 0 {
@@ -323,7 +304,6 @@ func runStorageDefault(name string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runStorageUse sets where a project backs up: a location, or the default.
 func runStorageUse(file, projectFlag string, args []string, useDefault bool, stdout, stderr io.Writer) int {
 	if (len(args) == 1) == useDefault {
 		fmt.Fprintln(stderr, "houston storage use LOCATION: give a location, or --default")
@@ -345,8 +325,6 @@ func runStorageUse(file, projectFlag string, args []string, useDefault bool, std
 	return 0
 }
 
-// runMaintenance shows a project's maintenance page state; "on" or "off"
-// sets it (Houston's page, on every hostname of the project).
 func runMaintenance(file, projectFlag string, args []string, message string, stdout, stderr io.Writer) int {
 	if len(args) > 1 || (len(args) == 1 && args[0] != "on" && args[0] != "off") {
 		fmt.Fprintln(stderr, "houston maintenance [on|off]: on or off, or nothing to see it")
@@ -389,8 +367,6 @@ func maintenanceSince(m server.Maintenance) string {
 	return utc(*m.Since)
 }
 
-// runRestore queues a restore of the project to a snapshot, code and data
-// together; with follow, follows it like deploys show --follow.
 func runRestore(file, projectFlag, snapshot, location, confirm string, follow bool, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {

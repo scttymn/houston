@@ -33,9 +33,9 @@ func TestDeployNeedsTheRunnerToken(t *testing.T) {
 }
 
 func TestDeployRunsAsTheHoustonUser(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // no ~/.ssh/id_ed25519
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("HOUSTON_TOKEN", "a-token")
-	t.Setenv("HOUSTON_URL", "http://127.0.0.1:1") // nothing listens; must not be called
+	t.Setenv("HOUSTON_URL", "http://127.0.0.1:1")
 	var stdout, stderr bytes.Buffer
 
 	code := Main([]string{"deploy"}, strings.NewReader(""), &stdout, &stderr, &fakeDocker{})
@@ -45,7 +45,6 @@ func TestDeployRunsAsTheHoustonUser(t *testing.T) {
 	}
 }
 
-// houston rebuild, on the server as houston: the deploy, built fresh.
 func TestRebuildLocal(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)

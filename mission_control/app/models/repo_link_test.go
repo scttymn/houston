@@ -9,9 +9,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// A repo URL is ssh://, https:// or user@host:path, with no credentials,
-// options or local paths; a branch is one git accepts; a compose path is a
-// .yml inside the repo.
 func TestRepoLinkRules(t *testing.T) {
 	for url, ok := range map[string]bool{
 		"git@github.com:scttymn/shop.git": true, "ssh://git@git.example.com:2222/team/shop.git": true, "https://github.com/scttymn/shop.git": true,
@@ -41,7 +38,6 @@ func TestRepoLinkRules(t *testing.T) {
 	}
 }
 
-// A deploy key: an ed25519 pair ssh reads, the public half commented.
 func TestNewDeployKey(t *testing.T) {
 	private, public, err := models.NewDeployKey("houston@svnmns.com")
 	if err != nil {

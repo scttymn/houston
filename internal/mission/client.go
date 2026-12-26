@@ -1,5 +1,3 @@
-// Package mission talks to Mission Control's local API (mission_control's
-// app/api) with the runner token.
 package mission
 
 import (
@@ -19,13 +17,10 @@ import (
 )
 
 var (
-	// ErrUnauthorized: Mission Control refused the runner token.
 	ErrUnauthorized = errors.New("Mission Control refused the runner token")
-	// ErrTakenOver: the deploy is no longer this process's to report on.
-	ErrTakenOver = errors.New("the deploy was finished or taken over")
+	ErrTakenOver    = errors.New("the deploy was finished or taken over")
 )
 
-// HoldError: sync saved the project, but required variables have no value.
 type HoldError struct {
 	Missing []string
 	Message string
@@ -33,7 +28,6 @@ type HoldError struct {
 
 func (e *HoldError) Error() string { return e.Message }
 
-// BusyError: another deploy of the project is in flight.
 type BusyError struct {
 	Number  int
 	Message string
@@ -41,10 +35,8 @@ type BusyError struct {
 
 func (e *BusyError) Error() string { return e.Message }
 
-// ClientTimeout is how long one Mission Control request may take.
 const ClientTimeout = 30 * time.Second
 
-// Client is Mission Control's local API.
 type Client struct {
 	URL   string
 	token string
@@ -55,9 +47,6 @@ func New(baseURL, token string) *Client {
 	return &Client{URL: strings.TrimRight(baseURL, "/"), token: token, http: &http.Client{Timeout: ClientTimeout}}
 }
 
-// FromEnvironment reads HOUSTON_URL (default http://127.0.0.1:3000) and the
-// runner token: HOUSTON_TOKEN, else ~/.config/houston/runner-token, which the
-// installer writes for the houston user.
 func FromEnvironment(getenv func(string) string, home string) (*Client, error) {
 	base := getenv("HOUSTON_URL")
 	if base == "" {
@@ -85,41 +74,27 @@ type DeployRule struct {
 	Tags   string `json:"tags"`
 }
 
-// SyncRequest is what houston deploy read from compose.yml.
 type SyncRequest struct {
-	Name       string     `json:"name"`
-	AppService string     `json:"app_service"`
-	Services   []string   `json:"services"`
-	Domains    []string   `json:"domains"`
-	Variables  []Variable `json:"variables"`
-	Health     string     `json:"health"`
-	Port       int        `json:"port"`
-	DeployRule DeployRule `json:"deploy_rule"`
-	Volumes    []Volume   `json:"volumes,omitempty"`
-	Databases  []Database `json:"databases,omitempty"`
-	Backups    *Backups   `json:"backups,omitempty"`
-	// MaintenancePage is the project's own maintenance page, if it has one.
-	MaintenancePage string `json:"maintenance_page,omitempty"`
-	// RestoreDeploy: this is that restore's check of its snapshot's
-	// compose.yml (DeployToken proves the restore is the caller's). It's kept
-	// with the restore and applied at its switch; nothing is stored now.
-	RestoreDeploy int    `json:"restore_deploy,omitempty"`
-	DeployToken   string `json:"-"`
-	// ClaimedDeploy: a runner's deploy, whose project this compose.yml must
-	// be (DeployToken proves the deploy is the caller's).
-	ClaimedDeploy int `json:"claimed_deploy,omitempty"`
-	// ServingGeneration is the data generation of the app kamal-proxy
-	// routes to, as a runner read it (0: none, or it can't say). Mission
-	// Control catches up to it after a restore that switched but never said so.
-	ServingGeneration int `json:"serving_generation,omitempty"`
-	// ServingSHA is that app's commit: with the generation, which restore it is.
-	ServingSHA string `json:"serving_sha,omitempty"`
-	// Details are what the project page shows; Houston acts on none of them.
-	Details *Details `json:"details,omitempty"`
+	Name              string     `json:"name"`
+	AppService        string     `json:"app_service"`
+	Services          []string   `json:"services"`
+	Domains           []string   `json:"domains"`
+	Variables         []Variable `json:"variables"`
+	Health            string     `json:"health"`
+	Port              int        `json:"port"`
+	DeployRule        DeployRule `json:"deploy_rule"`
+	Volumes           []Volume   `json:"volumes,omitempty"`
+	Databases         []Database `json:"databases,omitempty"`
+	Backups           *Backups   `json:"backups,omitempty"`
+	MaintenancePage   string     `json:"maintenance_page,omitempty"`
+	RestoreDeploy     int        `json:"restore_deploy,omitempty"`
+	DeployToken       string     `json:"-"`
+	ClaimedDeploy     int        `json:"claimed_deploy,omitempty"`
+	ServingGeneration int        `json:"serving_generation,omitempty"`
+	ServingSHA        string     `json:"serving_sha,omitempty"`
+	Details           *Details   `json:"details,omitempty"`
 }
 
-// Details: each service's image (the app's is built, so it has none), the
-// app's limits, and the console command the server runs.
 type Details struct {
 	Images  map[string]string `json:"images"`
 	CPUs    string            `json:"cpus,omitempty"`
@@ -127,44 +102,35 @@ type Details struct {
 	Console string            `json:"console,omitempty"`
 }
 
-// Backups are x-houston.backups: when to back up, and what to keep.
 type Backups struct {
 	Schedule   string `json:"schedule"`
 	KeepAuto   int    `json:"keep_auto"`
 	KeepDeploy int    `json:"keep_deploy"`
 }
 
-// Volume is one of the app's named volumes: what a backup copies as files.
 type Volume struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 }
 
-// Database is a Postgres service: a backup dumps its databases.
 type Database struct {
 	Service string `json:"service"`
 	Image   string `json:"image"`
 }
 
 type SyncResult struct {
-	// Generation is the project's data generation: its volumes' and
-	// accessories' names (0 from an older Mission Control: generation 1).
 	Generation int                    `json:"generation"`
 	Project    string                 `json:"project"`
-	Host       string                 `json:"host"` // <name>.<base>
+	Host       string                 `json:"host"`
 	DNS        string                 `json:"dns"`
 	Domains    map[string]DomainState `json:"domains"`
 }
 
-// DomainState is a custom domain's DNS after a sync: DNS OK, DNS PENDING,
-// WILDCARD, ZONE NOT IN CLOUDFLARE YET, NO-GO, or CAN'T CHECK.
 type DomainState struct {
 	State  string `json:"state"`
 	Reason string `json:"reason"`
 }
 
-// Sync saves the project in Mission Control and points its DNS. A HOLD is a
-// *HoldError.
 func (c *Client) Sync(ctx context.Context, req SyncRequest) (SyncResult, error) {
 	var res SyncResult
 	var headers map[string]string
@@ -190,7 +156,6 @@ func (c *Client) Sync(ctx context.Context, req SyncRequest) (SyncResult, error) 
 	return res, json.Unmarshal(body, &res)
 }
 
-// Secret returns a variable's value; false when it has none.
 func (c *Client) Secret(ctx context.Context, project, key string) (string, bool, error) {
 	status, body, err := c.do(ctx, http.MethodGet, "/api/projects/"+url.PathEscape(project)+"/secrets/"+url.PathEscape(key), nil, nil)
 	if err != nil {
@@ -205,46 +170,31 @@ func (c *Client) Secret(ctx context.Context, project, key string) (string, bool,
 	return string(body), true, nil
 }
 
-// Deploy is a started deploy: its token is what reports on it.
 type Deploy struct {
-	ID       int    `json:"id"`
-	Number   int    `json:"number"`
-	Token    string `json:"token"`
-	TookOver int    `json:"took_over"` // the silent deploy this one replaced, or 0
-	// Fresh: a rebuild, built without Docker's layer cache (docs/plans/rebuild.md).
-	Fresh bool `json:"fresh"`
-	// A claimed restore: kind "restore", the data generation it builds, and
-	// the one serving now (removed after the switch).
-	Kind               string `json:"kind"`
-	Generation         int    `json:"generation"`
-	PreviousGeneration int    `json:"previous_generation"`
-	// The serving generation's accessory containers, from the config that
-	// serves: what a restore removes after its switch.
+	ID                  int      `json:"id"`
+	Number              int      `json:"number"`
+	Token               string   `json:"token"`
+	TookOver            int      `json:"took_over"`
+	Fresh               bool     `json:"fresh"`
+	Kind                string   `json:"kind"`
+	Generation          int      `json:"generation"`
+	PreviousGeneration  int      `json:"previous_generation"`
 	PreviousAccessories []string `json:"previous_accessories"`
-	// What of that generation a snapshot holds, so all its cleanup removes:
-	// its app volumes, and its Postgres containers (their volumes).
-	PreviousVolumes   []string `json:"previous_volumes"`
-	PreviousDatabases []string `json:"previous_databases"`
-	// A copy's deploy: kind "copy".
-	Copy *CopyJob `json:"copy"`
+	PreviousVolumes     []string `json:"previous_volumes"`
+	PreviousDatabases   []string `json:"previous_databases"`
+	Copy                *CopyJob `json:"copy"`
 }
 
-// CopyJob is what a copy's runner needs (docs/plans/copy-project.md): the
-// old project, the placeholder host, and the hosts left for the handover.
 type CopyJob struct {
 	From         string   `json:"from"`
 	Placeholder  string   `json:"placeholder"`
 	ExcludeHosts []string `json:"exclude_hosts"`
 }
 
-// IsCopy reports whether the deploy is a copy's.
 func (d Deploy) IsCopy() bool { return d.Kind == "copy" && d.Copy != nil }
 
-// Restore reports whether the deploy is a restore.
 func (d Deploy) Restore() bool { return d.Kind == "restore" }
 
-// StartDeploy starts the project's next deploy. Another in flight is a
-// *BusyError.
 func (c *Client) StartDeploy(ctx context.Context, project, sha, ref string) (Deploy, error) {
 	var d Deploy
 	status, body, err := c.do(ctx, http.MethodPost, "/api/projects/"+url.PathEscape(project)+"/deploys", nil, map[string]string{"sha": sha, "ref": ref})
@@ -265,18 +215,14 @@ func (c *Client) StartDeploy(ctx context.Context, project, sha, ref string) (Dep
 	return d, json.Unmarshal(body, &d)
 }
 
-// Progress is one report: any of a step, a log chunk, a result.
 type Progress struct {
-	Step   string `json:"step,omitempty"`
-	Log    string `json:"log,omitempty"`
-	Status string `json:"status,omitempty"` // go, no_go, or hold (with ProposedName)
-	Error  string `json:"error,omitempty"`
-	// With hold: the name compose.yml gives instead of the claimed project's
-	// (docs/plans/copy-project.md): a copy Mission Control can offer.
+	Step         string `json:"step,omitempty"`
+	Log          string `json:"log,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Error        string `json:"error,omitempty"`
 	ProposedName string `json:"proposed_name,omitempty"`
 }
 
-// Report sends progress on d. ErrTakenOver means stop.
 func (c *Client) Report(ctx context.Context, d Deploy, p Progress) error {
 	status, body, err := c.do(ctx, http.MethodPatch, "/api/deploys/"+strconv.Itoa(d.ID), map[string]string{"X-Houston-Deploy-Token": d.Token}, p)
 	if err != nil {
@@ -338,40 +284,31 @@ func message(body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-// Snapshot is a deploy's pre-deploy snapshot, as Mission Control runs it:
-// queued, running, go, no_go, or skipped (Error says why).
 type Snapshot struct {
 	ID         int    `json:"id"`
 	Status     string `json:"status"`
 	SnapshotID string `json:"snapshot_id"`
-	SHA        string `json:"sha"` // the version that was serving
+	SHA        string `json:"sha"`
 	Bytes      int64  `json:"bytes"`
 	Error      string `json:"error"`
 }
 
-// Snapshot asks for d's pre-deploy snapshot (a retry gets the same one).
 func (c *Client) Snapshot(ctx context.Context, d Deploy) (Snapshot, error) {
 	return c.snapshot(ctx, http.MethodPost, d)
 }
 
-// SnapshotStatus is d's pre-deploy snapshot as it stands.
 func (c *Client) SnapshotStatus(ctx context.Context, d Deploy) (Snapshot, error) {
 	return c.snapshot(ctx, http.MethodGet, d)
 }
 
-// CopyData asks for a copy's data: a snapshot of the old project, restored
-// into the new one (a retry gets the same runs).
 func (c *Client) CopyData(ctx context.Context, d Deploy) (Snapshot, error) {
 	return c.deployRun(ctx, http.MethodPost, d, "copy_data")
 }
 
-// CopyDataStatus is a copy's data as it stands.
 func (c *Client) CopyDataStatus(ctx context.Context, d Deploy) (Snapshot, error) {
 	return c.deployRun(ctx, http.MethodGet, d, "copy_data")
 }
 
-// Handover moves the hosts a copy's old and new projects share to the new
-// one; it returns them.
 func (c *Client) Handover(ctx context.Context, d Deploy) ([]string, error) {
 	status, body, err := c.do(ctx, http.MethodPost, "/api/deploys/"+strconv.Itoa(d.ID)+"/handover", map[string]string{"X-Houston-Deploy-Token": d.Token}, nil)
 	if err != nil {
@@ -389,12 +326,10 @@ func (c *Client) Handover(ctx context.Context, d Deploy) ([]string, error) {
 	return moved.HandedOver, json.Unmarshal(body, &moved)
 }
 
-// RestoreData asks for a restore's data to be put back (a retry gets the same run).
 func (c *Client) RestoreData(ctx context.Context, d Deploy) (Snapshot, error) {
 	return c.deployRun(ctx, http.MethodPost, d, "restore_data")
 }
 
-// RestoreDataStatus is a restore's data run as it stands.
 func (c *Client) RestoreDataStatus(ctx context.Context, d Deploy) (Snapshot, error) {
 	return c.deployRun(ctx, http.MethodGet, d, "restore_data")
 }
@@ -403,8 +338,6 @@ func (c *Client) snapshot(ctx context.Context, method string, d Deploy) (Snapsho
 	return c.deployRun(ctx, method, d, "snapshot")
 }
 
-// deployRun is one of a deploy's runs in Mission Control (its snapshot, a
-// restore's data): what reports progress the same way.
 func (c *Client) deployRun(ctx context.Context, method string, d Deploy, what string) (Snapshot, error) {
 	var s Snapshot
 	status, body, err := c.do(ctx, method, "/api/deploys/"+strconv.Itoa(d.ID)+"/"+what, map[string]string{"X-Houston-Deploy-Token": d.Token}, nil)
@@ -412,7 +345,7 @@ func (c *Client) deployRun(ctx context.Context, method string, d Deploy, what st
 		return s, err
 	}
 	if status == http.StatusConflict {
-		return s, fmt.Errorf("%w: %s", ErrTakenOver, message(body)) // no longer in flight
+		return s, fmt.Errorf("%w: %s", ErrTakenOver, message(body))
 	}
 	if status != http.StatusOK && status != http.StatusAccepted {
 		return s, errors.New(message(body))
@@ -420,7 +353,6 @@ func (c *Client) deployRun(ctx context.Context, method string, d Deploy, what st
 	return s, json.Unmarshal(body, &s)
 }
 
-// JobProject is what a runner needs to fetch a claimed deploy's commit.
 type JobProject struct {
 	Name        string `json:"name"`
 	RepoURL     string `json:"repo_url"`
@@ -429,9 +361,6 @@ type JobProject struct {
 	DeployKey   string `json:"deploy_key"`
 }
 
-// Job is a claimed deploy: the deploy (its token is the runner's), the
-// commit and ref, the project, and the host keys Mission Control recorded
-// for the repo's host.
 type Job struct {
 	Deploy     Deploy
 	SHA        string
@@ -440,8 +369,6 @@ type Job struct {
 	KnownHosts []string
 }
 
-// Claim long-polls for the next queued deploy (up to wait seconds). false:
-// nothing to do.
 func (c *Client) Claim(ctx context.Context, runner string, wait int) (Job, bool, error) {
 	status, body, err := c.do(ctx, http.MethodPost, "/api/runner/jobs/claim", nil, map[string]any{"runner": runner, "wait": wait})
 	if err != nil {
@@ -453,7 +380,6 @@ func (c *Client) Claim(ctx context.Context, runner string, wait int) (Job, bool,
 	if err := expect(status, body, http.StatusOK); err != nil {
 		return Job{}, false, err
 	}
-	// The deploy's own fields, whole (a restore's included), plus its commit.
 	var raw struct {
 		Deploy struct {
 			Deploy

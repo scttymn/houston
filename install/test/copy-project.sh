@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Copying a project to a new name, for real (docs/plans/copy-project.md,
-# Batch 6), on a fresh Houston server in an OrbStack machine (Cloudflare
-# marked connected in wildcard mode; DNS moves are the unit tests'). A
-# Forgejo container is the git host. spike-go (the spike fixture: Postgres,
-# its data volume on the machine's NFS export, SQLite in it) serves its own
-# host and spike.houston.test, the new name's default host. A poller asks
-# spike.houston.test five times a second throughout, and every answer must
-# be a 200, from spike-go until the handover and from spike after.
-#
-#   install/test/copy-project.sh           # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-copy-e2e"
@@ -71,7 +60,7 @@ fj /repos/houston/spike/keys -X POST -d "{\"title\":\"houston\",\"key\":\"$key\"
 linked=$(rails "
   link = RepoLink.last
   read = GitRemote.read(link)
-  raise \"read: #{read.problems}\" unless read.ok
+  raise \"read: \" + read.problems.to_s unless read.ok
   link.update!(preview: read.inspection, preview_sha: read.sha)
   project = ProjectLinking.new(link).save!
   project.secrets.create!(key: 'HOSTILE', value: 'x')
@@ -80,7 +69,7 @@ linked=$(rails "
 [ "$linked" = linked ] && ok "spike-go linked; secrets set" || bad "linking: $linked"
 hou volumes place data vm-nfs --project spike-go | grep -q 'data will be placed on vm-nfs' && ok "its data volume goes on vm-nfs" || bad "volumes place"
 
-wait_for_deploy() { # project, number; prints "status|error"
+wait_for_deploy() {
   local got=""
   for _ in $(seq 1 120); do
     got=$(rails "d = Project.find_by(name: '$1')&.deploys&.find_by(number: $2); puts d ? [d.status, d.error.to_s.tr(\"\\n\", ' ')].join('|') : 'none'")
@@ -91,22 +80,19 @@ wait_for_deploy() { # project, number; prints "status|error"
 }
 rails 'ChangeCheck.new(Project.find_by!(name: "spike-go")).run' >/dev/null
 result=$(wait_for_deploy spike-go 1)
-[ "${result%%|*}" = go ] && ok "spike-go deploy #1 GO" || bad "spike-go deploy #1: $result"
+[ "${result%%|*}" = go ] && ok "spike-go deploy 1 GO" || bad "spike-go deploy 1: $result"
 psql_in spike-go-db "create table t (v text); insert into t values ('kept')" >/dev/null
 for _ in $(seq 1 30); do sqlite_in spike-go_data "create table t (v); insert into t values ('kept')" >/dev/null && break; sleep 5; done
-# As an app that isn't root keeps it (valleybuiltcrossfit-go's runs as 65532):
-# the copy must come back that user's, or the app can't write it.
 vm docker run --rm --user 0 -v spike-go_data:/data --entrypoint sh houston/mission-control:local -c 'chown 65532:65532 /data/app.sqlite3 && chmod 640 /data/app.sqlite3'
 [ "$(through_proxy spike /env/DB_HOST)" = spike-go-db ] && [ "$(through_proxy spike-go /env/DB_HOST)" = spike-go-db ] &&
   ok "spike-go serves spike-go.houston.test and spike.houston.test" || bad "before: $(through_proxy spike /env/DB_HOST)"
 
-# Five requests a second (and more) at spike.houston.test, each line "<code> <db host>".
 poll_start() {
   vm docker rm -f poller >/dev/null 2>&1
   vm docker run -d --name poller --network kamal --entrypoint sh curlimages/curl:8.16.0 -c \
     'while true; do c=$(curl -s --max-time 5 -o /tmp/v -w "%{http_code}" -H "Host: spike.houston.test" http://kamal-proxy/env/DB_HOST); echo "$c $(cat /tmp/v 2>/dev/null)"; sleep 0.1; done' >/dev/null
 }
-poll_check() { # what: the db host the last answer must name
+poll_check() {
   local lines failed
   lines=$(vm docker logs poller 2>&1)
   vm docker rm -f poller >/dev/null
@@ -120,7 +106,7 @@ echo "== a push naming spike holds, and proposes the copy"
 vm sh -c "cd /tmp/spike && sed -i 's/^name: spike-go$/name: spike/' compose.yml && $gitc commit -qam 'name: spike' && git push -q origin main"
 rails 'ChangeCheck.new(Project.find_by!(name: "spike-go")).run' >/dev/null
 result=$(wait_for_deploy spike-go 2)
-case "$result" in hold*'compose.yml names "spike"'*) ok "spike-go deploy #2 HOLD: compose.yml names spike" ;; *) bad "deploy #2: $result" ;; esac
+case "$result" in hold*'compose.yml names "spike"'*) ok "spike-go deploy 2 HOLD: compose.yml names spike" ;; *) bad "deploy 2: $result" ;; esac
 hou status --project spike-go | grep -q '^hold      compose.yml names spike (#2): houston copy --confirm spike-go' && ok "houston status shows the proposal" || bad "status: $(hou status --project spike-go)"
 [ "$(through_proxy spike /env/DB_HOST)" = spike-go-db ] && ok "spike-go keeps serving" || bad "serving: $(through_proxy spike /env/DB_HOST)"
 
@@ -130,10 +116,8 @@ sleep 2
 out=$(hou copy --confirm spike-go --follow 2>&1); code=$?
 sleep 2
 poll_check spike-db
-[ "$code" = 0 ] && printf '%s' "$out" | grep -q 'Copying spike-go to spike: deploy #1 of spike.' && ok "houston copy --follow: exit 0" || bad "copy: exit $code: $(printf '%s' "$out" | tail -15)"
+[ "$code" = 0 ] && printf '%s' "$out" | grep -q 'Copying spike-go to spike: deploy [#]1 of spike.' && ok "houston copy --follow: exit 0" || bad "copy: exit $code: $(printf '%s' "$out" | tail -15)"
 log=$(vm docker compose -f /opt/houston/compose.yml exec -T mission-control bin/rails runner "print Project.find_by!(name: 'spike').deploys.find_by!(number: 1).log" 2>/dev/null)
-# (The log masks the local registry's placeholder password, "houston", even
-# inside host names: a separate task. So the handover is checked in the row.)
 for step in 'ok  data copied from spike-go' 'ok  handed over: spike\.' 'GO: spike is serving'; do
   printf '%s' "$log" | grep -q "$step" && ok "log: $step" || bad "log lacks: $step"
 done

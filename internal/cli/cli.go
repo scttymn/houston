@@ -1,4 +1,3 @@
-// Package cli is Houston's command line: commands, flags and exit codes.
 package cli
 
 import (
@@ -12,33 +11,26 @@ import (
 	"golang.org/x/term"
 )
 
-// version is stamped at build time with -ldflags "-X .../internal/cli.version=…".
 var version = "dev"
 
-// Exit codes. Commands that run a child process return the child's code.
 const (
-	exitFailure = 1 // Houston couldn't do the work (Docker missing, can't write files)
-	exitUsage   = 2 // bad flags or a bad compose file
+	exitFailure = 1
+	exitUsage   = 2
 )
 
-// Main runs the houston command line and returns the process exit code.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Runner) int {
 	var file string
 	var follow, production bool
 	code := 0
 
 	root := &cobra.Command{
-		Use:           "houston",
-		Short:         "Run and deploy a project described by compose.yml + x-houston",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		// Like docker compose, -f/--file goes before the command
-		// (houston -f other.yml dev), which frees -f for `logs -f`.
+		Use:              "houston",
+		Short:            "Run and deploy a project described by compose.yml + x-houston",
+		SilenceUsage:     true,
+		SilenceErrors:    true,
 		TraverseChildren: true,
 		Version:          version,
-		// With TraverseChildren cobra hands unknown commands to root as
-		// arguments, so root rejects them itself; plain `houston` shows help.
-		Args: cobra.ArbitraryArgs,
+		Args:             cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
@@ -125,7 +117,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Run
 			return nil
 		},
 	}
-	// Flags after the command are the command's: houston exec ls -la.
 	execCmd.Flags().SetInterspersed(false)
 	execCmd.Flags().BoolVar(&execOnServer, "server", false, "in the app running on the server, through Mission Control (houston login); no stdin or terminal")
 	execCmd.Flags().StringVar(&execProject, "project", "", "with --server: the project (default: the compose file's name)")
@@ -136,8 +127,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Run
 	})
 	inspect.Flags().BoolVar(&asJSON, "json", false, "print JSON, as Mission Control reads it")
 	root.AddCommand(inspect)
-	// deploy and rebuild: the same, rebuild without Docker's layer cache
-	// (docs/plans/rebuild.md).
 	for _, c := range []struct {
 		name, short string
 		fresh       bool
@@ -257,7 +246,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Run
 	webhook.Flags().BoolVar(&webhookRotate, "rotate", false, "make a new secret (then paste it into the git host)")
 	root.AddCommand(link, webhook)
 
-	// Cloudflare (docs/plans/cloudflare-settings.md): the view, a new token, repair.
 	var cloudflareJSON bool
 	cloudflare := command("cloudflare", "Cloudflare for this server: the tunnel and its connections, its routes, Houston's DNS records", func() int {
 		return runCloudflare(file, cloudflareJSON, stdout, stderr)
@@ -283,7 +271,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Run
 	)
 	root.AddCommand(cloudflare)
 
-	// Port 3000 (docs/plans/security-fixes.md, H3): Settings › Security.
 	var portJSON bool
 	port := &cobra.Command{
 		Use:   "port [open|close]",
@@ -519,7 +506,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Run
 	return code
 }
 
-// loadProject loads the compose file, printing every problem on failure.
 func loadProject(file string, stderr io.Writer) (*project.Project, bool) {
 	p, err := project.Load(file)
 	if err != nil {
@@ -529,10 +515,6 @@ func loadProject(file string, stderr io.Writer) (*project.Project, bool) {
 	return p, true
 }
 
-// stdinIsTerminal reports whether Houston's stdin is a terminal. Tests
-// replace it.
 var stdinIsTerminal = func() bool { return isTerminal(os.Stdin) }
 
-// isTerminal asks the OS whether f is a terminal. A character-device check
-// isn't enough: /dev/null is one too.
 func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }

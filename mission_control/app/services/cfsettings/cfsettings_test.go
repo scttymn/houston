@@ -20,9 +20,6 @@ import (
 
 var services = dns.Services{MissionControl: "http://mission-control:8080", Apps: "http://kamal-proxy:80"}
 
-// world is Houston host by host on svnmns.com: equip and estherpictures
-// (its own domain) deployed, fresh never; Cloudflare's tunnel with its
-// connections and the database's routes.
 func world(t *testing.T, token string) (*cfsettings.Settings, *cloudflaretest.Fake, func() models.Installation) {
 	t.Helper()
 	keys, _ := crypt.ParseKeys(crypt.NewKey())
@@ -94,7 +91,6 @@ func TestViewRoutes(t *testing.T) {
 	if string(b) != `{"hostname":"hooks.svnmns.com","path":"^/[a-z0-9-]+$","service":"http://mission-control:8080","drift":false}` {
 		t.Errorf("route %s", b)
 	}
-	// Edited in Cloudflare: that rule drifts, and the database's is missing.
 	fake.Configure("acct", "tun", `{"config":{"ingress":[{"hostname":"admin.svnmns.com","service":"http://elsewhere:80"},
 		{"hostname":"hooks.svnmns.com","path":"^/[a-z0-9-]+$","service":"http://mission-control:8080"},
 		{"hostname":"hooks.svnmns.com","service":"http_status:404"},{"service":"http://kamal-proxy:80"}]}}`)
@@ -102,7 +98,6 @@ func TestViewRoutes(t *testing.T) {
 	if !v.Drift || !v.Routes[0].Drift || v.Routes[1].Drift || len(v.MissingRoutes) != 1 || *v.MissingRoutes[0].Hostname != "admin.svnmns.com" {
 		t.Errorf("drift %+v %+v", v.Routes, v.MissingRoutes)
 	}
-	// A rule removed in Cloudflare: only missing, and that's drift too.
 	fake.Configure("acct", "tun", `{"config":{"ingress":[{"hostname":"hooks.svnmns.com","path":"^/[a-z0-9-]+$","service":"http://mission-control:8080"},
 		{"hostname":"hooks.svnmns.com","service":"http_status:404"},{"service":"http://kamal-proxy:80"}]}}`)
 	if v = s.Fetch(context.Background(), inst(), time.Now()); !v.Drift || len(v.MissingRoutes) != 1 {
@@ -131,9 +126,6 @@ func TestViewRecords(t *testing.T) {
 	}
 }
 
-// A failing Cloudflare is a problem, not an error; the last complete
-// answer is kept, and a failed check never replaces it: what failed is
-// shown from it.
 func TestViewProblems(t *testing.T) {
 	s, fake, inst := world(t, "cf-token")
 	if _, ok := s.Last(inst()); ok {
@@ -161,20 +153,16 @@ func TestViewProblems(t *testing.T) {
 		t.Errorf("replaced: %+v", kept)
 	}
 
-	// Before any good answer: the parts that failed are empty.
 	s2 := &cfsettings.Settings{DB: s.DB, API: s.API, Services: services}
 	if v := s2.Fetch(context.Background(), inst(), now); v.Tunnel != nil || len(v.Routes) != 0 || len(v.Problems) != 3 {
 		t.Errorf("= %+v", v)
 	}
-	// Another tunnel's answer isn't this one's.
 	s.DB.Write.Exec(`UPDATE installations SET tunnel_id = 'another'`)
 	if _, ok := s.Last(inst()); ok {
 		t.Error("another tunnel's view")
 	}
 }
 
-// A new token that passes every check replaces the old one (stored
-// encrypted), and the next look asks Cloudflare with it.
 func TestReplaceToken(t *testing.T) {
 	s, _, inst := world(t, "cf-token")
 	if s.Fetch(context.Background(), inst(), time.Now()); len(s.Fetch(context.Background(), inst(), time.Now()).Problems) != 0 {
@@ -200,7 +188,6 @@ func TestReplaceToken(t *testing.T) {
 	}
 }
 
-// Any failed check keeps the old token.
 func TestReplaceTokenRefused(t *testing.T) {
 	for _, c := range []struct {
 		name, token, want string
@@ -249,8 +236,6 @@ func TestReplaceTokenRefused(t *testing.T) {
 	}
 }
 
-// Repair puts the routes and Houston's records back: only records Houston
-// made; a project's names only once it has served.
 func TestRepair(t *testing.T) {
 	s, fake, inst := world(t, "cf-token")
 	fake.Configure("acct", "tun", `{}`)
@@ -299,7 +284,6 @@ func TestRepair(t *testing.T) {
 	}
 }
 
-// Records come a page at a time.
 func TestViewRecordPages(t *testing.T) {
 	s, fake, inst := world(t, "cf-token")
 	for i := range 101 {
@@ -310,7 +294,6 @@ func TestViewRecordPages(t *testing.T) {
 	}
 }
 
-// A project's own name among its domains isn't a domain's state.
 func TestRepairOwnName(t *testing.T) {
 	s, _, inst := world(t, "cf-token")
 	s.DB.Write.Exec(`UPDATE projects SET domains = '["equip.svnmns.com"]' WHERE id = 1`)

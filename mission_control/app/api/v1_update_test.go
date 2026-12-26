@@ -22,7 +22,6 @@ import (
 
 const composeLabels = `{"com.docker.compose.project.config_files":"/opt/houston/compose.yml","com.docker.compose.project.working_dir":"/opt/houston"}`
 
-// updatable is a v0.4.2 server installed by the installer, v0.4.3 out.
 func updatable(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake) {
 	t.Helper()
 	a, _ := remote(t)
@@ -86,13 +85,11 @@ func TestV1UpdateRefused(t *testing.T) {
 	if n != 0 {
 		t.Errorf("%d updates", n)
 	}
-	// A null version is the latest.
 	if w := v1(h, "POST", "/update", personal, `{"version":null}`, nil); w.Code != 202 {
 		t.Errorf("null = %d %s", w.Code, w.Body.String())
 	}
 }
 
-// Check asks GitHub now.
 func TestV1CheckRelease(t *testing.T) {
 	a, _, _ := updatable(t)
 	tag := "v0.4.5"
@@ -126,7 +123,6 @@ func TestV1CheckRelease(t *testing.T) {
 	is(t, v1(h, "POST", "/update/check", "", "", nil), 401, `{"error":"the API token is missing, wrong or revoked"}`)
 }
 
-// Deploys and backups wait for the update.
 func TestUpdateHolds(t *testing.T) {
 	a, h, _ := updatable(t)
 	exec(t, a, `INSERT INTO storage_locations (id, name, kind) VALUES (1, 'nas', 'nfs')`)
@@ -183,7 +179,6 @@ func TestV1Port(t *testing.T) {
 		t.Errorf("the choice changed: %v", got)
 	}
 
-	// Closed: bound to 127.0.0.1 (read afresh by a new process).
 	closed := &dockercmdtest.Fake{}
 	closed.On(dockercmdtest.OK(`{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"3000"}]}`), "inspect")
 	a.Port = &port.Port{DB: a.DB, Own: owncontainer.Own{Docker: closed, Hostname: "mc"}}
@@ -194,8 +189,6 @@ func TestV1Port(t *testing.T) {
 	is(t, v1(a.Handler(), "GET", "/port", personal, "", nil), 200, `{"open":null,"address":null,"saved":"open"}`)
 }
 
-// A project's logs: its running app container's, the last lines, or
-// followed.
 func TestV1Logs(t *testing.T) {
 	_, h, fake := updatable(t)
 	ps := []string{"ps", "--filter", "label=service=shop", "--filter", "label=role=web", "--format", "{{.Names}}"}
@@ -221,7 +214,6 @@ func TestV1Logs(t *testing.T) {
 	is(t, v1(h, "GET", "/projects/nope/logs", personal, "", nil), 404, `{"error":"no project nope"}`)
 }
 
-// A project's view has its app's stats, read while someone looks.
 func TestV1ProjectStats(t *testing.T) {
 	_, h, fake := updatable(t)
 	fake.On(dockercmdtest.OK(`{"ID":"w1","Name":"shop-web-`+sha1+`","CPUPerc":"12.50%","MemUsage":"300MiB / 1GiB"}`), "stats")

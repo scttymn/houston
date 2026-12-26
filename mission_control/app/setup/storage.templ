@@ -7,8 +7,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// StoragePage is step 3: the storage form, then the location made (l) and
-// its password to save.
 templ StoragePage(page layout.Page, l *models.StorageLocation, form storage.Setup, saved storage.Saved, unsaved bool) {
 	@layout.Layout(page) {
 		<main class="setup">

@@ -14,7 +14,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// project is the project the path names ({name}), or the 404 in its words.
 func (c V1) project(r *http.Request) (models.Project, error) {
 	name := r.PathValue("name")
 	p, err := models.New(c.DB.Read).ProjectByName(r.Context(), name)
@@ -24,7 +23,6 @@ func (c V1) project(r *http.Request) (models.Project, error) {
 	return p, err
 }
 
-// Projects is GET /api/v1/projects: every project, by name.
 func (c V1) Projects(w http.ResponseWriter, r *http.Request) error {
 	ctx, now := r.Context(), time.Now()
 	q := models.New(c.DB.Read)
@@ -48,7 +46,6 @@ func (c V1) Projects(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"projects": views})
 }
 
-// Project is GET /api/v1/projects/{name}: one, in detail.
 func (c V1) Project(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -66,10 +63,8 @@ func (c V1) Project(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, v)
 }
 
-// DeploysPerPage is how many deploys a page of them has.
 const DeploysPerPage = 20
 
-// Deploys is GET /api/v1/projects/{name}/deploys?page=N: newest first.
 func (c V1) Deploys(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -90,8 +85,6 @@ func (c V1) Deploys(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"deploys": views})
 }
 
-// Deploy is GET /api/v1/projects/{name}/deploys/{number} (or latest), with
-// its steps and its log from ?log_from.
 func (c V1) Deploy(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -116,7 +109,6 @@ func (c V1) Deploy(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, viewDeployWithLog(d, from, time.Now()))
 }
 
-// ShowBackup is GET /api/v1/projects/{name}/backups/{id} (or latest).
 func (c V1) ShowBackup(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -140,7 +132,6 @@ func (c V1) ShowBackup(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, viewBackup(run, time.Now()))
 }
 
-// Settings is GET /api/v1/settings.
 func (c V1) Settings(w http.ResponseWriter, r *http.Request) error {
 	inst, err := models.New(c.DB.Read).CurrentInstallation(r.Context())
 	if err != nil {
@@ -149,7 +140,6 @@ func (c V1) Settings(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]string{"base_domain": inst.BaseDomain, "time_zone": inst.TimeZone})
 }
 
-// Storage is GET /api/v1/storage: the locations that were verified.
 func (c V1) Storage(w http.ResponseWriter, r *http.Request) error {
 	locations, err := models.New(c.DB.Read).VerifiedLocations(r.Context())
 	if err != nil {
@@ -173,8 +163,6 @@ type volumeView struct {
 	Placed   bool    `json:"placed"`
 }
 
-// Volumes is GET /api/v1/projects/{name}/volumes: each named volume and
-// where it lives.
 func (c V1) Volumes(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -199,7 +187,6 @@ func (c V1) Volumes(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"volumes": views})
 }
 
-// linked is p, if it's linked to a repo (a webhook needs one).
 func linked(p models.Project) error {
 	if p.RepoUrl == "" {
 		return web.Status(http.StatusUnprocessableEntity, fmt.Errorf("%s isn't linked to a repo (houston link)", p.Name))
@@ -207,8 +194,6 @@ func linked(p models.Project) error {
 	return nil
 }
 
-// Webhook is GET /api/v1/projects/{name}/webhook: where the git host rings,
-// and its secret until a push has been verified with it.
 func (c V1) Webhook(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err == nil {
@@ -239,8 +224,6 @@ type secretRow struct {
 	UpdatedAt *time.Time `json:"updated_at"`
 }
 
-// Secrets is GET /api/v1/projects/{name}/secrets: each variable
-// compose.yml references, whether it has a value, never the value.
 func (c V1) Secrets(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -266,8 +249,6 @@ func (c V1) Secrets(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"secrets": list})
 }
 
-// freshStats reads the apps' stats when the last reading is old: someone's
-// looking.
 func (c V1) freshStats(ctx context.Context, now time.Time) {
 	if c.Stats == nil {
 		return

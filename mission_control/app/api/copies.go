@@ -16,7 +16,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/handover"
 )
 
-// copyView is a copy as the API shows it.
 type copyView struct {
 	ID           int64      `json:"id"`
 	From         string     `json:"from"`
@@ -45,8 +44,6 @@ func (c Controller) viewCopy(ctx context.Context, cp models.ProjectCopy) copyVie
 	return v
 }
 
-// ownCopy is the copy deploy the request names, and its copy, if the
-// caller holds its token and it's in flight.
 func (c Controller) ownCopy(r *http.Request) (models.Deploy, models.ProjectCopy, error) {
 	var cp models.ProjectCopy
 	d, err := c.ownDeploy(r, "copy", func(d models.Deploy) error {
@@ -62,8 +59,6 @@ func (c Controller) ownCopy(r *http.Request) (models.Deploy, models.ProjectCopy,
 	return d, cp, err
 }
 
-// dataView is where a copy's data stands: its snapshot, then its restore,
-// as backups are shown; or without one, what it is.
 func (c Controller) dataView(data models.CopyData, now time.Time) any {
 	if data.Run == nil {
 		return map[string]any{"id": 0, "status": data.Status, "error": orNull(data.Error)}
@@ -75,8 +70,6 @@ func (c Controller) dataView(data models.CopyData, now time.Time) any {
 	return v
 }
 
-// CreateCopyData is POST /api/deploys/{id}/copy_data: the old project's
-// snapshot asked for (202), once; a retried POST gets the same run.
 func (c Controller) CreateCopyData(w http.ResponseWriter, r *http.Request) error {
 	d, _, err := c.ownCopy(r)
 	if err != nil {
@@ -94,9 +87,6 @@ func (c Controller) CreateCopyData(w http.ResponseWriter, r *http.Request) error
 	return web.JSON(w, http.StatusAccepted, c.dataView(data, now))
 }
 
-// ShowCopyData is GET /api/deploys/{id}/copy_data: where the data stands,
-// the snapshot while it runs, then the restore (asked for once the
-// snapshot is GO).
 func (c Controller) ShowCopyData(w http.ResponseWriter, r *http.Request) error {
 	d, _, err := c.ownCopy(r)
 	if err != nil {
@@ -114,13 +104,10 @@ func (c Controller) ShowCopyData(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, c.dataView(data, now))
 }
 
-// handover is the hosts' handover for a copy.
 func (c Controller) handover(inst models.Installation) handover.Handover {
 	return handover.Handover{DB: c.DB, Docker: c.DockerCLI, Installation: inst, Cloudflare: c.Cloudflare}
 }
 
-// Handover is POST /api/deploys/{id}/handover: the hosts the old and new
-// projects share, handed to the new one, then its domains pointed.
 func (c Controller) Handover(w http.ResponseWriter, r *http.Request) error {
 	d, cp, err := c.ownCopy(r)
 	if err != nil {
@@ -138,7 +125,6 @@ func (c Controller) Handover(w http.ResponseWriter, r *http.Request) error {
 	}
 	var moved []string
 	err = handover.Locked(func() error {
-		// A cancel may have ended the deploy since the check above.
 		if d, err := models.New(c.DB.Read).DeployByID(ctx, d.ID); err != nil || !d.InFlight() {
 			if err != nil {
 				return err
@@ -162,8 +148,6 @@ func (c Controller) Handover(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string][]string{"handed_over": moved})
 }
 
-// pointCopyDomains points the new project's domains, now its own. Best
-// effort: its first GO points them as well.
 func (c Controller) pointCopyDomains(ctx context.Context, inst models.Installation, p models.Project) {
 	if !inst.CloudflareConnectedAt.Valid || inst.CloudflareApiToken.Reveal() == "" {
 		return
@@ -181,19 +165,15 @@ func (c Controller) pointCopyDomains(ctx context.Context, inst models.Installati
 	}
 }
 
-// readRepo reads a project's repo at its branch head.
 func (c Controller) readRepo(ctx context.Context, p models.Project) (string, *mission.Inspection, string) {
 	return c.Git.Read(ctx, gitremote.Link{RepoURL: p.RepoUrl, Branch: p.Branch, ComposePath: p.ComposePath, DeployKey: p.DeployKeyPrivate.Reveal()})
 }
 
-// by is who a personal API request is: "token <name>".
 func by(r *http.Request) string {
 	token, _ := web.Get(r, tokenKey)
 	return "token " + token.Name
 }
 
-// RequestCopy is POST /api/v1/projects/{name}/copy {confirm}: the project
-// copied to the new name its latest deploy proposes (202).
 func (c V1) RequestCopy(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -217,7 +197,6 @@ func (c V1) RequestCopy(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusAccepted, map[string]any{"copy": c.viewCopy(ctx, cp)})
 }
 
-// copyOf is the copy that made the project the request names.
 func (c V1) copyOf(r *http.Request) (models.Project, models.ProjectCopy, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -230,8 +209,6 @@ func (c V1) copyOf(r *http.Request) (models.Project, models.ProjectCopy, error) 
 	return p, cp, nil
 }
 
-// CancelCopy is POST /api/v1/projects/{name}/copy/cancel: a copy that
-// hasn't taken hosts over ends, and its new project goes.
 func (c V1) CancelCopy(w http.ResponseWriter, r *http.Request) error {
 	_, cp, err := c.copyOf(r)
 	if err != nil {
@@ -258,9 +235,6 @@ func (c V1) CancelCopy(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"copy": c.viewCopy(ctx, cp)})
 }
 
-// UndoCopy is POST /api/v1/projects/{name}/copy/undo {confirm}: after a
-// GO copy, while the old project is there, the shared hosts go back to it,
-// then the new project is deleted (its backups kept, as any delete).
 func (c V1) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -294,8 +268,6 @@ func (c V1) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusAccepted, map[string]any{"deletion": c.viewDeletion(ctx, deletion, false), "copy": c.viewCopy(ctx, cp)})
 }
 
-// cleanUpCopies queues the clean-up of copies whose deploy was abandoned.
-// Best effort: a copy left behind is deleted by hand.
 func (c Controller) cleanUpCopies(ctx context.Context, ids []int64) {
 	for _, id := range ids {
 		if _, err := c.CopyCleanUp.Enqueue(ctx, models.CopyArgs{ID: id}); err != nil {

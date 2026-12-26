@@ -1,14 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Marks the menu link of the section in view. The links are plain anchors,
-// so the menu works without this; this only moves the highlight.
-//
-// A clicked link stays marked until the reader scrolls by hand: the last
-// sections can't reach the top of the window (the page ends first), so
-// "the section at the top" would otherwise mark the one above them. At the
-// very bottom, the last section is the one in view.
 export default class extends Controller {
-  static TOP = 120 // px below the window's top that counts as "in view"
+  static TOP = 120
 
   connect() {
     this.links = [ ...this.element.querySelectorAll("a[href*='#']") ]
@@ -16,14 +9,8 @@ export default class extends Controller {
     if (this.sections.length === 0) return
 
     this.chosen = this.sections.some((section) => `#${section.id}` === location.hash) ? location.hash.slice(1) : null
-    this.onScroll = () => {
-      if (this.pending) return
-      this.pending = true
-      requestAnimationFrame(() => { this.pending = false; this.update() })
-    }
+    this.onScroll = () => this.update()
     this.release = () => { this.chosen = null }
-    // A page refresh in place (a Turbo morph, as Check for updates does)
-    // puts the menu back as the server sent it, unmarked: mark it again.
     this.onMorph = () => this.update()
     document.addEventListener("turbo:morph", this.onMorph)
     window.addEventListener("scroll", this.onScroll, { passive: true })
@@ -58,8 +45,6 @@ export default class extends Controller {
     this.reveal(this.links.find((link) => link.hash === `#${id}`))
   }
 
-  // When the menu is a row that scrolls sideways (Settings' chips on a
-  // phone), the marked link stays in sight.
   reveal(link) {
     const nav = this.element
     if (!link || nav.scrollWidth <= nav.clientWidth) return

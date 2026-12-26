@@ -128,7 +128,6 @@ const deleteProject = `-- name: DeleteProject :exec
 DELETE FROM projects WHERE id = ?
 `
 
-// Its deploys, secrets and container names go with it; its deletions stay.
 func (q *Queries) DeleteProject(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, deleteProject, id)
 	return err
@@ -188,7 +187,6 @@ WHERE location.acknowledged_at IS NOT NULL
   AND location.id IN (SELECT deletion.snapshot_location_id FROM project_deletions deletion WHERE deletion.name = ?) ORDER BY location.name
 `
 
-// The locations holding the final snapshots of deleted projects of a name.
 func (q *Queries) DeletionSnapshotLocations(ctx context.Context, name string) ([]StorageLocation, error) {
 	rows, err := q.db.QueryContext(ctx, deletionSnapshotLocations, name)
 	if err != nil {
@@ -253,13 +251,10 @@ func (q *Queries) FinishDeletion(ctx context.Context, arg FinishDeletionParams) 
 }
 
 const holdingDeletion = `-- name: HoldingDeletion :one
-
 SELECT id, project_id, name, repo_url, requested_by, delete_backups, status, step, error, log, snapshot_id, snapshot_location_id, heartbeat_at, started_at, removing_at, finished_at, created_at, updated_at FROM project_deletions WHERE project_id = ?
   AND (status IN ('queued', 'running') OR (status = 'no_go' AND removing_at IS NOT NULL)) ORDER BY id DESC LIMIT 1
 `
 
-// A deletion holds its project while it's queued or running, and after a
-// removal step stopped it (asking again resumes it).
 func (q *Queries) HoldingDeletion(ctx context.Context, projectID sql.NullInt64) (ProjectDeletion, error) {
 	row := q.db.QueryRowContext(ctx, holdingDeletion, projectID)
 	var i ProjectDeletion
@@ -399,7 +394,6 @@ type NoteDeletionParams struct {
 	ID   int64
 }
 
-// A line on the log after it's done (the registry's clean-up).
 func (q *Queries) NoteDeletion(ctx context.Context, arg NoteDeletionParams) error {
 	_, err := q.db.ExecContext(ctx, noteDeletion, arg.Line, arg.Now, arg.ID)
 	return err
@@ -536,7 +530,6 @@ func (q *Queries) VolumeLocationsOf(ctx context.Context, projectID int64) ([]Sto
 }
 
 const writeDeletion = `-- name: WriteDeletion :execrows
-
 UPDATE project_deletions SET log = ?1, step = ?2, updated_at = ?3
 WHERE id = ?4 AND status = 'running' AND started_at = ?5
 `
@@ -549,8 +542,6 @@ type WriteDeletionParams struct {
 	StartedAt sql.NullTime
 }
 
-// Writes below go through the claim: only while the deletion is still this
-// job's (asking again takes a silent one over).
 func (q *Queries) WriteDeletion(ctx context.Context, arg WriteDeletionParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, writeDeletion,
 		arg.Log,

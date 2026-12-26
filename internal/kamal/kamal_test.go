@@ -26,7 +26,6 @@ func load(t *testing.T, path string) *project.Project {
 	return p
 }
 
-// parse builds a project from compose text, for the table tests.
 func parse(t *testing.T, compose string) *project.Project {
 	t.Helper()
 	p, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(compose))
@@ -49,8 +48,6 @@ func config(t *testing.T, p *project.Project, tg Target) map[string]any {
 	return m
 }
 
-// assertGolden compares Config's output with a hand-written expected file as
-// YAML values, so layout isn't pinned but every key and value is.
 func assertGolden(t *testing.T, got map[string]any, golden string) {
 	t.Helper()
 	data, err := os.ReadFile(golden)
@@ -87,8 +84,6 @@ func TestConfigPostgresAccessory(t *testing.T) {
 	assertGolden(t, config(t, load(t, "testdata/phoenix.compose.yml"), target), "testdata/phoenix.deploy.yml")
 }
 
-// The spike deploys spike.deploy.yml on a real server; this keeps it equal to
-// what the generator writes.
 func TestConfigSpikeFixture(t *testing.T) {
 	assertGolden(t, config(t, load(t, "testdata/spike/compose.yml"), Target{BaseDomain: "houston.test", Arch: "arm64"}), "testdata/spike.deploy.yml")
 	secrets, err := SecretsFile(load(t, "testdata/spike/compose.yml"))
@@ -293,9 +288,6 @@ x-houston:
 	}
 }
 
-// A secret can only reach the server as environment: Kamal's cmd, image and
-// docker options are plain text on the host. And Kamal leaves ${…} in option
-// values unescaped for the host shell, so it's refused there too.
 func TestConfigRejectsSecretsOutsideEnvironment(t *testing.T) {
 	p := parse(t, `name: shop
 services:
@@ -368,7 +360,6 @@ func TestConfigIsDeterministic(t *testing.T) {
 	}
 }
 
-// A value-less environment entry has no shell on the server to take it from.
 func TestConfigRejectsWhatCantReachTheServer(t *testing.T) {
 	p := parse(t, `name: shop
 services:
@@ -389,10 +380,6 @@ x-houston:
 	}
 }
 
-// Kamal writes environment through docker env files, which are read
-// literally, after escaping values with Ruby's String#dump: a backslash
-// arrives doubled, and a tab or line break as \t or \n. Houston refuses them
-// rather than deploy a different value.
 func TestConfigRejectsValuesKamalCantCarry(t *testing.T) {
 	p := parse(t, `name: shop
 services:
@@ -416,10 +403,6 @@ x-houston:
 	}
 }
 
-// CarrierValue is how houston deploy hands a secret to the Kamal container.
-// Kamal's dotenv runs command substitution on the secrets file (printenv),
-// then variable substitution on the result; a backslash before $ keeps the
-// $ literal, and $( is never a variable.
 func TestCarrierValue(t *testing.T) {
 	for _, tc := range []struct{ value, carrier string }{
 		{"plain", "plain"},
@@ -443,8 +426,6 @@ func TestCarrierValue(t *testing.T) {
 	}
 }
 
-// The spike's HOSTILE carrier is written by hand in kamal-spike-inside.sh;
-// this keeps it equal to what houston deploy would pass.
 func TestCarrierValueSpikeFixture(t *testing.T) {
 	hostile := "$(touch /workdir/pwned-dollar) `touch /workdir/pwned-backtick` $HOME ${HOME} $$HOME 'single' \"double\" <%= 1 + 1 %> café"
 	want := "$(touch /workdir/pwned-dollar) `touch /workdir/pwned-backtick` \\$HOME \\${HOME} \\$\\$HOME 'single' \"double\" <%= 1 + 1 %> café"
@@ -453,8 +434,6 @@ func TestCarrierValueSpikeFixture(t *testing.T) {
 	}
 }
 
-// Houston's registry login owns KAMAL_REGISTRY_PASSWORD; composite secret
-// names only ever contain letters, digits and _.
 func TestConfigSecretNamesAreSafe(t *testing.T) {
 	p := parse(t, `name: shop
 services:
@@ -557,15 +536,11 @@ func TestAppEnv(t *testing.T) {
 	if _, err := AppEnv(p, 1, map[string]string{}); err == nil {
 		t.Error("AppEnv without the secrets' values: want an error")
 	}
-	// The release hook mounts what the app mounts.
 	if got := AppVolumes(p, 1); !reflect.DeepEqual(got, []string{"phoenixapp_media:/media"}) {
 		t.Errorf("AppVolumes = %v", got)
 	}
 }
 
-// houston deploy compares this label with the running accessory's and
-// reboots it when they differ: Kamal's own boot skips an accessory whose
-// container exists, so a changed image would never apply.
 func TestAccessoryConfigLabel(t *testing.T) {
 	label := func(compose string) string {
 		t.Helper()
@@ -604,10 +579,6 @@ x-houston:
 	}
 }
 
-// An accessory's limits reach the server too, as they do in houston dev
-// (docker compose applies them to every service): a capped database on a
-// shared server is capped. Its config label changes with them, so a
-// running accessory is rebooted onto the new limit (volumes kept).
 func TestAccessoryResourceLimits(t *testing.T) {
 	compose := func(limits string) *project.Project {
 		return parse(t, `name: shop
@@ -640,9 +611,6 @@ x-houston:
 	}
 }
 
-// A copy's deploy (docs/plans/copy-project.md): the hosts the old project
-// still serves are left for the handover, and a placeholder keeps the
-// service from being kamal-proxy's catch-all.
 func TestProxyHostsForACopy(t *testing.T) {
 	p := parse(t, `name: shop
 services:

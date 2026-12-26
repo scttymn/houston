@@ -1,7 +1,3 @@
-// Package registry is Houston's own image registry, as a deletion needs
-// it: a project's manifests
-// deleted, then the space freed by the registry's garbage collection once
-// nothing is being pushed.
 package registry
 
 import (
@@ -17,7 +13,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// manifestTypes are what a tag's manifest may be.
 var manifestTypes = strings.Join([]string{
 	"application/vnd.docker.distribution.manifest.v2+json",
 	"application/vnd.oci.image.manifest.v1+json",
@@ -25,20 +20,15 @@ var manifestTypes = strings.Join([]string{
 	"application/vnd.docker.distribution.manifest.list.v2+json",
 }, ", ")
 
-// Config is the registry's configuration file, for its garbage collection.
 const Config = "/etc/distribution/config.yml"
 
-// Registry is where it answers, and how to find its container.
 type Registry struct {
-	// URL is HOUSTON_REGISTRY_URL: http://registry:5000.
-	URL string
-	// ComposeProject is HOUSTON_COMPOSE_PROJECT: houston.
+	URL            string
 	ComposeProject string
 	Docker         dockercmd.Runner
 	HTTP           *http.Client
 }
 
-// Error is the registry saying no, or not answering.
 type Error string
 
 func (e Error) Error() string { return string(e) }
@@ -62,7 +52,6 @@ func (r Registry) request(ctx context.Context, method, path, accept string) (*ht
 	return resp, nil
 }
 
-// words is an answer's status and its error codes.
 func words(resp *http.Response) string {
 	var body struct {
 		Errors []struct{ Code string } `json:"errors"`
@@ -81,8 +70,6 @@ func words(resp *http.Response) string {
 	return s
 }
 
-// DeleteRepository deletes every manifest of repository name, and is how
-// many (none there: 0). The space is freed later, by Clean.
 func (r Registry) DeleteRepository(ctx context.Context, name string) (int, error) {
 	listed, err := r.request(ctx, "GET", "/v2/"+name+"/tags/list", "")
 	if err != nil {
@@ -143,7 +130,6 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// Container is the running registry's container id, or "".
 func (r Registry) Container(ctx context.Context) string {
 	ran := r.Docker.Run(ctx, []string{"ps", "-q", "--filter", "label=com.docker.compose.project=" + r.ComposeProject,
 		"--filter", "label=com.docker.compose.service=registry"}, dockercmd.Opts{Timeout: 10 * time.Second})
@@ -153,8 +139,6 @@ func (r Registry) Container(ctx context.Context) string {
 	return ""
 }
 
-// DeletesEnabled is whether the registry lets manifests be deleted (the
-// installer turns it on).
 func (r Registry) DeletesEnabled(ctx context.Context) bool {
 	id := r.Container(ctx)
 	if id == "" {
@@ -165,12 +149,8 @@ func (r Registry) DeletesEnabled(ctx context.Context) bool {
 	return ran.OK && json.Unmarshal([]byte(ran.Output), &env) == nil && contains(env, "REGISTRY_STORAGE_DELETE_ENABLED=true")
 }
 
-// ErrBusy is the registry's clean-up waiting: a deploy is pushing, or a
-// clean-up already runs.
 var ErrBusy = errors.New("busy")
 
-// Collect runs the registry's garbage collection: what it freed, in its
-// words (or "").
 func (r Registry) Collect(ctx context.Context) (string, error) {
 	id := r.Container(ctx)
 	if id == "" {

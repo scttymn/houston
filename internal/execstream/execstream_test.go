@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// The bytes on the wire, exactly: kind, big-endian length, payload.
 func TestWriterFrames(t *testing.T) {
 	var buf bytes.Buffer
 	flushes := 0
@@ -27,7 +26,7 @@ func TestWriterFrames(t *testing.T) {
 func TestRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf, nil)
-	big := strings.Repeat("x", maxFrame+10) // split into two frames
+	big := strings.Repeat("x", maxFrame+10)
 	w.Stdout().Write([]byte("out "))
 	w.Stderr().Write([]byte("err"))
 	w.Stdout().Write([]byte(big))

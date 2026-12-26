@@ -13,11 +13,6 @@ import (
 	"github.com/scttymn/houston/internal/variant"
 )
 
-// runExec implements `houston exec CMD [ARGS...]`
-// (docs/plans/exec-and-init-name.md): the command in this checkout's dev
-// instance, the one `houston dev` runs here. In the app container when it's
-// running; otherwise in a one-off container of the same Compose project, so
-// the same image, code, volumes and .env. The exit code is the command's.
 func runExec(file string, command []string, stderr io.Writer, d docker.Runner) int {
 	abs, err := filepath.Abs(file)
 	if err != nil {
@@ -52,7 +47,6 @@ func runExec(file string, command []string, stderr io.Writer, d docker.Runner) i
 		return runDocker(d, stderr, slices.Concat(args, []string{id}, command)...)
 	}
 
-	// Not running: a one-off, set up as houston dev sets up the app.
 	envFile := filepath.Join(dir, ".env")
 	fromMain := ""
 	if _, err := os.Stat(envFile); errors.Is(err, fs.ErrNotExist) {
@@ -80,8 +74,6 @@ func runExec(file string, command []string, stderr io.Writer, d docker.Runner) i
 	}
 	base = append(base, "--project-directory", dir, "-f", abs, "-f", override)
 
-	// Compose starts the app's dependencies for the run; when nothing of the
-	// project was running, they're stopped again afterwards.
 	wasRunning := len(running(d, n.Project)) > 0
 	run := []string{"run", "--rm"}
 	if !stdinIsTerminal() {

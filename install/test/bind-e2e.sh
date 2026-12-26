@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# Port 3000 and what Mission Control believes about a request
-# (docs/plans/security-fixes.md, H3, M1, L1), on a throwaway OrbStack
-# machine with the real installer, Thruster and Docker. Cloudflare isn't
-# called: setup is marked connected inside the machine, which is what the
-# installer asks.
-#   - a first install opens port 3000 to the network; Mission Control sees
-#     that from its own container
-#   - Settings › Security closes it (PortSwitch, what the button calls):
-#     Mission Control recreates itself bound to 127.0.0.1, compose.yml as it
-#     was; a rerun keeps it closed, and says how to reach it
-#   - opened again the same way, a rerun keeps it open
-#   - HOUSTON_BIND overrides the saved choice for one run
-#   - a spoofed X-Forwarded-For or Client-Ip doesn't escape the sign-in limit
-#   - a spoofed X-Forwarded-Host doesn't take hooks.<base> to the admin
-#   - Mission Control looks up addresses in Docker's DNS (as it does cloudflared's)
-#
-#   install/test/bind-e2e.sh            (KEEP=1 keeps the machine)
-# shellcheck disable=SC2016,SC2015 # single-quoted commands run inside the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-bind-test"
@@ -40,8 +22,6 @@ ip=$(vm sh -c "hostname -I | awk '{print \$1}'")
 check "port 3000 answers on the network ($ip)" vm curl -fsS -o /dev/null "http://$ip:3000/up"
 grep -qF "Settings › Security" /tmp/houston-bind-1.log && ok "the report says where to close port 3000" || bad "report: $(tail -4 /tmp/houston-bind-1.log)"
 [ "$(mc 'p PortExposure.open?')" = true ] && ok "Mission Control sees port 3000 open, from its own container" || bad "PortExposure.open? said $(mc 'p PortExposure.open?')"
-# cloudflared restarts until setup gives it a token, and Docker's DNS names
-# only running containers, so the lookup is proven on the registry.
 addresses=$(mc 'ENV["HOUSTON_TUNNEL_HOST"] = "registry"; p ForwardedHeaders.lookup')
 [[ "$addresses" =~ ^\[\"[0-9.]+\"\]$ ]] && ok "Mission Control looks up a service in Docker's DNS: $addresses" || bad "lookup: $addresses"
 
@@ -49,7 +29,6 @@ echo "== what Mission Control believes, through the real Thruster"
 mc 'Installation.current.update!(base_domain: "houston.test"); User.create!(email_address: "a@houston.test", password: SecureRandom.hex(16))' >/dev/null
 code=$(vm curl -s -o /dev/null -w '%{http_code}' -H "Host: hooks.houston.test" -H "X-Forwarded-Host: admin.houston.test" "http://127.0.0.1:3000/sign-in")
 [ "$code" = 404 ] && ok "hooks.<base> with a spoofed X-Forwarded-Host: 404" || bad "hooks.<base> with X-Forwarded-Host answered $code"
-# 11 failed sign-ins, each claiming another address: the 11th is limited.
 read -r -d '' attempts <<'IN_VM' || true
 for i in $(seq 1 11); do
   jar=$(mktemp)

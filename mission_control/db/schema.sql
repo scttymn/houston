@@ -1,6 +1,3 @@
--- The schema as the migrations leave it, for sqlc and for reading. It's
--- written from the migrations; don't edit it by hand.
-
 CREATE TABLE api_tokens (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 50),
@@ -14,18 +11,15 @@ CREATE TABLE backup_runs (
   project_id INTEGER NOT NULL REFERENCES projects (id),
   location_id INTEGER NOT NULL REFERENCES storage_locations (id),
   operation TEXT NOT NULL DEFAULT 'backup' CHECK (operation IN ('backup', 'restore')),
-  -- final: a deleted project's last snapshot, which retention never forgets.
   kind TEXT NOT NULL CHECK (kind IN ('auto', 'deploy', 'restore', 'final')),
   reason TEXT NOT NULL CHECK (reason IN ('schedule', 'manual', 'deploy', 'restore', 'delete', 'copy')),
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'go', 'no_go', 'skipped')),
   deploy_number INTEGER,
-  -- The local day a scheduled backup is for (YYYY-MM-DD).
   scheduled_for TEXT,
   sha TEXT NOT NULL DEFAULT '',
   snapshot_id TEXT NOT NULL DEFAULT '',
   source_snapshot_id TEXT NOT NULL DEFAULT '',
   bytes INTEGER,
-  -- What the backup found to hold (volumes, databases).
   found TEXT NOT NULL DEFAULT '{}',
   error TEXT NOT NULL DEFAULT '' CHECK (length(error) <= 4000),
   log TEXT NOT NULL DEFAULT '',
@@ -49,7 +43,6 @@ CREATE TABLE deploys (
   step TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
   log TEXT NOT NULL DEFAULT '',
-  -- The runner that claimed it; '' for a houston deploy by hand.
   runner TEXT NOT NULL DEFAULT '',
   proposed_name TEXT NOT NULL DEFAULT '',
   token_digest TEXT NOT NULL DEFAULT '',
@@ -58,7 +51,6 @@ CREATE TABLE deploys (
   switched_at DATETIME,
   source_location_id INTEGER REFERENCES storage_locations (id),
   source_snapshot_id TEXT NOT NULL DEFAULT '',
-  -- A restore's check sync, applied at its switch; NULL without one.
   sync_payload TEXT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -96,7 +88,6 @@ CREATE TABLE project_copies (
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'go', 'no_go')),
   error TEXT NOT NULL DEFAULT '' CHECK (length(error) <= 4000),
   log TEXT NOT NULL DEFAULT '',
-  -- The hosts the new project took over from the old, JSON.
   handed_over TEXT NOT NULL DEFAULT '[]',
   handed_over_at DATETIME,
   undone_at DATETIME,
@@ -118,7 +109,6 @@ CREATE TABLE project_deletions (
   snapshot_location_id INTEGER REFERENCES storage_locations (id),
   heartbeat_at DATETIME NOT NULL,
   started_at DATETIME,
-  -- Set once removal begins: from then on, asking again resumes it.
   removing_at DATETIME,
   finished_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -147,7 +137,6 @@ CREATE TABLE projects (
   app_service TEXT NOT NULL,
   services TEXT NOT NULL DEFAULT '[]',
   domains TEXT NOT NULL DEFAULT '[]',
-  -- domain -> {state, reason}, as the last sync or GO pointed them
   domain_states TEXT NOT NULL DEFAULT '{}',
   variables TEXT NOT NULL DEFAULT '[]',
   volumes TEXT NOT NULL DEFAULT '[]',
@@ -156,7 +145,6 @@ CREATE TABLE projects (
   deploy_rule TEXT NOT NULL DEFAULT '{}',
   health TEXT NOT NULL,
   port INTEGER NOT NULL,
-  -- The data generation serving: a restore builds the next beside it.
   data_generation INTEGER NOT NULL DEFAULT 1,
   keep_auto INTEGER NOT NULL DEFAULT 14,
   keep_deploy INTEGER NOT NULL DEFAULT 10,
@@ -175,7 +163,6 @@ CREATE TABLE projects (
   maintenance_since DATETIME,
   maintenance_by TEXT NOT NULL DEFAULT '',
   maintenance_message TEXT NOT NULL DEFAULT '' CHECK (length(maintenance_message) <= 500),
-  -- The project's own maintenance page; '' is Houston's.
   maintenance_page TEXT NOT NULL DEFAULT '',
   synced_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -189,7 +176,6 @@ CREATE TABLE repo_links (
   deploy_key_private TEXT NOT NULL,
   deploy_key_public TEXT NOT NULL,
   webhook_secret TEXT NOT NULL DEFAULT '',
-  -- houston inspect's answer, JSON; NULL until the file is read.
   preview TEXT,
   preview_sha TEXT NOT NULL DEFAULT '',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -216,7 +202,6 @@ CREATE TABLE server_updates (
   to_version TEXT NOT NULL,
   from_version TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'go', 'rolled_back', 'no_go')),
-  -- The installer's latest step, and the helper's log (its last lines).
   step TEXT NOT NULL DEFAULT '',
   log TEXT NOT NULL DEFAULT '',
   started_at DATETIME NOT NULL,

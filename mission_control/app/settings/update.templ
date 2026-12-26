@@ -12,10 +12,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// updateSteps are the installer's steps so far (its "==> " lines), each
-// with its state: the last is current while it runs, the one that broke
-// failed. After a rollback that's the step before the helper put the old
-// version back; the old version's own steps are done.
 func updateSteps(u models.ServerUpdate) [][2]string {
 	var names []string
 	for _, line := range strings.Split(u.Log, "\n") {

@@ -1,6 +1,4 @@
 .cache/
-# What the build makes (`mission-control assets`): the scripts minified, the
-# pictures' copies.
 assets/built/*
 !assets/built/.gitkeep
 .env

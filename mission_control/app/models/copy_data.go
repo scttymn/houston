@@ -9,12 +9,6 @@ import (
 	"github.com/scttymn/gantry/db"
 )
 
-// CopyData is where a copy's data stands: a
-// snapshot of the old project, taken when the copy's runner asks (as late
-// as possible), then restored into the new project's generation. Run is
-// the snapshot while it runs, then the restore; without one, Status says
-// where it stands (skipped: nothing to copy; queued: not asked for yet;
-// no_go). Error, when set, is what the answer says went wrong.
 type CopyData struct {
 	Run    *BackupRun
 	Status string
@@ -23,7 +17,6 @@ type CopyData struct {
 
 func skippedData(why string) CopyData { return CopyData{Status: "skipped", Error: why} }
 
-// copySource is the old project, or why its data isn't copied.
 func copySource(ctx context.Context, q *Queries, c ProjectCopy) (Project, string, error) {
 	if !c.FromProjectID.Valid {
 		return Project{}, c.FromName + " is gone: its data can't be copied", nil
@@ -48,8 +41,6 @@ func copySource(ctx context.Context, q *Queries, c ProjectCopy) (Project, string
 	return old, "", nil
 }
 
-// StartCopyData asks for the old project's snapshot, once: a retried
-// request gets the same run.
 func StartCopyData(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], d Deploy, now time.Time) (CopyData, error) {
 	q := New(tx)
 	c, err := q.CopyByDeploy(ctx, sql.NullInt64{Int64: d.ID, Valid: true})
@@ -82,8 +73,6 @@ func StartCopyData(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], d 
 	return CopyDataStatus(ctx, tx, jobs, d, now)
 }
 
-// CopyDataStatus is where the data stands: the snapshot while it runs,
-// then the restore, asked for once the snapshot is GO.
 func CopyDataStatus(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], d Deploy, now time.Time) (CopyData, error) {
 	q := New(tx)
 	c, err := q.CopyByDeploy(ctx, sql.NullInt64{Int64: d.ID, Valid: true})

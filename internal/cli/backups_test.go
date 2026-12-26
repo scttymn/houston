@@ -344,7 +344,6 @@ func TestRestore(t *testing.T) {
 	}
 }
 
-// zipBytes is a real zip holding one file.
 func zipBytes(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -397,11 +396,10 @@ func TestSnapshotsDownloadRefused(t *testing.T) {
 	zipped := zipBytes(t)
 	dir := t.TempDir()
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
-		// Someone saves a file of that name while the download runs.
 		"/api/v1/projects/equip/snapshots/appears0/download": func(w http.ResponseWriter, r *http.Request) {
 			w.Write(zipped[:10])
 			w.(http.Flusher).Flush()
-			time.Sleep(100 * time.Millisecond) // the CLI has checked the name is free, and is saving
+			time.Sleep(100 * time.Millisecond)
 			os.WriteFile(filepath.Join(dir, "appears.zip"), []byte("theirs"), 0o644)
 			w.Write(zipped[10:])
 		},
@@ -414,7 +412,6 @@ func TestSnapshotsDownloadRefused(t *testing.T) {
 	})
 	t.Chdir(dir)
 
-	// An existing file is never overwritten.
 	existing := filepath.Join(dir, "equip-20260921-0300Z-5c5edd4c.zip")
 	must(t, os.WriteFile(existing, []byte("mine"), 0o644))
 	code, _, errOut := run(&fakeDocker{}, "snapshots", "download", "5c5edd4c", "--project", "equip")
@@ -444,8 +441,6 @@ func TestSnapshotsDownloadRefused(t *testing.T) {
 	}
 }
 
-// A drive without hard links (exFAT, some network shares): the name is
-// checked, then the download renamed into place.
 func TestSnapshotsDownloadWithoutHardLinks(t *testing.T) {
 	zipped := zipBytes(t)
 	dir := t.TempDir()

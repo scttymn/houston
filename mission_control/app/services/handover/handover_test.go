@@ -25,7 +25,6 @@ const (
 	newTarget = "6a8c0ce49a59:80"
 )
 
-// service is one of kamal-proxy's, as its state file has it.
 func service(name string, hosts []string, target, health string) map[string]any {
 	return map[string]any{"name": name, "options": map[string]any{"hosts": hosts, "path_prefixes": []string{"/"}, "tls_enabled": false},
 		"target_options": map[string]any{
@@ -36,8 +35,6 @@ func service(name string, hosts []string, target, health string) map[string]any 
 		"active_targets": []string{target}}
 }
 
-// both is the usual state: equip-go serving its hosts, the copy (equip) on
-// its placeholder.
 func both() []map[string]any {
 	return []map[string]any{service("equip-go-web", []string{"equip-go.svnmns.com", "equip.svnmns.com", "equipping.com"}, oldTarget, "/up"),
 		service("equip-web", []string{"equip.houston-copy.invalid"}, newTarget, "/health")}
@@ -52,8 +49,6 @@ type world struct {
 	to     models.Project
 }
 
-// setUp is equip-go copied to equip, running; the two share equip.svnmns.com
-// (the copy's own name) and equipping.com. Their records are equip-go's.
 func setUp(t *testing.T, state []map[string]any, refused bool) *world {
 	t.Helper()
 	keys, _ := crypt.ParseKeys(crypt.NewKey())
@@ -100,7 +95,6 @@ func (w *world) load(t *testing.T) {
 	}
 }
 
-// scripts are the shell scripts run in kamal-proxy.
 func (w *world) scripts() []string {
 	var out []string
 	for _, c := range w.docker.Calls() {
@@ -136,8 +130,6 @@ func TestForward(t *testing.T) {
 	if len(moves) != 4 {
 		t.Fatalf("moves %q", moves)
 	}
-	// A catch-all to the new container while the hosts move, checked as
-	// its own service is.
 	matches(t, `^kamal-proxy deploy houston-handover --target `+newTarget+` --health-check-path /health `, moves[0])
 	if strings.Contains(moves[0], "--host") {
 		t.Errorf("the catch-all has a host: %s", moves[0])
@@ -158,7 +150,7 @@ func TestForward(t *testing.T) {
 			!strings.HasSuffix(move, "--log-request-header Cache-Control --log-request-header User-Agent --forward-headers=true") {
 			t.Errorf("options %s", move)
 		}
-		if strings.Contains(move, "--force") { // it skips the health check, and answers 503s
+		if strings.Contains(move, "--force") {
 			t.Errorf("--force: %s", move)
 		}
 	}
@@ -171,8 +163,6 @@ func TestForward(t *testing.T) {
 	}
 }
 
-// An old project left with no host of its own keeps a placeholder, never
-// becoming kamal-proxy's catch-all.
 func TestForwardPlaceholder(t *testing.T) {
 	w := setUp(t, []map[string]any{service("equip-go-web", []string{"equip.svnmns.com", "equipping.com"}, oldTarget, "/up"),
 		service("equip-web", []string{"equip.houston-copy.invalid"}, newTarget, "/up")}, false)
@@ -192,7 +182,7 @@ func TestForwardNothingShared(t *testing.T) {
 		t.Fatalf("= %#v, %v", moved, err)
 	}
 	moves := strings.Split(w.scripts()[0], " && ")
-	if len(moves) != 1 { // only the placeholder comes off the new service
+	if len(moves) != 1 {
 		t.Fatalf("moves %q", moves)
 	}
 	matches(t, `^kamal-proxy deploy equip-web --target `+newTarget+` --host equip\.svnmns\.com `, moves[0])
@@ -201,7 +191,6 @@ func TestForwardNothingShared(t *testing.T) {
 	}
 }
 
-// A move kamal-proxy refuses is put back, and nothing else is touched.
 func TestForwardRefused(t *testing.T) {
 	w := setUp(t, both(), true)
 	_, err := w.h.Forward(context.Background(), w.copy, w.to)
@@ -215,7 +204,6 @@ func TestForwardRefused(t *testing.T) {
 		t.Fatalf("scripts %q", scripts)
 	}
 	matches(t, `kamal-proxy deploy equip-go-web --target `+oldTarget+` --host equip-go\.svnmns\.com --host equip\.svnmns\.com --host equipping\.com `, back)
-	// The copy's own service lets go first; the old one takes its hosts back.
 	if strings.Index(back, "deploy equip-web") > strings.Index(back, "deploy equip-go-web") {
 		t.Errorf("order %s", back)
 	}
@@ -228,8 +216,6 @@ func TestForwardRefused(t *testing.T) {
 	}
 }
 
-// A DNS record that can't be moved puts the hosts, and the records moved,
-// back.
 func TestForwardRecordRefused(t *testing.T) {
 	w := setUp(t, both(), false)
 	w.cf.FailCall("PATCH /zones/zeq/dns_records/rec2", "Authentication error")
@@ -239,7 +225,7 @@ func TestForwardRecordRefused(t *testing.T) {
 		t.Fatalf("= %v", err)
 	}
 	scripts := w.scripts()
-	if len(scripts) != 2 { // forward, then back
+	if len(scripts) != 2 {
 		t.Fatalf("scripts %q", scripts)
 	}
 	matches(t, `kamal-proxy deploy equip-go-web --target `+oldTarget+` --host equip-go\.svnmns\.com --host equip\.svnmns\.com --host equipping\.com `, scripts[1])
@@ -252,7 +238,6 @@ func TestForwardRecordRefused(t *testing.T) {
 	}
 }
 
-// A record that isn't the old project's is left alone.
 func TestForwardOthersRecord(t *testing.T) {
 	w := setUp(t, both(), false)
 	rec := w.cf.Records("zeq")[0]
@@ -265,7 +250,6 @@ func TestForwardOthersRecord(t *testing.T) {
 	}
 }
 
-// Undo: the hosts go back to the old project, and their records.
 func TestBack(t *testing.T) {
 	w := setUp(t, []map[string]any{service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
 		service("equip-web", []string{"equip.svnmns.com", "equipping.com"}, newTarget, "/up")}, false)
@@ -292,7 +276,6 @@ func TestBack(t *testing.T) {
 	}
 }
 
-// Undo refuses when the old project's container is gone.
 func TestBackGone(t *testing.T) {
 	w := setUp(t, []map[string]any{service("equip-web", []string{"equip.svnmns.com"}, newTarget, "/up")}, false)
 	err := w.h.Back(context.Background(), w.copy)
@@ -301,8 +284,6 @@ func TestBackGone(t *testing.T) {
 	}
 }
 
-// Each service is redeployed with the options Kamal gave it: what differs
-// from kamal-proxy's defaults, quoted for the shell where it must be.
 func TestForwardOptions(t *testing.T) {
 	old := service("equip-go-web", []string{"equip-go.svnmns.com", "equip.svnmns.com"}, oldTarget, "/up")
 	options := old["target_options"].(map[string]any)
@@ -323,7 +304,7 @@ func TestForwardOptions(t *testing.T) {
 	if moves[1] != want {
 		t.Errorf("= %s\nwant %s", moves[1], want)
 	}
-	if strings.Contains(moves[2], "--buffer-memory") { // kamal-proxy's default isn't repeated
+	if strings.Contains(moves[2], "--buffer-memory") {
 		t.Errorf("%s", moves[2])
 	}
 }

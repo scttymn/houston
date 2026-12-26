@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// A branch instance starts from a copy of the main instance's data
-// (docs/plans/dev-localhost.md, row 10).
-
 const withVolumes = `name: shop
 services:
   app:
@@ -28,7 +25,6 @@ x-houston:
   health: /up
 `
 
-// onBranch writes compose.yml in a checkout of branch.
 func onBranch(t *testing.T, branch string) (dir, path string) {
 	dir, path = newProject(t, withVolumes, nil)
 	must(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
@@ -36,8 +32,6 @@ func onBranch(t *testing.T, branch string) (dir, path string) {
 	return dir, path
 }
 
-// volumes answers docker for a world where these volumes exist and main's
-// containers (ids) are running; copyErr fails the copy.
 func volumes(existing []string, ids string, copyErr error) func([]string) ([]byte, error, bool) {
 	proxy := proxyState("true " + devProxyImage + " 80")
 	return func(args []string) ([]byte, error, bool) {
@@ -61,7 +55,6 @@ func volumes(existing []string, ids string, copyErr error) func([]string) ([]byt
 	}
 }
 
-// verbs are the Output calls about volumes and pausing, in order.
 func verbs(d *fakeDocker) []string {
 	var got []string
 	for _, o := range d.outputs {

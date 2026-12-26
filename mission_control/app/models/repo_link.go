@@ -10,8 +10,6 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// A repo link's rules, as code where a pattern would need to look around,
-// which Go's can't.
 var (
 	repoHost  = `[A-Za-z0-9][A-Za-z0-9.-]*`
 	repoPath  = `[A-Za-z0-9._~/-]+`
@@ -21,9 +19,6 @@ var (
 	composeOK = regexp.MustCompile(`^[A-Za-z0-9._/-]+\.ya?ml$`)
 )
 
-// RepoURLProblem is "must be ..." for a URL that isn't an ssh://,
-// https:// or user@host:path repo URL (no credentials, options or local
-// paths), else "".
 func RepoURLProblem(url string) string {
 	ok := httpsRepo.MatchString(url) || sshRepo.MatchString(url)
 	if m := scpRepo.FindStringSubmatch(url); m != nil && !strings.HasPrefix(m[1], "-") && !strings.HasPrefix(m[1], "/") {
@@ -35,8 +30,6 @@ func RepoURLProblem(url string) string {
 	return "must be an ssh://, https:// or user@host:path repo URL (no credentials, options or local paths)"
 }
 
-// ValidBranch is whether git accepts name as a branch (git
-// check-ref-format --branch, closely enough to refuse anything unsafe).
 func ValidBranch(name string) bool {
 	if name == "" || strings.HasPrefix(name, "-") || strings.HasPrefix(name, "/") || strings.HasPrefix(name, ".") ||
 		strings.Contains(name, "..") || strings.Contains(name, "//") || strings.Contains(name, "@{") ||
@@ -51,7 +44,6 @@ func ValidBranch(name string) bool {
 	return true
 }
 
-// ValidComposePath is whether p is a .yml or .yaml path inside the repo.
 func ValidComposePath(p string) bool {
 	if !composeOK.MatchString(p) || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "/") {
 		return false
@@ -64,9 +56,6 @@ func ValidComposePath(p string) bool {
 	return true
 }
 
-// NewDeployKey is an ed25519 key pair for a repo's read-only deploy key:
-// the private key in OpenSSH's format, the public one as a line for the
-// git host, commented houston@<base>.
 func NewDeployKey(comment string) (private, public string, err error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

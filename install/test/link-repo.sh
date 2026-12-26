@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Build step 4, Batch 1: linking a repo from Mission Control's container on a
-# fresh Houston server (OrbStack machine). A Forgejo container on Mission
-# Control's network is the git host; the Add project pages are driven over
-# HTTP as the admin.
-#
-#   install/test/link-repo.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-link-repo"
@@ -55,12 +48,11 @@ vm sh -c "rm -rf /tmp/spike && cp -r '$repo/internal/kamal/testdata/spike' /tmp/
   git -c user.name=t -c user.email=t@test.invalid commit -qm spike && git push -q 'http://houston:$forgejo_pw@127.0.0.1:3001/houston/spike.git' main" \
   && ok "pushed the spike fixture to a private Forgejo repo" || bad "push to Forgejo"
 
-# Rails' CSRF tokens are per form: take the one from the form that posts to $1.
 form_token() {
   vm curl -s -c "$jar" -b "$jar" "http://$ip:3000/link" |
     grep -o "action=\"$1\"[^>]*><input type=\"hidden\" name=\"authenticity_token\" value=\"[^\"]*\"" | head -1 | sed 's/.*value="//;s/"$//'
 }
-link() { # POST to a /link action with form fields; prints the page
+link() {
   local path="$1"; shift
   local args=(--data-urlencode "authenticity_token=$(form_token "$path")")
   for field in "$@"; do args+=(--data-urlencode "$field"); done

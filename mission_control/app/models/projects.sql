@@ -5,7 +5,6 @@ SELECT * FROM projects WHERE name = ?;
 SELECT * FROM projects WHERE id = ?;
 
 -- name: SaveSynced :one
--- A sync's project: made, or updated with what compose.yml says now.
 INSERT INTO projects (name, app_service, services, domains, variables, health, port, deploy_rule, volumes, databases,
   keep_auto, keep_deploy, backup_schedule, maintenance_page, details, synced_at, updated_at)
 VALUES (@name, @app_service, @services, @domains, @variables, @health, @port, @deploy_rule, @volumes, @databases,
@@ -22,24 +21,18 @@ RETURNING *;
 UPDATE projects SET domain_states = ?, updated_at = ? WHERE id = ?;
 
 -- name: MoveGenerationForward :execrows
--- Only ever forward, in one statement: no stale read of the project.
 UPDATE projects SET data_generation = @generation, updated_at = @now WHERE id = @id AND data_generation < @generation;
 
 -- name: ProjectHostNames :many
 SELECT name FROM project_hosts WHERE project_id = ? ORDER BY name;
 
 -- name: ReleaseProjectHosts :exec
--- The names it no longer has.
 DELETE FROM project_hosts WHERE project_id = @project_id AND name NOT IN (sqlc.slice('keep'));
 
 -- name: ClaimProjectHost :exec
--- The unique name decides: another project's is refused.
 INSERT INTO project_hosts (project_id, name) VALUES (?, ?);
 
 -- name: ProjectHostOwner :one
--- Which other project owns one of these names. (@project before the slice:
--- sqlc numbers a named parameter after one, and the slice's expansion
--- shifts what the number means.)
 SELECT project_hosts.name, projects.name AS project FROM project_hosts JOIN projects ON projects.id = project_hosts.project_id
 WHERE projects.name != @project AND project_hosts.name IN (sqlc.slice('names')) ORDER BY project_hosts.name LIMIT 1;
 
@@ -50,7 +43,6 @@ SELECT key, value FROM secrets WHERE project_id = ? ORDER BY key;
 INSERT INTO secrets (project_id, key, value) VALUES (?, ?, ?);
 
 -- name: ProjectsInMaintenance :many
--- Not one being removed: its hosts stop reaching Mission Control.
 SELECT * FROM projects WHERE maintenance_since IS NOT NULL
   AND id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL AND removing_at IS NOT NULL AND status != 'go')
 ORDER BY name;
@@ -107,12 +99,9 @@ UPDATE projects SET seen_refs = ?, last_checked_at = ?, last_check_error = ?, up
 UPDATE projects SET last_check_error = ?, last_checked_at = ?, updated_at = ? WHERE id = ?;
 
 -- name: PolledProjects :many
--- The projects that deploy on push: one whose webhook never arrived
--- doesn't deploy on push yet, so it isn't polled.
 SELECT id FROM projects WHERE webhook_verified_at IS NOT NULL AND repo_url != '' ORDER BY id;
 
 -- name: SetRepo :exec
--- A project's repo, as Add project linked it.
 UPDATE projects SET repo_url = ?, branch = ?, compose_path = ?, deploy_key_private = ?, deploy_key_public = ?, webhook_secret = ?, updated_at = ?
 WHERE id = ?;
 

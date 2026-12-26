@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-# Installs Houston on a throwaway Linux machine (a systemd container, with
-# Docker alone: install/test/machine.sh) and checks the result.
-#
-#   install/test/install-e2e.sh ubuntu:24.04    # apt
-#   install/test/install-e2e.sh debian:bookworm
-#   install/test/install-e2e.sh fedora:42       # dnf
-#   install/test/install-e2e.sh rockylinux:9
-#   install/test/install-e2e.sh archlinux       # pacman
-#
-# KEEP=1 keeps the machine afterwards. If .houston/cloudflare-check.env
-# exists (CLOUDFLARE_API_TOKEN, BASE_DOMAIN), setup step 2 runs against the
-# real Cloudflare API from inside the machine; the token is never printed.
-# Afterwards the test tunnel and the DNS records Houston manages are
-# deleted, unless KEEP_CLOUDFLARE=1 (the real install reuses them).
-# shellcheck disable=SC2016 # single-quoted commands run inside the machine, not here
 set -euo pipefail
 
 distro="${1:?usage: $0 <a distro image>, e.g. ubuntu:24.04, debian:bookworm, fedora:42, rockylinux:9, archlinux}"
@@ -21,12 +6,9 @@ name="houston-test-${distro//[:.\/]/-}"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$repo/install/test/machine.sh"
 failures=0
-# A fresh admin password per run: while the machine is up, admin.<base> can
-# reach it through the tunnel.
 admin_password="test-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
 
 vm() { machine "$name" "$@"; }
-# post <path> <curl args...>: a form, as a browser on the same site sends it.
 post() { local path="$1"; shift; vm curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -c "$jar" -b "$jar" -H "Sec-Fetch-Site: same-origin" -X POST "http://$ip:3000$path" "$@"; }
 ok() { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; failures=$((failures + 1)); }
@@ -100,9 +82,6 @@ elif [ -f "$cf_file" ]; then
       sleep 2
     done
     if [ -n "$connected" ]; then ok "cloudflared picked up the token and connected"; else bad "cloudflared connected"; fi
-    # From here on the test goes through Cloudflare's edge, not the VM's LAN address.
-    # Cloudflare's edge can take minutes to move a name off an existing wildcard onto a new
-    # explicit record (seen on svnmns.com), so each name gets up to 5 minutes.
     through() {
       local want="$1" url="$2" got="" start=$SECONDS
       for _ in $(seq 1 60); do
@@ -120,8 +99,6 @@ elif [ -f "$cf_file" ]; then
     finish=$(post /setup/storage/finish --data-urlencode "saved=1")
     if [ "$finish" = "302 http://$ip:3000/" ]; then ok "setup finished; the flight board is next"; else bad "finishing setup (got $finish)"; fi
 
-    # Mission Control's own verdict on admin.<base>: it GETs https://admin.<base>/ping
-    # through Cloudflare and expects this install's identity back.
     route="" first="" start=$SECONDS
     for _ in $(seq 1 60); do
       route=$(vm curl -s -b "$jar" "http://$ip:3000/" | grep -o 'data-check="admin-route" data-state="[a-z]*"' | sed 's/.*data-state="//;s/"$//' || true)
@@ -140,10 +117,8 @@ elif [ -f "$cf_file" ]; then
     "$repo/install/test/maintenance-through-tunnel.sh" "$name" "$base" || failures=$((failures + 1))
     echo "== downloading a snapshot, through the tunnel"
     "$repo/install/test/download-through-tunnel.sh" "$name" "$base" || failures=$((failures + 1))
-    # hooks.<base> answers only the webhook and /ping (build step 4); /up is a 404 there.
     through 200 "https://hooks.$base/ping"
     through 404 "https://hooks.$base/up"
-    # Mission Control would redirect this; the hooks hostname only passes /<slug>, so the tunnel answers 404.
     through 404 "https://hooks.$base/setup/cloudflare"
   else
     bad "step 2 (got $step2)"
@@ -165,7 +140,6 @@ elif grep -q "Finish setup at  http://.*:3000: sign in, then Cloudflare and back
 else
   bad "rerun output"
 fi
-# The rerun keeps the choice saved in Settings › Security: open, as nobody closed it.
 check "Mission Control still answers on the LAN address" vm curl -fsS -o /dev/null "http://$ip:3000/up"
 
 echo

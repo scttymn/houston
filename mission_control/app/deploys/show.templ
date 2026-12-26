@@ -1,4 +1,3 @@
-// Package deploys is a deploy's page, and its live updates.
 package deploys
 
 import (
@@ -11,16 +10,13 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Page is what a deploy's page shows.
 type Page struct {
 	Layout layout.Page
 	Live   templ.Component
 	Status Status
-	// Alert is what a form here was refused with (a copy's cancel).
 	Alert string
 }
 
-// Status is the deploy's head and what's serving meanwhile.
 type Status struct {
 	D       models.Deploy
 	P       models.Project
@@ -59,8 +55,6 @@ templ ShowPage(pg Page) {
 	}
 }
 
-// StatusPart is the deploy's head (title, state, clock) and what's serving
-// meanwhile. Replaced live.
 templ StatusPart(s Status) {
 	{{ d, p := s.D, s.P }}
 	<div id="deploy_status" class="deploy-status">
@@ -129,7 +123,6 @@ templ StatusPart(s Status) {
 
 var stepWords = map[string]string{"done": "DONE", "current": "RUNNING", "failed": "FAILED", "pending": "—", "skipped": "SKIPPED"}
 
-// Steps are the deploy's steps and where each stands. Replaced live.
 templ Steps(d models.Deploy) {
 	<ol id="deploy_steps" class="panel deploy-steps">
 		for i, s := range d.StepStates() {
@@ -140,4 +133,8 @@ templ Steps(d models.Deploy) {
 			</li>
 		}
 	</ol>
+}
+
+templ logChunk(text string) {
+	{ text }
 }

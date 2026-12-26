@@ -1,7 +1,3 @@
-// Package server is the houston CLI's client for Mission Control's remote
-// API (/api/v1), with a named personal token: houston --server commands, and
-// agents. It never sees a secret's value; that stays on the runner's local
-// API (internal/mission).
 package server
 
 import (
@@ -22,23 +18,18 @@ import (
 	"github.com/scttymn/houston/internal/execstream"
 )
 
-// ErrRefused: Mission Control refused the API token.
 var ErrRefused = errors.New("the API token was refused (revoked?); run houston login")
 
-// Config is where the server is and how to reach it.
 type Config struct {
 	URL                string `json:"url"`
 	Token              string `json:"token"`
 	AccessClientID     string `json:"access_client_id,omitempty"`
 	AccessClientSecret string `json:"access_client_secret,omitempty"`
-	SSH                string `json:"ssh,omitempty"` // houston@<LAN address>, for console --server
+	SSH                string `json:"ssh,omitempty"`
 }
 
 func configPath(home string) string { return filepath.Join(home, ".config", "houston", "server.json") }
 
-// Load reads HOUSTON_SERVER and HOUSTON_API_TOKEN (agents: both, no file
-// needed), else the file houston login saved. HOUSTON_ACCESS_CLIENT_ID and
-// _SECRET add Cloudflare Access service-token headers either way.
 func Load(getenv func(string) string, home string) (Config, error) {
 	var c Config
 	url, token := getenv("HOUSTON_SERVER"), getenv("HOUSTON_API_TOKEN")
@@ -63,8 +54,6 @@ func Load(getenv func(string) string, home string) (Config, error) {
 	return c, nil
 }
 
-// Save writes the config for the current user only (dir 0700, file 0600),
-// replacing any earlier one in one step.
 func Save(home string, c Config) error {
 	dir := filepath.Dir(configPath(home))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -96,7 +85,6 @@ func Save(home string, c Config) error {
 	return os.Rename(tmp.Name(), configPath(home))
 }
 
-// Remove forgets the saved server.
 func Remove(home string) error {
 	err := os.Remove(configPath(home))
 	if errors.Is(err, os.ErrNotExist) {
@@ -112,13 +100,12 @@ type Client struct {
 
 func New(c Config) *Client { return &Client{c: c, http: &http.Client{Timeout: 30 * time.Second}} }
 
-// Me is the token's name and the server's base domain.
 type Me struct {
 	Token    string `json:"token"`
 	Server   string `json:"server"`
-	Version  string `json:"version"`  // the Houston release it runs, "source <sha>" or "dev"
-	Latest   string `json:"latest"`   // a newer release, when one is out
-	Updating string `json:"updating"` // the release the server is updating to, while it does
+	Version  string `json:"version"`
+	Latest   string `json:"latest"`
+	Updating string `json:"updating"`
 }
 
 func (cl *Client) Me(ctx context.Context) (Me, error) {
@@ -177,7 +164,6 @@ func message(body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-// DomainState is a custom domain's DNS: DNS OK, DNS PENDING, WILDCARD, …
 type DomainState struct {
 	State  string `json:"state"`
 	Reason string `json:"reason"`
@@ -185,8 +171,8 @@ type DomainState struct {
 
 type Deploy struct {
 	Number     int     `json:"number"`
-	Fresh      bool    `json:"fresh"`  // a rebuild, without Docker's layer cache
-	Status     string  `json:"status"` // queued, in_flight, go, no_go
+	Fresh      bool    `json:"fresh"`
+	Status     string  `json:"status"`
 	SHA        string  `json:"sha"`
 	Ref        string  `json:"ref"`
 	Step       string  `json:"step"`
@@ -195,16 +181,15 @@ type Deploy struct {
 	StartedAt  string  `json:"started_at"`
 	FinishedAt *string `json:"finished_at"`
 	Duration   int     `json:"duration"`
-	// With a single deploy: its steps and a piece of its log.
-	Steps   []Step `json:"steps"`
-	Log     string `json:"log"`
-	LogSize int    `json:"log_size"`
-	LogNext int    `json:"log_next"`
+	Steps      []Step  `json:"steps"`
+	Log        string  `json:"log"`
+	LogSize    int     `json:"log_size"`
+	LogNext    int     `json:"log_next"`
 }
 
 type Step struct {
 	Name  string `json:"name"`
-	State string `json:"state"` // done, current, failed, pending, skipped
+	State string `json:"state"`
 }
 
 type SecretSummary struct {
@@ -214,19 +199,16 @@ type SecretSummary struct {
 }
 
 type Project struct {
-	Name       string                 `json:"name"`
-	Status     string                 `json:"status"` // queued, in_flight, go, no_go, standby
-	RunningSHA string                 `json:"running_sha"`
-	Host       string                 `json:"host"`
-	Domains    map[string]DomainState `json:"domains"`
-	LastDeploy *Deploy                `json:"last_deploy"`
-	Stats      *Stats                 `json:"stats"`
-	// A deletion under way, or one stopped partway (docs/plans/delete-project.md).
-	Deleting *Deletion `json:"deleting"`
-	// The copy the latest deploy proposes (docs/plans/copy-project.md).
-	CopyProposal *CopyProposal `json:"copy_proposal"`
-	// Only for a single project:
-	DeployRule struct {
+	Name         string                 `json:"name"`
+	Status       string                 `json:"status"`
+	RunningSHA   string                 `json:"running_sha"`
+	Host         string                 `json:"host"`
+	Domains      map[string]DomainState `json:"domains"`
+	LastDeploy   *Deploy                `json:"last_deploy"`
+	Stats        *Stats                 `json:"stats"`
+	Deleting     *Deletion              `json:"deleting"`
+	CopyProposal *CopyProposal          `json:"copy_proposal"`
+	DeployRule   struct {
 		On     string `json:"on"`
 		Branch string `json:"branch"`
 		Tags   string `json:"tags"`
@@ -242,9 +224,6 @@ type Project struct {
 	TimeZone        string          `json:"time_zone"`
 }
 
-// Stats are an app's CPU (in cores), memory and disk right now, sampled
-// every 30 seconds on the server (docs/plans/app-stats.md). A limit is set
-// only when every running container of the app has one.
 type Stats struct {
 	CPUCores    float64  `json:"cpu_cores"`
 	CPULimit    *float64 `json:"cpu_limit"`
@@ -253,15 +232,11 @@ type Stats struct {
 	DiskBytes   int64    `json:"disk_bytes"`
 }
 
-// Settings are Houston's own: its base domain, and the time zone backup
-// schedules run in.
 type Settings struct {
 	BaseDomain string `json:"base_domain"`
 	TimeZone   string `json:"time_zone"`
 }
 
-// Volume is one of a project's named volumes and where it lives (Location
-// empty: local disk).
 type Volume struct {
 	Name     string `json:"name"`
 	Path     string `json:"path"`
@@ -276,8 +251,6 @@ func (cl *Client) Volumes(ctx context.Context, project string) ([]Volume, error)
 	return body.Volumes, cl.getJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/volumes", &body)
 }
 
-// PlaceVolume chooses where a volume will live (location "": local disk),
-// until Houston has made it.
 func (cl *Client) PlaceVolume(ctx context.Context, project, volume, location string) (Volume, error) {
 	var v Volume
 	var loc any
@@ -294,7 +267,6 @@ func (cl *Client) PlaceVolume(ctx context.Context, project, volume, location str
 	return v, json.Unmarshal(body, &v)
 }
 
-// Maintenance is Houston's maintenance page for a project: the admin's switch.
 type Maintenance struct {
 	On      bool       `json:"on"`
 	Since   *time.Time `json:"since"`
@@ -302,8 +274,6 @@ type Maintenance struct {
 	Message string     `json:"message"`
 }
 
-// SetMaintenance turns a project's maintenance page on (with an optional
-// message) or off.
 func (cl *Client) SetMaintenance(ctx context.Context, project string, on bool, text string) (Maintenance, error) {
 	body := map[string]any{"on": on}
 	if on && text != "" {
@@ -320,8 +290,6 @@ func (cl *Client) SetMaintenance(ctx context.Context, project string, on bool, t
 	return m, json.Unmarshal(resp, &m)
 }
 
-// Location is a storage location, as the API lists it: never a password or
-// a credential.
 type Location struct {
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
@@ -340,13 +308,10 @@ func (cl *Client) Storage(ctx context.Context) ([]Location, error) {
 	return body.Locations, cl.getJSON(ctx, "/api/v1/storage", &body)
 }
 
-// MakeDefault makes a location the default backup target.
 func (cl *Client) MakeDefault(ctx context.Context, name string) error {
 	return cl.patch(ctx, "/api/v1/storage/"+url.PathEscape(name), map[string]any{"default": true}, &struct{}{})
 }
 
-// UseStorage sets where a project backs up (location "": the default) and
-// returns where that is now.
 func (cl *Client) UseStorage(ctx context.Context, project, location string) (string, error) {
 	var loc any
 	if location != "" {
@@ -375,7 +340,6 @@ func (cl *Client) Settings(ctx context.Context) (Settings, error) {
 	return s, cl.getJSON(ctx, "/api/v1/settings", &s)
 }
 
-// SetTimeZone changes Houston's time zone (an IANA name).
 func (cl *Client) SetTimeZone(ctx context.Context, zone string) (Settings, error) {
 	var s Settings
 	status, body, err := cl.do(ctx, http.MethodPatch, "/api/v1/settings", map[string]string{"time_zone": zone})
@@ -388,22 +352,20 @@ func (cl *Client) SetTimeZone(ctx context.Context, zone string) (Settings, error
 	return s, json.Unmarshal(body, &s)
 }
 
-// Snapshot is one restic snapshot of a project (code and data together).
 type Snapshot struct {
 	ID      string    `json:"id"`
 	ShortID string    `json:"short_id"`
 	Time    time.Time `json:"time"`
-	Kind    string    `json:"kind"`   // auto, deploy
-	Reason  string    `json:"reason"` // schedule, manual, deploy, restore
+	Kind    string    `json:"kind"`
+	Reason  string    `json:"reason"`
 	Deploy  int       `json:"deploy"`
 	SHA     string    `json:"sha"`
 	Bytes   int64     `json:"bytes"`
 }
 
-// Backup is one backup run.
 type Backup struct {
 	ID         int        `json:"id"`
-	Status     string     `json:"status"` // queued, running, go, no_go, skipped
+	Status     string     `json:"status"`
 	Kind       string     `json:"kind"`
 	Reason     string     `json:"reason"`
 	SnapshotID string     `json:"snapshot_id"`
@@ -419,13 +381,11 @@ func (cl *Client) Snapshots(ctx context.Context, project string) ([]Snapshot, er
 	return body.Snapshots, cl.getJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/snapshots", &body)
 }
 
-// BackupNow queues a backup (or returns the one already queued).
 func (cl *Client) BackupNow(ctx context.Context, project string) (Backup, error) {
 	var b Backup
 	return b, cl.postJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/backups", nil, &b)
 }
 
-// Backup is one backup run by id, or "latest".
 func (cl *Client) Backup(ctx context.Context, project, id string) (Backup, error) {
 	var b Backup
 	return b, cl.getJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/backups/"+url.PathEscape(id), &b)
@@ -450,13 +410,11 @@ func (cl *Client) Deploys(ctx context.Context, project string, page int) ([]Depl
 	return body.Deploys, cl.getJSON(ctx, fmt.Sprintf("/api/v1/projects/%s/deploys?page=%d", url.PathEscape(project), page), &body)
 }
 
-// Deploy is one deploy (a number, or "latest") with its log from byte from.
 func (cl *Client) Deploy(ctx context.Context, project, number string, from int) (Deploy, error) {
 	var d Deploy
 	return d, cl.getJSON(ctx, fmt.Sprintf("/api/v1/projects/%s/deploys/%s?log_from=%d", url.PathEscape(project), url.PathEscape(number), from), &d)
 }
 
-// Raw is the API's JSON for path, for --json.
 func (cl *Client) Raw(ctx context.Context, path string) ([]byte, error) {
 	status, body, err := cl.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -475,7 +433,6 @@ func (cl *Client) Secrets(ctx context.Context, project string) ([]SecretSummary,
 	return body.Secrets, cl.getJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/secrets", &body)
 }
 
-// SetSecret sends a value; Mission Control never sends one back.
 func (cl *Client) SetSecret(ctx context.Context, project, key, value string) error {
 	return cl.send(ctx, http.MethodPut, secretPath(project, key), map[string]string{"value": value})
 }
@@ -484,7 +441,6 @@ func (cl *Client) UnsetSecret(ctx context.Context, project, key string) error {
 	return cl.send(ctx, http.MethodDelete, secretPath(project, key), nil)
 }
 
-// GenerateSecret stores a random value nobody sees.
 func (cl *Client) GenerateSecret(ctx context.Context, project, key string) error {
 	return cl.send(ctx, http.MethodPost, secretPath(project, key)+"/generate", nil)
 }
@@ -504,9 +460,6 @@ func (cl *Client) send(ctx context.Context, method, path string, payload any) er
 	return nil
 }
 
-// DeployNow queues the head of what the project's deploy rule matches.
-// Restore queues a restore of project to a snapshot (location "": the
-// project's backup location); confirm must be the project's name.
 func (cl *Client) Restore(ctx context.Context, project, snapshot, location, confirm string) (Deploy, error) {
 	body := map[string]string{"snapshot": snapshot, "confirm": confirm}
 	if location != "" {
@@ -516,12 +469,10 @@ func (cl *Client) Restore(ctx context.Context, project, snapshot, location, conf
 	return d, cl.postJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/restores", body, &d)
 }
 
-// Deletion is a project's deletion (docs/plans/delete-project.md). It
-// outlives the project, so it's read by its own id.
 type Deletion struct {
 	ID               int    `json:"id"`
 	Name             string `json:"name"`
-	Status           string `json:"status"` // queued, running, go, no_go
+	Status           string `json:"status"`
 	Step             string `json:"step"`
 	Error            string `json:"error"`
 	DeleteBackups    bool   `json:"delete_backups"`
@@ -530,8 +481,6 @@ type Deletion struct {
 	RepoURL          string `json:"repo_url"`
 }
 
-// Delete queues the deletion of project (or resumes one that stopped
-// partway); confirm must be the project's name.
 func (cl *Client) Delete(ctx context.Context, project, confirm string, deleteBackups bool) (Deletion, error) {
 	var body struct {
 		Deletion Deletion `json:"deletion"`
@@ -547,7 +496,6 @@ func (cl *Client) Delete(ctx context.Context, project, confirm string, deleteBac
 	return body.Deletion, err
 }
 
-// Copy is a copy of a project to a new name (docs/plans/copy-project.md).
 type Copy struct {
 	ID     int    `json:"id"`
 	From   string `json:"from"`
@@ -558,8 +506,6 @@ type Copy struct {
 	Error  string `json:"error"`
 }
 
-// CopyProposal is what a held deploy proposes: a copy to the name its
-// compose.yml gives (Refusal: why it can't be, or empty).
 type CopyProposal struct {
 	Name    string `json:"name"`
 	SHA     string `json:"sha"`
@@ -567,8 +513,6 @@ type CopyProposal struct {
 	Refusal string `json:"refusal"`
 }
 
-// StartCopy copies project to the name its held deploy proposes; confirm
-// must be project's name.
 func (cl *Client) StartCopy(ctx context.Context, project, confirm string) (Copy, error) {
 	var body struct {
 		Copy Copy `json:"copy"`
@@ -577,7 +521,6 @@ func (cl *Client) StartCopy(ctx context.Context, project, confirm string) (Copy,
 	return body.Copy, err
 }
 
-// CancelCopy cancels the copy that's making project, before its handover.
 func (cl *Client) CancelCopy(ctx context.Context, project string) (Copy, error) {
 	var body struct {
 		Copy Copy `json:"copy"`
@@ -586,8 +529,6 @@ func (cl *Client) CancelCopy(ctx context.Context, project string) (Copy, error) 
 	return body.Copy, err
 }
 
-// UndoCopy gives the hosts back to the project project was copied from,
-// then deletes project; confirm must be project's name.
 func (cl *Client) UndoCopy(ctx context.Context, project, confirm string) (Copy, Deletion, error) {
 	var body struct {
 		Copy     Copy     `json:"copy"`
@@ -597,8 +538,6 @@ func (cl *Client) UndoCopy(ctx context.Context, project, confirm string) (Copy, 
 	return body.Copy, body.Deletion, err
 }
 
-// SetRepo changes project's repo URL (it moved or was renamed on the git
-// host); Mission Control checks it can read it first. It returns the URL.
 func (cl *Client) SetRepo(ctx context.Context, project, repoURL string) (string, error) {
 	status, body, err := cl.do(ctx, http.MethodPut, "/api/v1/projects/"+url.PathEscape(project)+"/repo", map[string]string{"repo_url": repoURL})
 	if err != nil {
@@ -613,14 +552,11 @@ func (cl *Client) SetRepo(ctx context.Context, project, repoURL string) (string,
 	return set.RepoURL, json.Unmarshal(body, &set)
 }
 
-// Deletion reads a deletion by its id.
 func (cl *Client) Deletion(ctx context.Context, id int) (Deletion, error) {
 	var d Deletion
 	return d, cl.getJSON(ctx, "/api/v1/deletions/"+fmt.Sprint(id), &d)
 }
 
-// DeployNow queues the head of what the project's deploy rule matches; fresh
-// rebuilds it without Docker's layer cache (docs/plans/rebuild.md).
 func (cl *Client) DeployNow(ctx context.Context, project string, fresh bool) (Deploy, error) {
 	var d Deploy
 	var body any
@@ -656,15 +592,12 @@ type LinkRead struct {
 	Problems string `json:"problems"`
 }
 
-// Webhook is a project's webhook. Secret is nil once a push has arrived.
 type Webhook struct {
 	URL      string  `json:"url"`
 	Verified bool    `json:"verified"`
 	Secret   *string `json:"secret"`
 }
 
-// LinkSaved is a linked project and its webhook (the secret, until the
-// first push arrives).
 type LinkSaved struct {
 	Project       string  `json:"project"`
 	WebhookURL    string  `json:"webhook_url"`
@@ -711,8 +644,6 @@ func (cl *Client) postJSON(ctx context.Context, path string, payload, into any) 
 	return json.Unmarshal(body, into)
 }
 
-// Logs copies the running app's output to w; with follow, until the server
-// ends it (an hour at most) or ctx does.
 func (cl *Client) Logs(ctx context.Context, project string, follow bool, tail int, w io.Writer) error {
 	q := url.Values{"tail": {fmt.Sprint(tail)}}
 	if follow {
@@ -723,7 +654,7 @@ func (cl *Client) Logs(ctx context.Context, project string, follow bool, tail in
 		return err
 	}
 	cl.headers(req)
-	res, err := (&http.Client{}).Do(req) // no timeout: a followed log runs as long as it runs
+	res, err := (&http.Client{}).Do(req)
 	if err != nil {
 		return fmt.Errorf("can't reach %s: %w", cl.c.URL, err)
 	}
@@ -739,15 +670,8 @@ func (cl *Client) Logs(ctx context.Context, project string, follow bool, tail in
 	return err
 }
 
-// ErrNoExec is a server whose Mission Control has no exec route: a
-// Houston older than exec --server.
 var ErrNoExec = errors.New("this server's Houston doesn't have exec --server yet; update it: houston update")
 
-// Exec runs command (the program and its arguments, sent as a list, never
-// joined) in project's running app container, through Mission Control
-// (docs/plans/exec-server.md). Its stdout and stderr go to stdout and
-// stderr as they come; the int is its exit code. No stdin, no terminal, and
-// no timeout of the client's own: Mission Control stops it after an hour.
 func (cl *Client) Exec(ctx context.Context, project string, command []string, stdout, stderr io.Writer) (int, error) {
 	data, err := json.Marshal(map[string]any{"command": command})
 	if err != nil {
@@ -780,17 +704,11 @@ func (cl *Client) Exec(ctx context.Context, project string, command []string, st
 	return execstream.Read(res.Body, stdout, stderr)
 }
 
-// SnapshotDownload is a snapshot's zip as it arrives: Filename is the
-// server's name for it (a base name only), Body the bytes. Closing Body
-// early stops the download on the server.
 type SnapshotDownload struct {
 	Filename string
 	Body     io.ReadCloser
 }
 
-// DownloadSnapshot starts downloading everything in a project's snapshot, as
-// a zip (docs/plans/download-snapshot.md). location "" is the project's
-// backup location. There's no timeout: a big snapshot takes as long as it takes.
 func (cl *Client) DownloadSnapshot(ctx context.Context, project, snapshot, location string) (SnapshotDownload, error) {
 	path := cl.c.URL + "/api/v1/projects/" + url.PathEscape(project) + "/snapshots/" + url.PathEscape(snapshot) + "/download"
 	if location != "" {
@@ -815,7 +733,6 @@ func (cl *Client) DownloadSnapshot(ctx context.Context, project, snapshot, locat
 	}
 	name := project + "-" + snapshot + ".zip"
 	if _, params, err := mime.ParseMediaType(res.Header.Get("Content-Disposition")); err == nil {
-		// The server names the file, never where it goes.
 		if base := filepath.Base(filepath.FromSlash(params["filename"])); params["filename"] != "" && base != "." && base != ".." && base != string(filepath.Separator) {
 			name = base
 		}
@@ -831,7 +748,6 @@ func (cl *Client) headers(req *http.Request) {
 	}
 }
 
-// SSHTarget is where console --server connects: HOUSTON_SSH, else the saved one.
 func (cl *Client) SSHTarget(getenv func(string) string) string {
 	if t := getenv("HOUSTON_SSH"); t != "" {
 		return t
@@ -839,7 +755,6 @@ func (cl *Client) SSHTarget(getenv func(string) string) string {
 	return cl.c.SSH
 }
 
-// Cloudflare (docs/plans/cloudflare-settings.md): the view, a new token, repair.
 type CloudflareView struct {
 	Tunnel *struct {
 		ID     string `json:"id"`
@@ -891,8 +806,6 @@ func (cl *Client) Cloudflare(ctx context.Context) (CloudflareView, error) {
 	return v, cl.getJSON(ctx, "/api/v1/cloudflare", &v)
 }
 
-// ReplaceCloudflareToken sends a new token; a refused one (422) still
-// returns its checks, so they can be shown.
 func (cl *Client) ReplaceCloudflareToken(ctx context.Context, token string) (CloudflareTokenResult, error) {
 	var res CloudflareTokenResult
 	status, body, err := cl.do(ctx, http.MethodPut, "/api/v1/cloudflare/token", map[string]string{"token": token})
@@ -912,8 +825,6 @@ func (cl *Client) RepairCloudflare(ctx context.Context) ([]CloudflareRepairResul
 	return res.Results, cl.postJSON(ctx, "/api/v1/cloudflare/repair", nil, &res)
 }
 
-// PortView is Settings › Security: what it's bound to now (Address empty
-// when Mission Control can't tell), and the saved choice.
 type PortView struct {
 	Open    bool   `json:"open"`
 	Address string `json:"address"`
@@ -926,7 +837,6 @@ func (cl *Client) Port(ctx context.Context) (PortView, error) {
 	return v, cl.getJSON(ctx, "/api/v1/port", &v)
 }
 
-// SetPort opens or closes port 3000; Mission Control restarts to apply it.
 func (cl *Client) SetPort(ctx context.Context, open bool) (PortView, error) {
 	var v PortView
 	status, body, err := cl.do(ctx, http.MethodPut, "/api/v1/port", map[string]bool{"open": open})
@@ -939,8 +849,6 @@ func (cl *Client) SetPort(ctx context.Context, open bool) (PortView, error) {
 	return v, json.Unmarshal(body, &v)
 }
 
-// UpdateView is the server's version, a newer release, and the last update
-// started from Mission Control (docs/plans/update-from-mission-control.md).
 type UpdateView struct {
 	Version string        `json:"version"`
 	Latest  string        `json:"latest"`
@@ -948,13 +856,12 @@ type UpdateView struct {
 	Message string        `json:"message"`
 }
 
-// ServerUpdate is one update: running, go, rolled_back or no_go.
 type ServerUpdate struct {
 	ID     int    `json:"id"`
 	To     string `json:"to"`
 	From   string `json:"from"`
 	Status string `json:"status"`
-	Step   string `json:"step"` // what a running update is doing: the installer's latest step
+	Step   string `json:"step"`
 	Log    string `json:"log"`
 }
 
@@ -963,7 +870,6 @@ func (cl *Client) Update(ctx context.Context) (UpdateView, error) {
 	return v, cl.getJSON(ctx, "/api/v1/update", &v)
 }
 
-// CheckUpdate asks the server to check GitHub for the latest release now.
 func (cl *Client) CheckUpdate(ctx context.Context) (UpdateView, error) {
 	var v UpdateView
 	status, body, err := cl.do(ctx, http.MethodPost, "/api/v1/update/check", nil)
@@ -976,7 +882,6 @@ func (cl *Client) CheckUpdate(ctx context.Context) (UpdateView, error) {
 	return v, json.Unmarshal(body, &v)
 }
 
-// StartUpdate updates the server to version ("" for the latest release).
 func (cl *Client) StartUpdate(ctx context.Context, version string) (UpdateView, error) {
 	var v UpdateView
 	payload := map[string]string{}

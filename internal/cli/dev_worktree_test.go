@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// houston dev in plain git worktrees (docs/plans/dev-worktrees.md): main's
-// .env, a remembered --as, and houston dev prune.
-
 const worktreeCompose = `name: shop
 services:
   app:
@@ -26,7 +23,6 @@ x-houston:
   health: /up
 `
 
-// mainCheckout is a checkout of shop on main, with .env when env isn't "".
 func mainCheckout(t *testing.T, env string) (dir, path string) {
 	files := map[string]string{".git/HEAD": "ref: refs/heads/main\n"}
 	if env != "" {
@@ -35,8 +31,6 @@ func mainCheckout(t *testing.T, env string) (dir, path string) {
 	return newProject(t, worktreeCompose, files)
 }
 
-// addWorktree adds a linked worktree of main on branch, as `git worktree
-// add` lays it out: <main>/.git/worktrees/<id> and a .git file pointing at it.
 func addWorktree(t *testing.T, main, id, branch string) (dir, path string) {
 	admin := filepath.Join(main, ".git", "worktrees", id)
 	must(t, os.MkdirAll(admin, 0o755))
@@ -51,10 +45,8 @@ func addWorktree(t *testing.T, main, id, branch string) (dir, path string) {
 	return dir, path
 }
 
-// devDocker answers houston dev's calls for shop, the proxy up.
 func devDocker() *fakeDocker { return &fakeDocker{outputFn: volumes(nil, "", nil)} }
 
-// servedAt is the host a houston dev run registered with the proxy.
 func servedAt(t *testing.T, d *fakeDocker) string {
 	t.Helper()
 	if len(d.streams) == 0 {
@@ -77,7 +69,6 @@ func TestDevWorktreeUsesMainsEnv(t *testing.T) {
 		t.Errorf("stderr = %q", stderr)
 	}
 
-	// Its own .env wins.
 	wt2, wt2Path := addWorktree(t, main, "feature2", "feature2")
 	must(t, os.WriteFile(filepath.Join(wt2, ".env"), []byte("SECRET_KEY_BASE=y\n"), 0o644))
 	d = devDocker()
@@ -86,7 +77,6 @@ func TestDevWorktreeUsesMainsEnv(t *testing.T) {
 		t.Errorf("its own .env: runs %q\n%s", d.runs, stderr)
 	}
 
-	// Not a worktree: as before.
 	_, plain := mainCheckout(t, "")
 	d = devDocker()
 	_, _, stderr = run(d, "-f", plain, "dev")
@@ -94,7 +84,6 @@ func TestDevWorktreeUsesMainsEnv(t *testing.T) {
 		t.Errorf("no .env, not a worktree: runs %q\n%s", d.runs, stderr)
 	}
 
-	// A worktree whose main checkout has no .env either warns as before.
 	bare, _ := mainCheckout(t, "")
 	_, wt3Path := addWorktree(t, bare, "feature3", "feature3")
 	d = devDocker()
@@ -149,7 +138,6 @@ func TestDevRemembersAs(t *testing.T) {
 	}
 }
 
-// records reads what houston dev recorded in main's shared git directory.
 func records(t *testing.T, main string) []devRecord {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(main, ".git", "houston-dev-instances.json"))
@@ -182,8 +170,6 @@ func TestDevRecordsInstances(t *testing.T) {
 	}
 }
 
-// pruneDocker answers prune's questions about Compose projects: containers
-// (running ones too), volumes and networks by project, and volume sizes.
 func pruneDocker(containers, runningIDs, vols, nets map[string]string) *fakeDocker {
 	project := func(args []string) string {
 		for _, a := range args {
@@ -218,7 +204,6 @@ func writeRecords(t *testing.T, main string, recs ...devRecord) {
 	must(t, os.WriteFile(filepath.Join(main, ".git", "houston-dev-instances.json"), b, 0o644))
 }
 
-// removals are prune's rm, volume rm and network rm calls, in order.
 func removals(d *fakeDocker) []string {
 	var got []string
 	for _, o := range d.outputs {
@@ -240,7 +225,6 @@ func TestDevPrune(t *testing.T) {
 		wt, _ := addWorktree(t, main, "feature1", "feature1")
 		moved := devRecord{Project: "shop-feature9", App: "shop", Host: "feature9.shop.localhost", Dir: wt}
 		live := devRecord{Project: "shop-feature1", App: "shop", Host: "feature1.shop.localhost", Dir: wt}
-		// A worktree deleted by hand: git's entry (with its remembered name) stays behind.
 		byHand, _ := addWorktree(t, main, "demo", "feature7")
 		must(t, os.WriteFile(filepath.Join(main, ".git", "worktrees", "demo", "houston-dev-name"), []byte("login\n"), 0o644))
 		must(t, os.RemoveAll(byHand))
@@ -263,7 +247,6 @@ func TestDevPrune(t *testing.T) {
 
 	t.Run("what a worktree runs stays, and main and other apps are never touched", func(t *testing.T) {
 		main, mainPath := mainCheckout(t, "")
-		// Main's own checkout is on a branch, so only the guard keeps shop and shop-production.
 		must(t, os.WriteFile(filepath.Join(main, ".git", "HEAD"), []byte("ref: refs/heads/feature5\n"), 0o644))
 		wt1, _ := addWorktree(t, main, "feature1", "feature1")
 		wt2, _ := addWorktree(t, main, "feature2", "feature2")

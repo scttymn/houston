@@ -20,23 +20,16 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/maintenance"
 )
 
-// v1Body is a small write's JSON: what's sent, each field
-// still JSON.
 const v1Body = 1 << 20
 
-// field is a body's field as a string, and whether it was one.
 func field(b Body, name string) (string, bool) {
 	var s string
 	err := json.Unmarshal(b[name], &s)
 	return s, err == nil && len(b[name]) > 0 && b[name][0] == '"'
 }
 
-// isTrue is whether a body's field is the JSON literal true (the Go
-// clients send it so).
 func isTrue(b Body, name string) bool { return string(b[name]) == "true" }
 
-// UpdateSettings is PATCH or PUT /api/v1/settings {time_zone}: Houston's
-// time zone, an IANA name; backup schedules run in it.
 func (c V1) UpdateSettings(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -52,11 +45,8 @@ func (c V1) UpdateSettings(w http.ResponseWriter, r *http.Request) error {
 	return c.Settings(w, r)
 }
 
-// maxSecret is the largest value a secret may have.
 const maxSecret = 64 << 10
 
-// secretKey is the project and the key the path names, if compose.yml
-// references it.
 func (c V1) secretKey(r *http.Request) (models.Project, string, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -71,8 +61,6 @@ func (c V1) secretKey(r *http.Request) (models.Project, string, error) {
 	return p, key, web.Status(http.StatusNotFound, fmt.Errorf("%s's compose.yml doesn't reference %s", p.Name, key))
 }
 
-// SetSecret is PUT or PATCH /api/v1/projects/{name}/secrets/{key} {value}:
-// write-only; the value never comes back.
 func (c V1) SetSecret(w http.ResponseWriter, r *http.Request) error {
 	p, key, err := c.secretKey(r)
 	if err != nil {
@@ -91,13 +79,11 @@ func (c V1) SetSecret(w http.ResponseWriter, r *http.Request) error {
 	json.Unmarshal(data, &body)
 	var value string
 	if json.Unmarshal(body.Value, &value) != nil && len(body.Value) > 0 && body.Value[0] != 'n' {
-		value = string(body.Value) // a number, taken as its digits
+		value = string(body.Value)
 	}
 	return c.saveSecret(w, r, p, key, value)
 }
 
-// GenerateSecret is POST .../secrets/{key}/generate: a value nobody needs
-// to know.
 func (c V1) GenerateSecret(w http.ResponseWriter, r *http.Request) error {
 	p, key, err := c.secretKey(r)
 	if err != nil {
@@ -116,7 +102,6 @@ func (c V1) saveSecret(w http.ResponseWriter, r *http.Request, p models.Project,
 	return web.JSON(w, http.StatusOK, map[string]any{"name": key, "set": true})
 }
 
-// RemoveSecret is DELETE .../secrets/{key}.
 func (c V1) RemoveSecret(w http.ResponseWriter, r *http.Request) error {
 	p, key, err := c.secretKey(r)
 	if err != nil {
@@ -128,8 +113,6 @@ func (c V1) RemoveSecret(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"name": key, "set": false})
 }
 
-// RotateWebhook is POST .../webhook/rotate: a new secret, shown until a
-// push verifies it.
 func (c V1) RotateWebhook(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err == nil {
@@ -146,10 +129,6 @@ func (c V1) RotateWebhook(w http.ResponseWriter, r *http.Request) error {
 	return c.webhookView(w, r, p)
 }
 
-// Maintenance is PATCH or PUT .../maintenance {on, message}: Houston's page
-// for the project. On routes its hostnames to Mission Control at the
-// tunnel; off routes them back. A toggle Cloudflare refuses is rolled back,
-// so the database and the tunnel always agree.
 func (c V1) Maintenance(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -193,7 +172,6 @@ func badGatewayAnswer(w http.ResponseWriter, msg string) error {
 	return web.JSON(w, http.StatusBadGateway, map[string]string{"error": msg})
 }
 
-// location is the storage location a body names (none: nil), or the 422.
 func (c V1) location(r *http.Request, body Body) (*models.StorageLocation, error) {
 	name, _ := field(body, "location")
 	if name == "" {
@@ -206,9 +184,6 @@ func (c V1) location(r *http.Request, body Body) (*models.StorageLocation, error
 	return &l, err
 }
 
-// ChooseVolume is PATCH or PUT .../volumes/{volume} {location}: where the
-// volume lives (none: local disk), until Houston makes it; moving it after
-// is a later feature.
 func (c V1) ChooseVolume(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -249,8 +224,6 @@ func (c V1) ChooseVolume(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, view)
 }
 
-// BackupTarget is PATCH or PUT .../backup_target {location}: where the
-// project's backups go (none: the default).
 func (c V1) BackupTarget(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -279,7 +252,6 @@ func (c V1) BackupTarget(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"backup_location": name})
 }
 
-// BackupNow is POST .../backups: a backup now (202).
 func (c V1) BackupNow(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -301,8 +273,6 @@ func (c V1) BackupNow(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusAccepted, viewBackup(run, now))
 }
 
-// DefaultStorage is PATCH or PUT /api/v1/storage/{location} {default: true}:
-// the location backups go to when a project has none of its own.
 func (c V1) DefaultStorage(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -336,9 +306,6 @@ func (c V1) DefaultStorage(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, v)
 }
 
-// DeployNow is POST /api/v1/projects/{name}/deploys {fresh}: the head of
-// what the deploy rule matches, queued now; fresh: true rebuilds, without
-// Docker's layer cache.
 func (c V1) DeployNow(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil && r.ContentLength != 0 {
@@ -364,9 +331,6 @@ func (c V1) DeployNow(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, viewDeploy(d, now))
 }
 
-// RequestRestore is POST /api/v1/projects/{name}/restores {snapshot,
-// location, confirm}: a restore of the project to a snapshot, code and
-// data together, queued for a runner (202).
 func (c V1) RequestRestore(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {

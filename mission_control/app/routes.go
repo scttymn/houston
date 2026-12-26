@@ -1,5 +1,3 @@
-// Package app is the app: every route, and the controllers behind them,
-// built from what they depend on.
 package app
 
 import (
@@ -35,107 +33,63 @@ import (
 	"github.com/scttymn/houston/mission_control/assets"
 )
 
-// App is what the controllers share.
 type App struct {
-	DB     *db.DB
-	Log    *slog.Logger
-	Signer sign.Signer
-	Jobs   *jobs.Queue // the background jobs, defined in app/jobs.go
-	// Live sends pages their changes as they happen: a page draws
-	// @a.Live.Source("post:" + id) to listen, and a controller or job calls
-	// a.Live.Broadcast(ctx, "post:"+id, turbo.Replace(...)), or
-	// a.Live.Refresh("post:"+id, turbo.RequestID(r)).
-	Live *live.Hub
-	// Identity names this installation on /ping (Identity(SECRET_KEY_BASE)).
-	Identity string
-	// RunnerToken is HOUSTON_RUNNER_TOKEN, the runner API's bearer token.
-	RunnerToken string
-	// Version is which Houston this is (HoustonVersion).
-	Version string
-	// Cloudflare is its API's address: "" is Cloudflare's own (a test's fake).
-	Cloudflare string
-	// Services are where the tunnel sends what it routes: Mission Control,
-	// and kamal-proxy.
-	Services dns.Services
-	// DockerCLI is the docker CLI; Tools, Mission Control's own image for
-	// helper containers (HOUSTON_TOOLS_IMAGE), its binary at ToolsBin.
-	DockerCLI dockercmd.Downloader
-	// Snapshots lists projects' snapshots from restic, cached a while.
-	Snapshots *backup.Snapshots
-	Tools     string
-	ToolsBin  string
-	// KnownHosts is the file of git hosts' keys Mission Control recorded.
-	KnownHosts string
-	// Backup runs a backup or a restore's data; Check looks at a project's
-	// repo for changes (app/jobs.go).
-	Backup   *jobs.Job[models.BackupArgs]
-	Snapshot *jobs.Job[models.BackupArgs] // a backup a deploy waits on
-	Check    *jobs.Job[models.CheckArgs]
-	Poll     *jobs.Job[struct{}]
-	// The recurring upkeep: the backup schedule, prune, the latest release.
+	DB                             *db.DB
+	Log                            *slog.Logger
+	Signer                         sign.Signer
+	Jobs                           *jobs.Queue
+	Live                           *live.Hub
+	Identity                       string
+	RunnerToken                    string
+	Version                        string
+	Cloudflare                     string
+	Services                       dns.Services
+	DockerCLI                      dockercmd.Downloader
+	Snapshots                      *backup.Snapshots
+	Tools                          string
+	ToolsBin                       string
+	KnownHosts                     string
+	Backup                         *jobs.Job[models.BackupArgs]
+	Snapshot                       *jobs.Job[models.BackupArgs]
+	Check                          *jobs.Job[models.CheckArgs]
+	Poll                           *jobs.Job[struct{}]
 	Schedule, Prune, LatestRelease *jobs.Job[struct{}]
-	// Release asks GitHub for Houston's latest release.
-	Release release.Checker
-	// Delete carries out a project's deletion; CleanRegistry frees the
-	// registry's space after one.
-	Delete, CleanRegistry *jobs.Job[models.DeletionArgs]
-	// CopyCleanUp removes a failed copy's new project.
-	CopyCleanUp *jobs.Job[models.CopyArgs]
-	// Updater updates the server to a release, and ServerUpdate settles
-	// and follows it; Port opens port 3000 or closes it.
-	Updater      serverupdate.Updater
-	ServerUpdate *jobs.Job[models.UpdateArgs]
-	Port         *port.Port
-	// Stats are the apps' CPU, memory and disk.
-	Stats *appstats.Stats
-	// CloudflareSettings is Cloudflare in Settings: its view, token, repair.
-	CloudflareSettings *cfsettings.Settings
-	// SystemStatus is the top bar's: the tunnel and the registry.
-	SystemStatus *systemstatus.Status
-	// Runners is how many runners the installer keeps (HOUSTON_RUNNERS).
-	Runners int
-	// Registry is Houston's image registry; KamalHome, where Kamal keeps
-	// its files on the host (HOUSTON_KAMAL_HOME).
-	Registry  registry.Registry
-	KamalHome string
-	// Git reads projects' repos.
-	Git gitremote.Git
-	// Limits counts requests for rate limits, in this process.
-	Limits web.Limits
-	// TunnelHost is cloudflared's name on the Docker network, the one proxy
-	// trusted (proxies); "" trusts none. TunnelTokenPath is where it reads
-	// the tunnel's token, which setup writes.
-	TunnelHost, TunnelTokenPath string
+	Release                        release.Checker
+	Delete, CleanRegistry          *jobs.Job[models.DeletionArgs]
+	CopyCleanUp                    *jobs.Job[models.CopyArgs]
+	Updater                        serverupdate.Updater
+	ServerUpdate                   *jobs.Job[models.UpdateArgs]
+	Port                           *port.Port
+	Stats                          *appstats.Stats
+	CloudflareSettings             *cfsettings.Settings
+	SystemStatus                   *systemstatus.Status
+	Runners                        int
+	Registry                       registry.Registry
+	KamalHome                      string
+	Git                            gitremote.Git
+	Limits                         web.Limits
+	TunnelHost, TunnelTokenPath    string
 }
 
-// Handler is every route, in gantry's middleware.
 func (a *App) Handler() http.Handler {
 	return a.Router().Handler()
 }
 
-// Router is every route, before Handler puts gantry's middleware around
-// them (a test may add one of its own).
 func (a *App) Router() *web.Router {
 	rt := web.NewRouter(a.Log, nil)
 	rt.Proxies = a.proxies()
-	// Errors are assets/public's pages (404.html, 500.html ...), plain
-	// files, so they show even when the app can't draw a page.
 	rt.Public = assets.All
 
-	// The runner API: houston deploy on the server, and the runners.
 	runner := api.Controller{DB: a.DB, Log: a.Log, Cloudflare: a.Cloudflare, Services: a.Services, Tools: a.Tools, Live: a.Live, KnownHosts: a.KnownHosts, Backup: a.Backup,
 		Snapshot: a.Snapshot, Check: a.Check, Limits: &a.Limits, DockerCLI: a.DockerCLI, SnapshotList: a.Snapshots, Refs: a.Refs, Git: a.Git,
 		Delete: a.Delete, CopyCleanUp: a.CopyCleanUp, Updater: a.Updater, FollowUpdate: a.ServerUpdate, Port: a.Port, Release: a.Release, Stats: a.Stats,
 		CloudflareSettings: a.CloudflareSettings, SystemStatus: a.SystemStatus}
 
-	// A project's hostnames reach Mission Control only for its maintenance
-	// page; nothing else answers on them, before any other route.
 	maintenancePages := projects.Controller{DB: a.DB}
 	rt.Constraint(a.appHost, func(s *web.Scope) {
 		s.Handle("/", maintenancePages.ShowMaintenance)
 	})
 
-	// hooks.<base>: the webhook and the ping, else an empty 404.
 	rt.Constraint(a.hooksHost, func(s *web.Scope) {
 		s.Handle("GET /ping", a.ping)
 		s.Handle("POST /{name}", runner.Webhook)
@@ -159,7 +113,6 @@ func (a *App) Router() *web.Router {
 		s.Handle("POST /deploys/{id}/handover", runner.Handover)
 	})
 
-	// The personal API: the houston CLI with --server, and agents.
 	remote := api.V1{Controller: runner, Version: a.Version}
 	rt.Scope("/api/v1", api.V1Door{DB: a.DB}.Pipeline(), func(s *web.Scope) {
 		s.Handle("GET /me", remote.Me)
@@ -188,7 +141,7 @@ func (a *App) Router() *web.Router {
 		s.Handle("GET /projects/{name}/volumes", remote.Volumes)
 		s.Handle("GET /projects/{name}/webhook", remote.Webhook)
 		s.Handle("GET /projects/{name}/secrets", remote.Secrets)
-		for _, method := range []string{"PATCH", "PUT"} { // an update is either
+		for _, method := range []string{"PATCH", "PUT"} {
 			s.Handle(method+" /settings", remote.UpdateSettings)
 			s.Handle(method+" /port", remote.SetPort)
 			s.Handle(method+" /storage/{location}", remote.DefaultStorage)
@@ -211,7 +164,6 @@ func (a *App) Router() *web.Router {
 		s.Handle("GET /projects/{name}/snapshots/{id}/download", remote.DownloadSnapshot)
 	})
 
-	// Sign-in, then every page behind it.
 	signIn := a.signIn()
 	rt.Scope("", web.Pipeline{a.firstRun}, func(s *web.Scope) { signIn.Routes(s) })
 	firstRun := setup.Controller{DB: a.DB, SignIn: signIn, Limits: &a.Limits,
@@ -297,7 +249,6 @@ func (a *App) Router() *web.Router {
 		s.Handle("DELETE /link", addProject.Cancel)
 	})
 
-	// The pages' live streams, for whoever may see the pages.
 	rt.Scope("", web.Pipeline{signIn.Required}, func(s *web.Scope) {
 		s.Handle("GET /live", a.Live.Serve)
 	})

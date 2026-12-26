@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// sites is the web, for the warm-up's client: each host's handler, and
-// every URL asked for.
 type sites struct {
 	mu    sync.Mutex
 	hosts map[string]http.Handler
@@ -42,8 +40,6 @@ func (s *sites) got() []string {
 	return slices.Sorted(slices.Values(s.asked))
 }
 
-// page is a site whose home page is body, and whose files answer with
-// cf-cache-status cache (every path in missing answers 404).
 func page(body, cache string, missing ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -75,8 +71,6 @@ const home = `<!DOCTYPE html><html><head>
 <script src="//other.example/x.js"></script><script src="/assets/site-1.js"></script>
 </body></html>`
 
-// The page's own files are fetched, each once, every width of a srcset:
-// not another site's, a data: URL, a link, or what CSS asks for.
 func TestWarmFetchesThePagesFiles(t *testing.T) {
 	s := &sites{hosts: map[string]http.Handler{"shop.example": page(home, "HIT")}}
 	var log strings.Builder
@@ -93,8 +87,6 @@ func TestWarmFetchesThePagesFiles(t *testing.T) {
 	}
 }
 
-// A host that redirects (www to the apex) is skipped: its target is warmed
-// as a host of its own. So is one that isn't a page, or that fails.
 func TestWarmSkipsRedirects(t *testing.T) {
 	s := &sites{hosts: map[string]http.Handler{
 		"shop.example": page(`<script src="/a.js"></script>`, ""),
@@ -120,8 +112,6 @@ func TestWarmSkipsRedirects(t *testing.T) {
 	}
 }
 
-// Files Cloudflare had to fetch from here are counted; ones that fail are
-// named.
 func TestWarmReports(t *testing.T) {
 	s := &sites{hosts: map[string]http.Handler{"shop.example": page(home, "MISS", "/favicon.ico")}}
 	var log strings.Builder
@@ -133,7 +123,6 @@ func TestWarmReports(t *testing.T) {
 	}
 }
 
-// It stops at warmMaxFiles in all, and at its deadline.
 func TestWarmLimits(t *testing.T) {
 	var many strings.Builder
 	for i := range warmMaxFiles + 50 {
@@ -149,7 +138,6 @@ func TestWarmLimits(t *testing.T) {
 		t.Errorf("log:\n%s", log.String())
 	}
 
-	// A slow site: the warm-up gives up at its deadline.
 	slow := &sites{hosts: map[string]http.Handler{"slow.example": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html")

@@ -8,7 +8,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Fields are the storage form's: first-run setup's and Settings'.
 templ Fields(s storage.Setup, saved storage.Saved) {
 	<fieldset class="kinds">
 		<legend>Type</legend>
@@ -103,8 +102,6 @@ templ NewStoragePage(page layout.Page, s storage.Setup, saved storage.Saved) {
 	}
 }
 
-// ShownOnce is a location's restic password, shown until the admin says
-// it's saved: first-run setup's and Settings'.
 templ ShownOnce(l models.StorageLocation, download, confirm, submit string, unsaved bool) {
 	<section class="shown-once" aria-labelledby="password-title" data-controller="clipboard">
 		<div class="mono shown-once__tag">SHOWN ONCE</div>

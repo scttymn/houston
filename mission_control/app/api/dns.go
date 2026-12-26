@@ -18,11 +18,6 @@ func (c Controller) dns(inst models.Installation) dns.DNS {
 	return dns.DNS{Installation: inst, API: c.Cloudflare}
 }
 
-// pointDNS points <name>.<base> at the tunnel when DNS is host by host, and
-// is the DNS mode. A project that has never served keeps its names where
-// they are (another host may still answer them: equip's first deploy,
-// NO-GO, left its name at 502 while the old copy ran): its first GO points
-// them. Cloudflare saying no is a 502.
 func (c Controller) pointDNS(ctx context.Context, inst models.Installation, p models.Project) (string, error) {
 	if inst.DnsMode != "per_host" {
 		return "wildcard", nil
@@ -42,14 +37,10 @@ func (c Controller) pointDNS(ctx context.Context, inst models.Installation, p mo
 	return "per_host", err
 }
 
-// badGateway is Cloudflare's no, answered 502 with its words (gantry keeps
-// a 5xx's own words to the log; these are for the person deploying).
 type badGateway string
 
 func (e badGateway) Error() string { return string(e) }
 
-// answerBadGateway answers err when it's a badGateway, and reports whether
-// it did.
 func answerBadGateway(w http.ResponseWriter, err error) (bool, error) {
 	var bg badGateway
 	if !errors.As(err, &bg) {
@@ -58,8 +49,6 @@ func answerBadGateway(w http.ResponseWriter, err error) (bool, error) {
 	return true, web.JSON(w, http.StatusBadGateway, map[string]string{"error": string(bg)})
 }
 
-// pointDomains points each custom domain, removes the records of dropped
-// ones, and stores and is their states. Before its first GO, each waits.
 func (c Controller) pointDomains(ctx context.Context, inst models.Installation, p models.Project, dropped []string, now time.Time) (map[string]models.DomainState, error) {
 	served, err := models.New(c.DB.Read).ProjectHasServed(ctx, p.ID)
 	if err != nil {
@@ -88,9 +77,6 @@ func (c Controller) pointDomains(ctx context.Context, inst models.Installation, 
 	return out, err
 }
 
-// pushMaintenanceRoutes keeps every hostname of a project in maintenance
-// on the page, custom domains a sync added or dropped included. Best
-// effort: the deploy goes on, and the admin's next toggle pushes again.
 func (c Controller) pushMaintenanceRoutes(ctx context.Context, inst models.Installation, p models.Project) {
 	if !p.MaintenanceSince.Valid {
 		return
@@ -100,8 +86,6 @@ func (c Controller) pushMaintenanceRoutes(ctx context.Context, inst models.Insta
 	}
 }
 
-// pointBestEffort points what a restore's kept compose.yml names, once
-// it's applied: the next deploy points them again should this fail.
 func (c Controller) pointBestEffort(ctx context.Context, inst models.Installation, a *models.Adopted, now time.Time) {
 	if a == nil {
 		return

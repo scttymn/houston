@@ -1,7 +1,3 @@
-// Package runner is houston runner: a houston-runner-N container's loop.
-// It claims a queued deploy from Mission Control, fetches exactly that
-// commit with the project's deploy key, and hands the claimed deploy to
-// houston deploy, which runs step 00 (the tests) and the rest.
 package runner
 
 import (
@@ -19,7 +15,6 @@ import (
 	"github.com/scttymn/houston/internal/mission"
 )
 
-// ClaimWait is how long one claim waits for work (Mission Control's cap).
 const ClaimWait = 25
 
 type Mission interface {
@@ -27,26 +22,21 @@ type Mission interface {
 	Report(ctx context.Context, d mission.Deploy, p mission.Progress) error
 }
 
-// Git runs git in dir with env and returns its combined output.
 type Git interface {
 	Run(ctx context.Context, dir string, env []string, args ...string) (string, error)
 }
 
 type Runner struct {
-	Name      string // houston-runner-N
-	Workspace string // a checkout per project, and their keys
+	Name      string
+	Workspace string
 	Mission   Mission
 	Git       Git
 	Deploy    func(ctx context.Context, o deploy.Options) int
 	Sleep     func(ctx context.Context, d time.Duration)
-	Docker    Docker // for the sweep; nil skips it
-	// Base is what every deploy gets (arch, SSH dir, environment, output,
-	// the houston binary); File, Ref, Claimed and RunTests come per job.
-	Base deploy.Options
+	Docker    Docker
+	Base      deploy.Options
 }
 
-// Run polls until ctx ends. Mission Control being away (a restart, a token
-// being fixed) is retried with backoff, never fatal.
 func (r *Runner) Run(ctx context.Context) error {
 	backoff := time.Second
 	var swept time.Time
@@ -67,7 +57,6 @@ func (r *Runner) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// RunOnce claims and runs at most one deploy. It reports whether there was one.
 func (r *Runner) RunOnce(ctx context.Context) (bool, error) {
 	job, ok, err := r.Mission.Claim(ctx, r.Name, ClaimWait)
 	if err != nil || !ok {
@@ -95,9 +84,6 @@ func (r *Runner) RunOnce(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// composeFile is compose_path in the checkout at dir. The deploy treats its
-// folder as the checkout (builds and .houston are relative to it), so it
-// must stay inside: no .., and no folder on the way that's a symlink.
 func composeFile(dir, composePath string) (string, string) {
 	rel := filepath.FromSlash(composePath)
 	if !filepath.IsLocal(rel) {
@@ -114,13 +100,8 @@ func composeFile(dir, composePath string) (string, string) {
 	return filepath.Join(dir, rel), ""
 }
 
-// fetch puts exactly the claimed commit in <workspace>/<project>, the ref
-// pointing at it. ssh only trusts the host keys Mission Control recorded.
-// The deploy key is on disk only while git runs, in a private temporary
-// directory outside the workspace.
 func (r *Runner) fetch(ctx context.Context, job mission.Job) (string, string) {
 	dir := filepath.Join(r.Workspace, job.Project.Name)
-	// Older runners kept every project's key in the workspace.
 	os.RemoveAll(filepath.Join(r.Workspace, ".keys"))
 	keys, err := os.MkdirTemp("", "houston-fetch-")
 	if err != nil {
@@ -160,8 +141,6 @@ func (r *Runner) fetch(ctx context.Context, job mission.Job) (string, string) {
 			return "", fmt.Sprintf("couldn't fetch %s (git %s): %s", job.SHA[:7], args[0], firstLine(out, err))
 		}
 	}
-	// Exactly the claimed commit, whatever the fetch did: a restore's
-	// snapshot was taken at this SHA, and its data only fits this code.
 	head, err := r.Git.Run(ctx, dir, env, "rev-parse", "HEAD")
 	if head = strings.TrimSpace(head); err != nil || head != job.SHA {
 		return "", fmt.Sprintf("the checkout is at %q, not the claimed commit %s; nothing was run", firstLine(head, err), job.SHA)
@@ -184,7 +163,6 @@ func (r *Runner) logf(format string, args ...any) {
 	}
 }
 
-// Sleep waits d or until ctx ends.
 func Sleep(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
@@ -192,21 +170,14 @@ func Sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// Docker is the docker CLI, for the sweep.
 type Docker interface {
 	Output(args ...string) ([]byte, error)
 }
 
 var testProject = regexp.MustCompile(`-test-[0-9a-f]{8}$`)
 
-// StaleAfter is how old a test project's containers must all be before the
-// sweep removes it. Runners share one daemon, so a younger one may be the
-// other runner's test in progress; a deploy's deadline is 30 minutes.
 const StaleAfter = 2 * time.Hour
 
-// Sweep removes compose projects houston test left behind (a runner killed
-// mid-test): <name>-test-<8 hex> whose containers are all older than
-// StaleAfter. Nothing else is ever touched; problems are only logged.
 func Sweep(d Docker, now time.Time, log io.Writer) {
 	out, err := d.Output("compose", "ls", "--all", "--format", "json")
 	if err != nil {
@@ -248,17 +219,10 @@ func allOlderThan(d Docker, project string, cutoff time.Time) bool {
 	return true
 }
 
-// BuildCacheLimit is how much of Docker's build cache the hourly sweep
-// keeps: enough for the next builds to reuse their layers. Every deploy
-// builds, and nothing else prunes it (15.7 GB on the production server in
-// a day).
 const BuildCacheLimit = "5GB"
 
 var totalReclaimed = regexp.MustCompile(`(?m)^Total:\s*(\S+)`)
 
-// PruneBuildCache trims Docker's build cache to BuildCacheLimit. Docker
-// before 28 names the limit --keep-storage. Problems are only logged: a
-// full cache slows builds, it doesn't stop them.
 func PruneBuildCache(d Docker, log io.Writer) {
 	out, err := d.Output("builder", "prune", "--force", "--max-used-space", BuildCacheLimit)
 	if err != nil && strings.Contains(err.Error()+string(out), "unknown flag") {

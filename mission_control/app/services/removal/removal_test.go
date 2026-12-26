@@ -31,11 +31,9 @@ type world struct {
 	cf       *cloudflaretest.Fake
 	r        removal.Removal
 	deletion int64
-	registry []string // what the registry was asked to delete
+	registry []string
 }
 
-// setUp is shop, deployed and in maintenance, with a volume on nas, DNS
-// records of its own beside blog's, and its deletion queued.
 func setUp(t *testing.T, deleteBackups bool) *world {
 	t.Helper()
 	keys, _ := crypt.ParseKeys(crypt.NewKey())
@@ -65,7 +63,6 @@ func setUp(t *testing.T, deleteBackups bool) *world {
 	w.cf.Record("zbase", cloudflare.Record{Name: "blog.svnmns.com", Comment: "managed-by:houston project:blog", Content: "tun.cfargotunnel.com"})
 	w.cf.Record("zcom", cloudflare.Record{Name: "shop.example.com", Comment: "managed-by:houston project:shop", Content: "tun.cfargotunnel.com"})
 	w.cf.Record("zcom", cloudflare.Record{Name: "shop2.example.com", Comment: "managed-by:houston project:shop2", Content: "tun.cfargotunnel.com"})
-	// Another server's shop in the same zone: its record stays.
 	w.cf.Record("zcom", cloudflare.Record{Name: "www.example.com", Comment: "managed-by:houston project:shop", Content: "other.cfargotunnel.com"})
 
 	reg := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -107,12 +104,10 @@ func (w *world) row(t *testing.T) models.ProjectDeletion {
 	return d
 }
 
-// A deletion: the final snapshot, then everything of the project's and
-// nothing of anyone else's; the registry's clean-up after.
 func TestRemoval(t *testing.T) {
 	w := setUp(t, false)
-	w.cf.Loose = true                                                                                // what isn't the project's is left even when the list has it
-	w.db.Write.Exec(`INSERT INTO project_hosts (project_id, name) VALUES (2, 'houston-kamal-shop')`) // another's name: left
+	w.cf.Loose = true
+	w.db.Write.Exec(`INSERT INTO project_hosts (project_id, name) VALUES (2, 'houston-kamal-shop')`)
 	cleaned := int64(0)
 	if err := w.r.Do(context.Background(), w.deletion, func(_ context.Context, id int64) error { cleaned = id; return nil }); err != nil {
 		t.Fatal(err)
@@ -133,7 +128,6 @@ func TestRemoval(t *testing.T) {
 			names = append(names, r.Name)
 		}
 	}
-	// Another server's shop (www., at its own tunnel) is left.
 	if strings.Join(names, " ") != "blog.svnmns.com shop2.example.com www.example.com" {
 		t.Errorf("records left %v", names)
 	}
@@ -164,7 +158,6 @@ func TestRemoval(t *testing.T) {
 	}
 }
 
-// Before anything is removed, a problem cancels: the project serves on.
 func TestRemovalCancels(t *testing.T) {
 	w := setUp(t, false)
 	w.docker.On(dockercmd.Result{OK: true, Output: `["PATH=/bin"]`}, "inspect", "--format")
@@ -186,8 +179,6 @@ func TestRemovalCancels(t *testing.T) {
 	}
 }
 
-// A removal step's failure stops it there; asking again resumes, past the
-// check and the snapshot, and deletes the backups when asked.
 func TestRemovalResumes(t *testing.T) {
 	w := setUp(t, true)
 	stuck := &dockercmdtest.Fake{}
@@ -224,8 +215,6 @@ func TestRemovalResumes(t *testing.T) {
 	}
 }
 
-// A project with something to keep and nowhere to keep it: cancelled,
-// unless its backups are to go too.
 func TestRemovalWantsStorage(t *testing.T) {
 	w := setUp(t, false)
 	w.db.Write.Exec(`UPDATE storage_locations SET acknowledged_at = NULL`)

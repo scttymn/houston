@@ -1,7 +1,9 @@
 package dockercmd
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,11 +12,8 @@ import (
 	"time"
 )
 
-// sh is a runner of sh in place of docker, for its semantics.
 var sh = CLI{Bin: "sh"}
 
-// A command's output (stdout and stderr together), its exit, its input,
-// and secrets only through the environment.
 func TestRun(t *testing.T) {
 	ctx := context.Background()
 	r := sh.Run(ctx, []string{"-c", `echo out; echo err >&2; exit 3`}, Opts{})
@@ -30,8 +29,6 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// A command past its time is stopped, with the process group, as exit 124
-// (timeout's).
 func TestRunTimesOut(t *testing.T) {
 	began := time.Now()
 	r := sh.Run(context.Background(), []string{"-c", `sleep 30 & sleep 30; echo late`}, Opts{Timeout: 200 * time.Millisecond})
@@ -40,8 +37,6 @@ func TestRunTimesOut(t *testing.T) {
 	}
 }
 
-// from | to: both commands' stderr and to's stdout; it succeeds only if
-// both do.
 func TestPipe(t *testing.T) {
 	ctx := context.Background()
 	file := filepath.Join(t.TempDir(), "piped")
@@ -61,9 +56,6 @@ func TestPipe(t *testing.T) {
 	}
 }
 
-// A download: its first bytes before anything is answered, the rest as
-// they come; stderr kept apart; a command that ends before writing is its
-// result; Close stops it.
 func TestDownload(t *testing.T) {
 	ctx := context.Background()
 	d, r := sh.Download(ctx, []string{"-c", `printf "PK"; echo "a note" >&2; printf "rest"`}, Opts{})
@@ -94,10 +86,41 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-// A stream's output (stdout and stderr) goes to its writer as it comes,
-// and it stops when its reader goes away.
-// StreamApart: stdout and stderr each to its own writer, the exit code,
-// and a deadline that stops it (as timeout's 124).
+func TestDownloadSlowReader(t *testing.T) {
+	const lines = 12000
+	var want strings.Builder
+	want.Grow(lines * 32)
+	for i := range lines {
+		fmt.Fprintf(&want, "%031d\n", i)
+	}
+	script := fmt.Sprintf(`awk 'BEGIN { for (i = 0; i < %d; i++) printf "%%031d\n", i }'`, lines)
+	d, r := sh.Download(context.Background(), []string{"-c", script}, Opts{})
+	if d == nil || !r.OK {
+		t.Fatalf("Download = %+v", r)
+	}
+	defer d.Close()
+	var got bytes.Buffer
+	got.Write(d.First)
+	buf := make([]byte, 8<<10)
+	for {
+		time.Sleep(3 * time.Millisecond)
+		n, err := d.Rest.Read(buf)
+		got.Write(buf[:n])
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read after %d bytes: %v", got.Len(), err)
+		}
+	}
+	if err := d.Wait(); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if got.String() != want.String() {
+		t.Fatalf("got %d bytes, want %d bytes", got.Len(), want.Len())
+	}
+}
+
 func TestStreamApart(t *testing.T) {
 	var out, errOut strings.Builder
 	r := sh.StreamApart(context.Background(), []string{"-c", `echo out; echo err >&2; exit 3`}, Opts{}, &out, &errOut)

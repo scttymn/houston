@@ -28,8 +28,6 @@ func TestV1Settings(t *testing.T) {
 	}
 }
 
-// Secrets are write-only: set, generated or removed, a value never comes
-// back; one Kamal can't carry to the container is refused.
 func TestV1Secrets(t *testing.T) {
 	a, h := remote(t)
 	exec(t, a, `UPDATE projects SET variables = '[{"name":"API_KEY","required":true},{"name":"SECRET_KEY_BASE","required":true}]'`)
@@ -68,7 +66,6 @@ func TestV1Secrets(t *testing.T) {
 	is(t, v1(h, "PUT", "/projects/nope/secrets/API_KEY", personal, `{"value":"x"}`, nil), 404, `{"error":"no project nope"}`)
 }
 
-// A webhook's secret is rotated: shown again until a push verifies it.
 func TestV1RotateWebhook(t *testing.T) {
 	a, h := remote(t)
 	is(t, v1(h, "POST", "/projects/shop/webhook/rotate", personal, "", nil), 422, `{"error":"shop isn't linked to a repo (houston link)"}`)
@@ -80,9 +77,6 @@ func TestV1RotateWebhook(t *testing.T) {
 	}
 }
 
-// Maintenance is the admin's switch: on routes the project's hostnames to
-// Mission Control's page at the tunnel, off routes them back; a toggle
-// Cloudflare refuses is rolled back.
 func TestV1Maintenance(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	exec(t, a, `INSERT INTO api_tokens (name, token_digest) VALUES ('laptop', ?)`, models.Digest(personal))
@@ -95,7 +89,6 @@ func TestV1Maintenance(t *testing.T) {
 	if routes := f.Tunnel("acct", "tun"); !strings.Contains(routes, `"hostname":"shop.svnmns.com"`) {
 		t.Errorf("routes %s", routes)
 	}
-	// On again, a new message: on since it first was.
 	again := answer(t, v1(h, "PUT", "/projects/shop/maintenance", personal, `{"on":true,"message":"Back at one"}`, nil))
 	if again["since"] != got["since"] || again["message"] != "Back at one" {
 		t.Errorf("on again: %v, first %v", again, got["since"])
@@ -119,7 +112,6 @@ func TestV1Maintenance(t *testing.T) {
 	is(t, v1(h, "PUT", "/projects/shop/maintenance", personal, `{"on":true}`, nil), 502, `{"error":"Cloudflare isn't connected, so there's no tunnel to route through"}`)
 }
 
-// Where a volume lives is chosen until Houston makes it.
 func TestV1ChooseVolume(t *testing.T) {
 	a, h := remote(t)
 	exec(t, a, `UPDATE projects SET volumes = '[{"name":"data","path":"/data"}]'`)
@@ -134,8 +126,6 @@ func TestV1ChooseVolume(t *testing.T) {
 	is(t, v1(h, "PUT", "/projects/shop/volumes/data", personal, `{"location":"nas"}`, nil), 409, `{"error":"data is already on local disk; moving a volume is a later feature"}`)
 }
 
-// A project's backups go to a location of its own once set up, else the
-// default.
 func TestV1BackupTarget(t *testing.T) {
 	a, h := remote(t)
 	exec(t, a, `INSERT INTO storage_locations (id, name, kind, is_default, acknowledged_at) VALUES (1, 'nas', 'nfs', TRUE, CURRENT_TIMESTAMP), (2, 'offsite', 's3', FALSE, CURRENT_TIMESTAMP), (3, 'new', 'local', FALSE, NULL)`)
@@ -145,7 +135,6 @@ func TestV1BackupTarget(t *testing.T) {
 	is(t, v1(h, "PUT", "/projects/shop/backup_target", personal, `{"location":"nope"}`, nil), 422, `{"error":"no storage location nope"}`)
 }
 
-// A backup now: a manual one already queued is the same (a double click).
 func TestV1BackupNow(t *testing.T) {
 	a, h := remote(t)
 	is(t, v1(h, "POST", "/projects/shop/backups", personal, "", nil), 422, `{"error":"nothing deployed yet"}`)
@@ -162,7 +151,6 @@ func TestV1BackupNow(t *testing.T) {
 	}
 }
 
-// The default storage location, once it's set up.
 func TestV1DefaultStorage(t *testing.T) {
 	a, h := remote(t)
 	exec(t, a, `INSERT INTO storage_locations (id, name, kind, is_default, acknowledged_at, verified_at) VALUES

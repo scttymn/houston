@@ -1,13 +1,6 @@
-# Sourced by restore-e2e.sh when EQUIP_SOURCE is set (a Houston-ready copy
-# of equip, never your repo): a Rails app whose data is SQLite in a volume,
-# deployed by hand (a hand deploy runs no tests), linked to a Forgejo repo so
-# a restore can fetch its commit, then restored at the very commit that
-# serves (Kamal renames the running container of the same version).
-# shellcheck shell=bash disable=SC2016,SC2015,SC2154 # uses restore-e2e.sh's helpers and variables
-
 echo "== equip (a copy): SQLite restored at the serving commit"
 mkdir -p "$repo/.houston"
-stage="$(mktemp -d "$repo/.houston/e2e.XXXXXX")" # .houston ignores itself; the machine sees /Users
+stage="$(mktemp -d "$repo/.houston/e2e.XXXXXX")"
 tar -C "$EQUIP_SOURCE" --exclude=./.houston --exclude=./.kamal --exclude=./.git --exclude=./.claude --exclude=./tmp --exclude=./log \
   --exclude=./storage --exclude=./node_modules --exclude=./.env --exclude=./config/master.key -cf - . | tar -C "$stage" -xf -
 for keep in storage/.keep tmp/.keep log/.keep; do
@@ -24,13 +17,11 @@ fj /repos/houston/houston-equip-test/keys -X POST -d "{\"title\":\"houston\",\"k
 linked=$(rails '
   link = RepoLink.last
   read = GitRemote.read(link)
-  raise "read: #{read.problems}" unless read.ok
+  raise "read: " + read.problems.to_s unless read.ok
   link.update!(preview: read.inspection, preview_sha: read.sha)
   ProjectLinking.new(link).save!
   puts "linked"')
 [ "$linked" = linked ] && ok "houston-equip-test linked" || bad "equip linking: $linked"
-# The key goes from a private temp dir straight into houston secrets set's
-# stdin, as root in the machine (it can read a file only this Mac user can).
 keydir=$(mktemp -d "$repo/.houston/key.XXXXXX")
 (umask 077 && cp "$EQUIP_SOURCE/config/master.key" "$keydir/master.key")
 vm env HOUSTON_SERVER=http://127.0.0.1:3000 HOUSTON_API_TOKEN="$token" sh -c \
@@ -45,7 +36,7 @@ probe 'c = ActiveRecord::Base.connection; c.execute("create table restore_probe 
 out=$(orb -m "$name" -u houston env HOUSTON_SERVER=http://127.0.0.1:3000 HOUSTON_API_TOKEN="$token" bash -lc "houston backup --follow --project houston-equip-test" 2>&1)
 printf '%s' "$out" | grep -q '^GO: houston-equip-test backed up' && ok "equip backed up" || bad "equip backup: $out"
 e1=$(orb -m "$name" -u houston env HOUSTON_SERVER=http://127.0.0.1:3000 HOUSTON_API_TOKEN="$token" bash -lc "houston snapshots --project houston-equip-test" | awk '/Back up now/ {print $NF; exit}')
-probe 'c = ActiveRecord::Base.connection; c.execute("update restore_probe set v = #{c.quote("two")}"); puts :ok' >/dev/null
+probe 'c = ActiveRecord::Base.connection; c.execute("update restore_probe set v = " + c.quote("two")); puts :ok' >/dev/null
 [ "$(probe 'puts ActiveRecord::Base.connection.select_value("select v from restore_probe")')" = two ] && ok "then 'two'" || bad "equip probe two"
 
 vm docker rm -f epoller >/dev/null 2>&1

@@ -13,9 +13,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/linking"
 )
 
-// StartLink is POST /api/v1/links {repo_url}: Add project's first step. A
-// deploy key is made for the repo; Houston's access is checked (it can't
-// read yet until the key is added).
 func (c V1) StartLink(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, 64<<10)
 	if err != nil {
@@ -39,7 +36,6 @@ func (c V1) StartLink(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"id": l.ID, "deploy_key": l.DeployKeyPublic, "access": map[string]any{"ok": ok, "message": message}})
 }
 
-// draft is the link the path names, or the 404 in its words.
 func (c V1) draft(r *http.Request) (models.RepoLink, error) {
 	l, err := models.New(c.DB.Read).LinkByID(r.Context(), web.ID(r, "id"))
 	if err != nil {
@@ -48,7 +44,6 @@ func (c V1) draft(r *http.Request) (models.RepoLink, error) {
 	return l, nil
 }
 
-// LinkAccess is POST /api/v1/links/{id}/access: can Houston read it now?
 func (c V1) LinkAccess(w http.ResponseWriter, r *http.Request) error {
 	l, err := c.draft(r)
 	if err != nil {
@@ -58,8 +53,6 @@ func (c V1) LinkAccess(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"ok": ok, "message": message})
 }
 
-// ReadLink is POST /api/v1/links/{id}/read {branch, compose_path}: the
-// compose file read, and what it found.
 func (c V1) ReadLink(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, 64<<10)
 	if err != nil && r.ContentLength != 0 {
@@ -85,8 +78,6 @@ func (c V1) ReadLink(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"ok": true, "found": found})
 }
 
-// SaveLink is POST /api/v1/links/{id}/save: the project saved from what
-// was read, with where its webhook rings.
 func (c V1) SaveLink(w http.ResponseWriter, r *http.Request) error {
 	l, err := c.draft(r)
 	if err != nil {
@@ -113,8 +104,6 @@ func (c V1) SaveLink(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"project": p.Name, "webhook_url": "https://hooks." + inst.BaseDomain + "/" + p.Name, "webhook_secret": secret})
 }
 
-// MoveRepo is PATCH or PUT /api/v1/projects/{name}/repo {repo_url}: the
-// project relinked to its repo's new address.
 func (c V1) MoveRepo(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {

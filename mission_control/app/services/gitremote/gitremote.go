@@ -1,7 +1,3 @@
-// Package gitremote reads a project's repo with git over ssh: its deploy key in a temporary file, only host keys
-// Mission Control recorded (a new host's is recorded on first contact, a
-// changed one refused), 60 s at most a command, and git's errors in one
-// line with what to do about the usual ones.
 package gitremote
 
 import (
@@ -17,33 +13,22 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 )
 
-// Timeout is how long a git command may take.
 const Timeout = 60 * time.Second
 
-// Git runs git commands for Mission Control.
 type Git struct {
-	// Run runs argv (a real one: Exec; a test's fake).
-	Run func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result
-	// KnownHosts is Mission Control's file of git hosts' keys.
+	Run        func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result
 	KnownHosts string
-	// TempDir is where keys are written while a command runs ("": the
-	// system's).
-	TempDir string
+	TempDir    string
 }
 
-// Exec runs argv as a process, stopped after Timeout.
 func Exec(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
 	return dockercmd.CLI{Bin: argv[0]}.Run(ctx, argv[1:], dockercmd.Opts{Env: env, Timeout: Timeout})
 }
 
-// Link is what reading a repo needs: its address, the deploy key, and the
-// branch and compose file where they matter.
 type Link struct {
 	RepoURL, DeployKey, Branch, ComposePath string
 }
 
-// withKey runs fn with the deploy key written to a file of its own, and
-// the environment git needs to use it; the file goes after.
 func (g Git) withKey(link Link, fn func(env map[string]string, key, dir string) error) error {
 	dir, err := os.MkdirTemp(g.TempDir, "houston-git")
 	if err != nil {
@@ -69,8 +54,6 @@ func (g Git) withKey(link Link, fn func(env map[string]string, key, dir string) 
 
 var trouble = regexp.MustCompile(`(?i)denied|fatal|error|could not|not found|timed out`)
 
-// explain is git's answer in one line, with what to do about the usual
-// ones; the key file's path is never shown.
 func (g Git) explain(output, key string) string {
 	text := strings.ReplaceAll(output, key, "<deploy key>")
 	if strings.Contains(text, "REMOTE HOST IDENTIFICATION HAS CHANGED") {
@@ -93,8 +76,6 @@ func (g Git) explain(output, key string) string {
 	return line
 }
 
-// Check is whether Houston can read the repo and it has the branch: "" when
-// it can, else why not.
 func (g Git) Check(ctx context.Context, link Link) (ok bool, message string) {
 	g.withKey(link, func(env map[string]string, key, _ string) error {
 		r := g.Run(ctx, []string{"git", "ls-remote", "--heads", "--", link.RepoURL}, env)
@@ -116,8 +97,6 @@ func (g Git) Check(ctx context.Context, link Link) (ok bool, message string) {
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Refs are every branch and tag, ref → commit (with peeled ^{} entries
-// for annotated tags), or why they couldn't be read.
 func (g Git) Refs(ctx context.Context, link Link) (map[string]string, string) {
 	refs := map[string]string{}
 	var problem string
@@ -141,9 +120,6 @@ func (g Git) Refs(ctx context.Context, link Link) (map[string]string, string) {
 	return refs, problem
 }
 
-// Commit is whether the repo still has commit sha ("" when it has, else
-// why not): a blobless shallow fetch of exactly that commit. A SHA names
-// its contents, so if it's there, it's that code.
 func (g Git) Commit(ctx context.Context, link Link, sha string) string {
 	var problem string
 	err := g.withKey(link, func(env map[string]string, key, dir string) error {
@@ -166,10 +142,6 @@ func (g Git) Commit(ctx context.Context, link Link, sha string) string {
 	return problem
 }
 
-// Read fetches only the compose file at the branch's head and inspects it
-// with houston's own parser (mission.InspectionFor), so Mission Control
-// never interprets compose.yml differently from the CLI. It's the head's
-// commit and what was read, or the problems in the file or in reaching it.
 func (g Git) Read(ctx context.Context, link Link) (sha string, in *mission.Inspection, problems string) {
 	err := g.withKey(link, func(env map[string]string, key, dir string) error {
 		checkout := filepath.Join(dir, "repo")

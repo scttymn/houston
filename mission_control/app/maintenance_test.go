@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// A project's hostnames answer only its maintenance page while it's in
-// maintenance, whatever the method and path; a plain 404 otherwise.
 func TestMaintenancePage(t *testing.T) {
 	a, b := shop(t)
 	h := a.Handler()
@@ -25,8 +23,6 @@ func TestMaintenancePage(t *testing.T) {
 			t.Errorf("%s %s%s = %d %v\n%s", c.method, c.host, c.path, w.Code, w.Header(), page)
 		}
 	}
-	// admin.<base> and hooks.<base> are Mission Control still, even named
-	// among a project's domains.
 	must(t, a, `UPDATE projects SET domains = '["shop.example.com","admin.svnmns.com","hooks.svnmns.com"]'`)
 	if w := request(h, "GET", "admin.svnmns.com", "/", "172.18.0.5", nil); w.Code != 302 {
 		t.Errorf("admin. = %d", w.Code)
@@ -35,14 +31,12 @@ func TestMaintenancePage(t *testing.T) {
 		t.Errorf("hooks. = %d", w.Code)
 	}
 
-	// The project's own page, its placeholders filled in and escaped.
 	must(t, a, `UPDATE projects SET maintenance_page = '<h1>{{project}} is resting</h1><p>{{message}}</p>'`)
 	w = request(h, "GET", "shop.example.com", "/", "172.18.0.5", nil)
 	if w.Code != 503 || w.Body.String() != `<h1>shop is resting</h1><p>Back &lt;soon&gt;</p>` {
 		t.Errorf("its own page = %d %q", w.Code, w.Body.String())
 	}
 
-	// The preview, on the project page: sandboxed.
 	w = b.do("GET", "/projects/shop/maintenance/preview", nil)
 	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != "sandbox" || w.Body.String() != `<h1>shop is resting</h1><p>Back &lt;soon&gt;</p>` {
 		t.Errorf("preview = %d %v %q", w.Code, w.Header(), w.Body.String())

@@ -8,9 +8,6 @@ import (
 	"github.com/scttymn/houston/internal/mission"
 )
 
-// Secret values never reach the deploy's log in Mission Control, which API
-// tokens can read (docs/plans/security-fixes.md, L3).
-
 func sentLog(m *fakeMission) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -11,21 +11,18 @@ import (
 	"unicode/utf8"
 )
 
-// Houston is the parsed x-houston block, with defaults applied.
 type Houston struct {
-	Health   string
-	Domains  []string
-	Deploy   Deploy
-	Commands Commands
-	Hooks    Hooks
-	Backups  Backups
-	// MaintenancePage is the project's own maintenance page (the file
-	// x-houston.maintenance names), or "" for Houston's default.
+	Health          string
+	Domains         []string
+	Deploy          Deploy
+	Commands        Commands
+	Hooks           Hooks
+	Backups         Backups
 	MaintenancePage string
 }
 
 type Deploy struct {
-	On     string // "commit" or "tag"
+	On     string
 	Branch string
 	Tags   string
 }
@@ -35,7 +32,6 @@ type Commands struct {
 	Test    string
 }
 
-// Console is the console command per place; a plain string sets both.
 type Console struct {
 	Dev    string
 	Server string
@@ -57,9 +53,6 @@ var (
 	labelRE    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
-// parseHouston walks x-houston strictly. It also returns x-houston.app_port,
-// which isn't kept on Houston: Project.AppPort is the resolved port.
-// dir is compose.yml's directory: x-houston.maintenance is relative to it.
 func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port int, hasPort bool) {
 	h = Houston{
 		Deploy:  Deploy{On: "commit", Branch: "main", Tags: "v*"},
@@ -349,10 +342,6 @@ func parseKeep(path string, v any, b *Backups, ps *problems) {
 	}
 }
 
-// shellCommand returns an x-houston command as the shell will run it. Compose
-// interpolates this file too, x-houston included, so a bare $NAME would be
-// replaced by compose (blank, with a warning) before anyone saw it. Commands
-// follow compose's own rule: $$ is a literal $, and a bare $NAME is an error.
 func shellCommand(path, s string, ps *problems) string {
 	var uses []use
 	scan(s, path, &uses)
@@ -362,11 +351,8 @@ func shellCommand(path, s string, ps *problems) string {
 	return strings.ReplaceAll(s, "$$", "$")
 }
 
-// MaxMaintenancePage is the most a project's maintenance page may weigh.
 const MaxMaintenancePage = 512 * 1024
 
-// parseMaintenancePage reads the maintenance page x-houston.maintenance names:
-// a file inside compose.yml's directory, at most 512 KB of UTF-8.
 func parseMaintenancePage(path string, v any, dir string, ps *problems) string {
 	rel, ok := v.(string)
 	if !ok || rel == "" {
@@ -383,9 +369,6 @@ func parseMaintenancePage(path string, v any, dir string, ps *problems) string {
 		return ""
 	}
 	full := filepath.Join(dir, clean)
-	// Symlinks are followed, but the file they reach must be inside the repo
-	// too: on a runner, the checkout sits next to its deploy keys, and the
-	// page is served to anyone.
 	if real, err := filepath.EvalSymlinks(full); err == nil {
 		root, rootErr := filepath.EvalSymlinks(dir)
 		if within, relErr := filepath.Rel(root, real); rootErr != nil || relErr != nil ||

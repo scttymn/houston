@@ -1,10 +1,3 @@
-// Package port opens Mission Control's port 3000 to the network, or closes
-// it to 127.0.0.1: for
-// first-run setup, or on purpose. The choice is saved, and the installer
-// reads it on every run. It's applied by having Mission Control recreated
-// from its own compose.yml, which binds "${HOUSTON_BIND:-127.0.0.1}:3000:80":
-// a one-off container from the runner image (it has docker compose) waits a
-// moment, then runs compose with HOUSTON_BIND set, which recreates this one.
 package port
 
 import (
@@ -20,29 +13,22 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/owncontainer"
 )
 
-// Helper is the one-off container's name.
 const Helper = "houston-port-3000"
 
-// Refused is a switch that can't be made now, in words.
 type Refused string
 
 func (r Refused) Error() string { return string(r) }
 
-// Port is the switch, and what the port is bound to, read at most hourly:
-// the bindings can't change without recreating the container, and an
-// unknown answer isn't kept.
 type Port struct {
 	DB          *db.DB
 	Own         owncontainer.Own
-	RunnerImage string // HOUSTON_RUNNER_IMAGE
+	RunnerImage string
 
 	mu      sync.Mutex
 	address string
 	readAt  time.Time
 }
 
-// Address is what port 3000 is bound to ("0.0.0.0", "127.0.0.1", ...), or
-// "" when unknown.
 func (p *Port) Address(ctx context.Context) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -53,8 +39,6 @@ func (p *Port) Address(ctx context.Context) string {
 	return p.address
 }
 
-// Set saves the choice and starts the helper; Refused, with nothing saved,
-// when it can't be applied.
 func (p *Port) Set(ctx context.Context, open bool) error {
 	file, dir := p.Own.ComposeFile(ctx)
 	if file == "" || dir == "" {

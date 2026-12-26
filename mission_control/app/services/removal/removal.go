@@ -1,14 +1,3 @@
-// Package removal carries out a project's deletion, step by step:
-//
-//	check, snapshot    nothing removed yet: a failure cancels the deletion
-//	                   and the project serves as before
-//	routes … rows      removal: a failure stops the deletion there, the
-//	                   project stays deleting, and asking again resumes
-//
-// Every removal step is idempotent (what's already gone is done), and names
-// only what's the project's own: exact names, the exact service label, the
-// exact DNS comment. Project names are DNS labels (no dots, no
-// underscores), so <name>_… and <name>.g<n>_… volumes can only be its own.
 package removal
 
 import (
@@ -35,10 +24,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/registry"
 )
 
-// Steps are what a deletion does, in order.
 var Steps = []string{"check", "snapshot", "routes", "dns", "containers", "volumes", "folders", "images", "registry", "files", "backups", "rows"}
 
-// StepWords are each step in words, for the page.
 var StepWords = map[string]string{
 	"check": "Check Docker, Cloudflare and storage", "snapshot": "Final snapshot", "routes": "Maintenance routes", "dns": "DNS records",
 	"containers": "Containers and kamal-proxy's route", "volumes": "Volumes", "folders": "Volume folders on storage", "images": "Images",
@@ -46,42 +33,29 @@ var StepWords = map[string]string{
 }
 
 const (
-	// removeFolders removes a project's volume folders on a storage
-	// location: volumes/<name> and volumes/<name>.g<n>. The name comes in
-	// as $1, never in the script.
 	removeFolders = `cd /location/volumes 2>/dev/null || exit 0; for d in "$1" "$1".g[0-9]*; do [ ! -e "$d" ] || rm -rf -- "$d" || exit 1; done`
-	// removeFiles removes Kamal's state for the project (its env files
-	// hold secret values) and each runner's checkout of it.
-	removeFiles = `for p in /kamal/apps/"$1" /kamal/"$1"-audit.log /kamal/lock-"$1" /runners/*/"$1"; do [ ! -e "$p" ] || rm -rf -- "$p" || exit 1; done`
-	// RunnersDir is where the runners keep their checkouts, on the host.
+	removeFiles   = `for p in /kamal/apps/"$1" /kamal/"$1"-audit.log /kamal/lock-"$1" /runners/*/"$1"; do [ ! -e "$p" ] || rm -rf -- "$p" || exit 1; done`
 	RunnersDir    = "/var/lib/houston/runners"
 	dockerTimeout = 5 * time.Minute
 	resticTimeout = 3 * time.Hour
 	logCap        = 1 << 20
 )
 
-// Removal is what a deletion works with.
 type Removal struct {
-	DB       *db.DB
-	Docker   dockercmd.Runner
-	Registry registry.Registry
-	// Cloudflare is its API's address ("": Cloudflare's own).
-	Cloudflare string
-	Services   dns.Services
-	// Backups takes the final snapshot; Snapshots is the lists' cache.
-	Backups   backup.Runner
-	Snapshots *backup.Snapshots
-	Tools     string
-	// KamalHome is where Kamal keeps its files on the host
-	// (HOUSTON_KAMAL_HOME); without it nothing is removed.
+	DB                    *db.DB
+	Docker                dockercmd.Runner
+	Registry              registry.Registry
+	Cloudflare            string
+	Services              dns.Services
+	Backups               backup.Runner
+	Snapshots             *backup.Snapshots
+	Tools                 string
 	KamalHome, RunnersDir string
 	Log                   *slog.Logger
 	Refresh               func()
-	// HeartbeatEvery is how often it says it's alive: 15 s.
-	HeartbeatEvery time.Duration
+	HeartbeatEvery        time.Duration
 }
 
-// cancel ends a deletion before anything is removed; stop, during removal.
 type (
 	cancel string
 	stop   string
@@ -99,8 +73,6 @@ type deletion struct {
 	log     strings.Builder
 }
 
-// Do carries out deletion id, if it's still queued: it's claimed first.
-// Done, it queues the registry's clean-up (cleanUp).
 func (r Removal) Do(ctx context.Context, id int64, cleanUp func(ctx context.Context, deletion int64) error) error {
 	now := time.Now()
 	n, err := models.New(r.DB.Write).ClaimDeletion(ctx, models.ClaimDeletionParams{Now: sql.NullTime{Time: now, Valid: true}, ID: id})
@@ -154,7 +126,7 @@ func (r Removal) refresh() {
 
 func (w *deletion) run(ctx context.Context) error {
 	if !w.d.ProjectID.Valid {
-		return nil // its project is gone already: only the finish is left
+		return nil
 	}
 	p, err := models.New(w.DB.Read).ProjectByID(ctx, w.d.ProjectID.Int64)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -198,7 +170,6 @@ func (w *deletion) logText() string {
 	return s
 }
 
-// step starts one, on the log and the page.
 func (w *deletion) step(name string) {
 	w.say("== %s", name)
 	w.d.Step = name
@@ -244,7 +215,6 @@ func (w *deletion) docker(ctx context.Context, args ...string) dockercmd.Result 
 	return w.Docker.Run(ctx, args, dockercmd.Opts{Timeout: dockerTimeout})
 }
 
-// ids is a docker listing's words; a failure stops the deletion.
 func (w *deletion) ids(ctx context.Context, args ...string) ([]string, error) {
 	r := w.docker(ctx, args...)
 	if !r.OK {
@@ -279,8 +249,6 @@ func (w *deletion) cloudflare() bool {
 func (w *deletion) client() cloudflare.Client {
 	return cloudflare.Client{Token: w.inst.CloudflareApiToken.Reveal(), Base: w.Cloudflare}
 }
-
-// ── Before anything is removed ────────────────────────────────────────
 
 func (w *deletion) prepare(ctx context.Context) error {
 	w.step("check")
@@ -325,8 +293,6 @@ func (w *deletion) prepare(ctx context.Context) error {
 	return models.New(w.DB.Write).MarkRemoving(ctx, models.MarkRemovingParams{Now: sql.NullTime{Time: time.Now(), Valid: true}, ID: w.d.ID, StartedAt: w.d.StartedAt})
 }
 
-// finalSnapshot is a backup of kind final: retention forgets by kind, so
-// never this one.
 func (w *deletion) finalSnapshot(ctx context.Context, location models.StorageLocation) error {
 	run, err := models.New(w.DB.Write).CreateBackupRun(ctx, models.CreateBackupRunParams{ProjectID: w.project.ID, LocationID: location.ID,
 		Operation: "backup", Kind: "final", Reason: "delete", HeartbeatAt: time.Now()})
@@ -358,10 +324,6 @@ func (w *deletion) finalSnapshot(ctx context.Context, location models.StorageLoc
 	return nil
 }
 
-// ── Removal ───────────────────────────────────────────────────────────
-
-// removeRoutes: the tunnel's rules leave out projects being removed, so
-// their hosts stop reaching Mission Control.
 func (w *deletion) removeRoutes(ctx context.Context) error {
 	if !w.project.MaintenanceSince.Valid || !w.cloudflare() || w.inst.TunnelID == "" {
 		w.say("ok  not in maintenance")
@@ -378,10 +340,6 @@ func (w *deletion) removeRoutes(ctx context.Context) error {
 	return nil
 }
 
-// removeDNS removes the records commented exactly managed-by:houston
-// project:<name>, in the zones the project's hostnames live in, that point
-// at this server's tunnel: another server's Houston marks its own records
-// the same way.
 func (w *deletion) removeDNS(ctx context.Context) error {
 	if !w.cloudflare() {
 		w.say("ok  Cloudflare isn't connected")
@@ -533,8 +491,6 @@ func plural(n int, word string) string {
 	return word + "s"
 }
 
-// removeFolders removes its folders on each storage location that held
-// one of its volumes.
 func (w *deletion) removeFolders(ctx context.Context) error {
 	locations, err := models.New(w.DB.Read).VolumeLocationsOf(ctx, w.project.ID)
 	if err != nil {
@@ -576,8 +532,6 @@ func (w *deletion) removeImages(ctx context.Context) error {
 	return nil
 }
 
-// removeRegistry deletes its manifests in Houston's registry; the space is
-// freed afterwards, once nothing is being pushed.
 func (w *deletion) removeRegistry(ctx context.Context) error {
 	n, err := w.Registry.DeleteRepository(ctx, w.project.Name)
 	var e registry.Error

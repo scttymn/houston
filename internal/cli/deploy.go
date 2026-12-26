@@ -20,12 +20,8 @@ import (
 	"github.com/scttymn/houston/internal/runner"
 )
 
-// deployRun is deploy.Run; tests set it.
 var deployRun = deploy.Run
 
-// runDeploy implements `houston deploy` on a Houston server, as the houston
-// user, in a clean checkout of the project; fresh is houston rebuild, built
-// without Docker's layer cache (docs/plans/rebuild.md).
 func runDeploy(file, ref string, fresh bool, stdout, stderr io.Writer, d docker.Runner) int {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -37,7 +33,6 @@ func runDeploy(file, ref string, fresh bool, stdout, stderr io.Writer, d docker.
 		fmt.Fprintf(stderr, "houston deploy: %v\n", err)
 		return exitFailure
 	}
-	// Kamal reaches this server over SSH with the houston user's key.
 	if _, err := os.Stat(filepath.Join(home, ".ssh", "id_ed25519")); err != nil {
 		fmt.Fprintln(stderr, "houston deploy: run it as the houston user (sudo -iu houston): Kamal deploys over SSH with its key, ~houston/.ssh/id_ed25519")
 		return exitFailure
@@ -54,7 +49,6 @@ func runDeploy(file, ref string, fresh bool, stdout, stderr io.Writer, d docker.
 	}, deploy.Deps{Docker: d, Git: gitCLI{}, Mission: client, Exec: execCLI{}, HTTP: warmClient})
 }
 
-// runRunner implements houston runner: a houston-runner-N container's loop.
 func runRunner(name, workspace string, stderr io.Writer, d docker.Runner) int {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -85,7 +79,6 @@ func runRunner(name, workspace string, stderr io.Writer, d docker.Runner) int {
 	return 0
 }
 
-// execCLI runs a program with its output streamed to out.
 type execCLI struct{}
 
 func (execCLI) Stream(ctx context.Context, dir string, env []string, out io.Writer, name string, args ...string) (int, error) {
@@ -101,10 +94,8 @@ func (execCLI) Stream(ctx context.Context, dir string, env []string, out io.Writ
 	return 0, nil
 }
 
-// gitCLI runs git in a directory and returns its stdout.
 type gitCLI struct{}
 
-// Run runs git in dir with env, returning its combined output.
 func (gitCLI) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = env
@@ -120,6 +111,4 @@ func (gitCLI) Output(dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// warmClient fetches a new version's pages and files after a deploy, for
-// Cloudflare's cache (docs/plans/warm-up.md).
 var warmClient = &http.Client{Timeout: 15 * time.Second}

@@ -1,24 +1,18 @@
--- A project's backups and restores (restic, run by the backup job): a
--- snapshot (operation backup) or a restore's data put back from one. The
--- partial unique indexes are the locks.
--- +goose Up
+-- migrate:up
 CREATE TABLE backup_runs (
   id INTEGER PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES projects (id),
   location_id INTEGER NOT NULL REFERENCES storage_locations (id),
   operation TEXT NOT NULL DEFAULT 'backup' CHECK (operation IN ('backup', 'restore')),
-  -- final: a deleted project's last snapshot, which retention never forgets.
   kind TEXT NOT NULL CHECK (kind IN ('auto', 'deploy', 'restore', 'final')),
   reason TEXT NOT NULL CHECK (reason IN ('schedule', 'manual', 'deploy', 'restore', 'delete', 'copy')),
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'go', 'no_go', 'skipped')),
   deploy_number INTEGER,
-  -- The local day a scheduled backup is for (YYYY-MM-DD).
   scheduled_for TEXT,
   sha TEXT NOT NULL DEFAULT '',
   snapshot_id TEXT NOT NULL DEFAULT '',
   source_snapshot_id TEXT NOT NULL DEFAULT '',
   bytes INTEGER,
-  -- What the backup found to hold (volumes, databases).
   found TEXT NOT NULL DEFAULT '{}',
   error TEXT NOT NULL DEFAULT '' CHECK (length(error) <= 4000),
   log TEXT NOT NULL DEFAULT '',
@@ -38,5 +32,5 @@ CREATE UNIQUE INDEX backup_runs_one_scheduled_per_day ON backup_runs (project_id
 CREATE UNIQUE INDEX backup_runs_one_queued_manual ON backup_runs (project_id) WHERE status = 'queued' AND reason = 'manual';
 CREATE UNIQUE INDEX backup_runs_one_running ON backup_runs (project_id) WHERE status = 'running';
 
--- +goose Down
+-- migrate:down
 DROP TABLE backup_runs;

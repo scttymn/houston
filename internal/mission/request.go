@@ -8,10 +8,6 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// RequestFor is what Mission Control is told about a project: exactly what
-// houston deploy syncs and houston inspect shows Mission Control when a repo
-// is linked. Only the user's variables are listed; <SERVICE>_HOST ones are
-// Houston's to fill.
 func RequestFor(p *project.Project) SyncRequest {
 	services := make([]string, 0, len(p.Compose.Services))
 	for name := range p.Compose.Services {
@@ -49,8 +45,6 @@ func details(p *project.Project, services []string) *Details {
 	return d
 }
 
-// Limits are the app service's deploy.resources.limits, as words: "1.5"
-// CPUs, "2 GB". Blank when unset.
 func Limits(p *project.Project) (cpus, memory string) {
 	app := p.Compose.Services[p.AppService]
 	if app.Deploy == nil || app.Deploy.Resources.Limits == nil {
@@ -75,7 +69,6 @@ func humanBytes(b int64) string {
 	return strconv.FormatInt(b, 10) + " bytes"
 }
 
-// appVolumes are the app service's named volumes (bind mounts are dev-only).
 func appVolumes(p *project.Project) []Volume {
 	out := []Volume{}
 	for _, v := range p.Compose.Services[p.AppService].Volumes {
@@ -86,8 +79,6 @@ func appVolumes(p *project.Project) []Volume {
 	return out
 }
 
-// databases are the services whose image repository ends in postgres
-// (spec §9), in service order.
 func databases(p *project.Project, services []string) []Database {
 	out := []Database{}
 	for _, name := range services {
@@ -99,9 +90,6 @@ func databases(p *project.Project, services []string) []Database {
 	return out
 }
 
-// repository is an image reference without its digest or tag. A registry
-// port (localhost:5000/postgres) is not a tag: only a colon after the last
-// slash starts one.
 func repository(image string) string {
 	image, _, _ = strings.Cut(image, "@")
 	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {

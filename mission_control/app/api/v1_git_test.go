@@ -14,8 +14,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/gitremote"
 )
 
-// withGit gives the app a git whose ls-remote answers refs, and whose
-// fetch of a commit answers fetched (its rev-parse the commit asked for).
 func withGit(t *testing.T, a *app.App, refs string, fetched bool) {
 	t.Helper()
 	a.Git = gitremote.Git{KnownHosts: "/data/known_hosts", TempDir: t.TempDir(), Run: func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
@@ -32,7 +30,6 @@ func withGit(t *testing.T, a *app.App, refs string, fetched bool) {
 	}}
 }
 
-// Deploy now: the head of what the rule deploys, queued.
 func TestV1DeployNow(t *testing.T) {
 	a, _ := remote(t)
 	withGit(t, a, sha1+"\trefs/heads/main\n", true)
@@ -48,9 +45,6 @@ func TestV1DeployNow(t *testing.T) {
 	is(t, v1(h, "POST", "/projects/shop/deploys", personal, "", nil), 502, `{"error":"nothing in the repo matches the deploy rule (every commit to gone)"}`)
 }
 
-// A restore is requested only when everything it needs is there: the
-// confirmation, a linked repo, nothing else underway, the snapshot in a
-// location the project backed up to, and its commit still in the repo.
 func TestV1RequestRestore(t *testing.T) {
 	a, _, fake := withSnapshots(t)
 	withGit(t, a, "", true)

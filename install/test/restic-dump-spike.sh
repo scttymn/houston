@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# The download spike (docs/plans/download-snapshot.md, Batch 1): pins what
-# a snapshot download leans on. restic's zip of a whole snapshot, its
-# failures, and Docker's container name as a one-at-a-time lock. Needs only
-# Docker; changes nothing outside its own volumes and containers.
-#
-#   install/test/restic-dump-spike.sh
-# shellcheck disable=SC2015 # ok/bad return 0
 set -uo pipefail
 
 image="restic/restic:0.19.1"
@@ -38,7 +31,7 @@ restic dump --quiet --archive zip "$id" / > "$work/whole.zip"; code=$?
 names=$(unzip -Z1 "$work/whole.zip" | sort | tr '\n' ' ')
 [ "$code" = 0 ] && [ "$names" = "data/ data/app/ data/app/empty/ data/app/img/ data/app/img/a.jpg data/app/link out/ out/houston.json out/sqlite/ out/sqlite/1.sqlite3 " ] &&
   ok "dump / gives both trees as data/… and out/…, empty folders too" || bad "names ($code): $names"
-listing=$(unzip -Z "$work/whole.zip")  # captured: grep -q would SIGPIPE unzip under pipefail
+listing=$(unzip -Z "$work/whole.zip")
 grep -q '^lrwx.*data/app/link$' <<<"$listing" && ok "a symlink stays a symlink" || bad "symlink: $(grep link <<<"$listing")"
 grep -q 'Defl:N.*out/sqlite/1.sqlite3' <<<"$(unzip -v "$work/whole.zip")" && ok "entries are deflated" || bad "not deflated"
 grep -q 'P   K 003 004' <<<"$(head -c 4 "$work/whole.zip" | od -An -c)" && ok "it starts with a zip header" || bad "header: $(head -c 8 "$work/whole.zip" | od -An -c)"
@@ -54,7 +47,7 @@ unzip -tq "$work/big.zip" >/dev/null 2>&1 && grep -q '^4831838212 .*data/app/big
 rm -f "$work/big.zip"
 
 echo "== failures write nothing to stdout"
-fails() { # label, expected code, restic args…
+fails() {
   local label="$1" want="$2"; shift 2
   restic "$@" > "$work/f" 2> "$work/e"; local code=$?
   [ "$code" = "$want" ] && [ ! -s "$work/f" ] && ok "$label: $code, nothing on stdout ($(tail -1 "$work/e" | cut -c1-70))" ||
@@ -65,7 +58,6 @@ fails "a path not in it" 1 dump --quiet --archive zip "$id" /nope
 RESTIC_PASSWORD=wrong fails "a wrong password" 12 dump --quiet --archive zip "$id" /
 
 echo "== a repository locked by prune"
-# A download-limited prune holds its exclusive lock for a few seconds.
 docker run -d --name houston-spike-lock -e RESTIC_PASSWORD -e RESTIC_REPOSITORY -v "$repo:/repo" "$image" prune --limit-download 1 >/dev/null
 for _ in $(seq 50); do [ "$(locks)" -gt 0 ] && break; sleep 0.1; done
 restic dump --archive zip "$id" / > "$work/f" 2>/dev/null; code=$?

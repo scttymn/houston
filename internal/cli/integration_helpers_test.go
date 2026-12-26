@@ -12,10 +12,6 @@ import (
 	"testing"
 )
 
-// fixtureProject copies testdata/devapp under the repo (the `cli` dev
-// container mounts the repo at the host's path, so the host daemon can see
-// bind mounts there, unlike /tmp) with a unique project name. It returns the
-// dir, the compose file, and the name.
 func fixtureProject(t *testing.T, testCommand string) (dir, composeFile, name string) {
 	t.Helper()
 	repo, err := filepath.Abs("../..")
@@ -40,7 +36,6 @@ func fixtureProject(t *testing.T, testCommand string) (dir, composeFile, name st
 	return dir, filepath.Join(dir, "compose.yml"), name
 }
 
-// buildHouston builds the real binary once per test.
 func buildHouston(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "houston")
@@ -50,8 +45,6 @@ func buildHouston(t *testing.T) string {
 	return bin
 }
 
-// composeProjects lists compose projects (containers, volumes, networks)
-// whose name starts with prefix.
 func composeProjects(prefix string) []string {
 	seen := map[string]bool{}
 	for _, kind := range []string{"ps -a", "volume ls", "network ls"} {
@@ -70,7 +63,6 @@ func composeProjects(prefix string) []string {
 	return list
 }
 
-// removeProjects tears down every compose project named name or name-*.
 func removeProjects(name string) {
 	for _, p := range composeProjects(name) {
 		exec.Command("docker", "compose", "-p", p, "down", "-v", "--rmi", "local", "--remove-orphans").Run()

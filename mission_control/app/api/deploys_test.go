@@ -11,7 +11,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// synced is the runner API with shop synced, and its handler.
 func synced(t *testing.T) (*app.App, http.Handler) {
 	t.Helper()
 	a, h := runnerAPI(t)
@@ -19,7 +18,6 @@ func synced(t *testing.T) (*app.App, http.Handler) {
 	return a, h
 }
 
-// started is a deploy start's answer.
 type started struct {
 	ID       int64  `json:"id"`
 	Number   int64  `json:"number"`
@@ -46,8 +44,6 @@ func deployRow(t *testing.T, a *app.App, id int64) models.Deploy {
 	return d
 }
 
-// houston deploy starts the project's next deploy and holds its token; a
-// live one is in the way (409 with its number), a silent one is taken over.
 func TestStartDeploy(t *testing.T) {
 	a, h := synced(t)
 	first := start(t, h, "shop")
@@ -70,7 +66,6 @@ func TestStartDeploy(t *testing.T) {
 		t.Errorf("second %+v", second)
 	}
 
-	// A deploy builds the generation that serves.
 	exec(t, a, `UPDATE deploys SET status = 'go' WHERE id = ?`, second.ID)
 	exec(t, a, `UPDATE projects SET data_generation = 3`)
 	if d := deployRow(t, a, start(t, h, "shop").ID); d.Generation != 3 {
@@ -81,8 +76,6 @@ func TestStartDeploy(t *testing.T) {
 	}
 }
 
-// A silent deploy that already switched traffic is finished GO, not abandoned
-// NO-GO: the new version is serving.
 func TestStartDeployAbandonsSwitchedAsGo(t *testing.T) {
 	a, h := synced(t)
 	first := start(t, h, "shop")
@@ -102,7 +95,6 @@ func TestStartDeployAbandonsSwitchedAsGo(t *testing.T) {
 	}
 }
 
-// A silent restore that already switched traffic is also finished GO.
 func TestStartDeployAbandonsSwitchedRestoreAsGo(t *testing.T) {
 	a, h := synced(t)
 	id := deploy(t, a, "shop", 2, "restore", "in_flight", 2, sha1, "rt", 0)
@@ -117,8 +109,6 @@ func TestStartDeployAbandonsSwitchedRestoreAsGo(t *testing.T) {
 	}
 }
 
-// A deploy starts only for a synced project, with a full commit and a ref,
-// and not while the registry is cleaned.
 func TestStartDeployRefuses(t *testing.T) {
 	a, h := synced(t)
 	is(t, post(h, "POST", "/api/projects/nope/deploys", `{"sha":"`+sha1+`","ref":"main"}`, nil), 404, `{"error":"no project nope; houston deploy syncs it first"}`)

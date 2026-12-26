@@ -40,9 +40,6 @@ func TestDevOverride_UsesAppServiceName(t *testing.T) {
 	}
 }
 
-// houston dev at <name>.localhost (docs/plans/dev-localhost.md, row 2):
-// no service publishes a host port, and the app joins houston-dev, where the
-// proxy reaches it by its alias.
 func TestDevOverrideRoutesByName(t *testing.T) {
 	p, err := project.Load("../project/testdata/phoenixapp.compose.yml")
 	if err != nil {
@@ -74,9 +71,6 @@ func TestDevOverrideRoutesByName(t *testing.T) {
 	}
 }
 
-// houston exec's one-off (docs/plans/exec-and-init-name.md, row 9): the dev
-// target and dev's limits, no service publishing a host port, and no
-// houston-dev network, which exists only while the dev proxy is set up.
 func TestExecOverride(t *testing.T) {
 	p, err := project.Load("../project/testdata/phoenixapp.compose.yml")
 	if err != nil {

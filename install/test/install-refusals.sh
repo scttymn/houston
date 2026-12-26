@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# The installer's refusals (docs/plans/install-package-managers.md, row 5),
-# each on a fresh OrbStack machine: it stops before changing anything.
-#   - Alpine: none of apt, dnf and pacman.
-#   - Fedora with SELinux enforcing. OrbStack's kernel doesn't run SELinux,
-#     so a getenforce stub that says Enforcing stands in for it.
-#   - Kali and Devuan: apt, but releases Docker doesn't publish for. The
-#     installer checks the repository exists before writing it (curl may be
-#     installed for that), and leaves no Docker repository behind.
-#
-#   install/test/install-refusals.sh
-# shellcheck disable=SC2015 # ok/bad return 0
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,8 +9,6 @@ machines=()
 cleanup() { for m in "${machines[@]}"; do orb delete -f "$m" >/dev/null 2>&1 || true; done; }
 trap cleanup EXIT
 
-# refused <machine> <want in the message>: runs the installer, which must
-# exit 1 with that message, having installed nothing and written nothing.
 refused() {
   local m=$1 want=$2 out code
   out=$(orb -m "$m" -u root env HOUSTON_SOURCE="$repo" sh "$repo/install/install.sh" 2>&1); code=$?

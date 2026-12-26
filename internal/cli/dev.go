@@ -15,11 +15,6 @@ import (
 	"github.com/scttymn/houston/internal/variant"
 )
 
-// runDev implements `houston dev` (docs/plans/dev-localhost.md): compose.yml
-// plus a generated override (the dev build target, or with --production the
-// production one), run with `docker compose up --build`, and served by name
-// at <name>.localhost, or <branch>.<name>.localhost, through
-// houston-dev-proxy, with no host ports (--ports keeps compose.yml's).
 func runDev(file string, o devOptions, stderr io.Writer, d docker.Runner) int {
 	abs, err := filepath.Abs(file)
 	if err != nil {
@@ -37,8 +32,6 @@ func runDev(file string, o devOptions, stderr io.Writer, d docker.Runner) int {
 	}
 	dir := filepath.Dir(abs)
 	root, own, common := gitDirs(dir)
-	// --as names this instance, and this checkout remembers it; --as= forgets
-	// it. Otherwise the remembered name, else the branch.
 	as := o.as
 	if !o.asSet {
 		as = savedDevName(own)
@@ -89,7 +82,6 @@ func runDev(file string, o devOptions, stderr io.Writer, d docker.Runner) int {
 	}
 	if instance != "" {
 		if common != "" {
-			// houston dev prune removes it once no checkout runs it.
 			if err := recordDevInstance(common, devRecord{Project: n.Project, App: p.Name, Host: n.Host, Dir: dir}); err != nil {
 				fmt.Fprintf(stderr, "warning: couldn't record %s for houston dev prune: %v\n", n.Host, err)
 			}
@@ -107,9 +99,6 @@ func runDev(file string, o devOptions, stderr io.Writer, d docker.Runner) int {
 	name, content, port := "compose.dev.yml", variant.DevOverride(p, route), p.DevPort
 	if o.production {
 		name, content, port = "compose.production.yml", variant.ProductionOverride(p, route), p.AppPort
-		// Its own project, so its own volumes: dev's were written by the dev
-		// stage (often as root), which a production image running as a user
-		// can't write. Fresh volumes are seeded from the image, as on the server.
 		noteBlankOptional(p, values, stderr)
 	}
 	override, err := writeGenerated(dir, name, content)
@@ -118,8 +107,6 @@ func runDev(file string, o devOptions, stderr io.Writer, d docker.Runner) int {
 		return exitFailure
 	}
 	stop := routeWhenUp(d, p.Name, n, port, p.Houston.Health, hostPort, stderr)
-	// -p pins the project name: compose would otherwise let a stray
-	// COMPOSE_PROJECT_NAME (shell or .env) rename the containers.
 	args := []string{"compose", "-p", n.Project}
 	if fromMain != "" {
 		args = append(args, "--env-file", fromMain)
@@ -134,11 +121,10 @@ func runDev(file string, o devOptions, stderr io.Writer, d docker.Runner) int {
 	return code
 }
 
-// devOptions are houston dev's flags.
 type devOptions struct {
 	production, keepPorts, fresh bool
 	as                           string
-	asSet                        bool // --as was given, even empty (--as= forgets the remembered name)
+	asSet                        bool
 }
 
 func preflight(d docker.Runner, stderr io.Writer) bool {
@@ -157,9 +143,6 @@ func preflight(d docker.Runner, stderr io.Writer) bool {
 
 func failed(_ []byte, err error) bool { return err != nil }
 
-// mainCheckoutEnv is the main checkout's .env, at the same place as dir in
-// this linked worktree ("" when this isn't one, or main has none): git leaves
-// untracked files like .env out of a new worktree.
 func mainCheckoutEnv(dir, root, own, common string) string {
 	if own == "" || filepath.Base(common) != ".git" {
 		return ""
@@ -175,10 +158,6 @@ func mainCheckoutEnv(dir, root, own, common string) string {
 	return path
 }
 
-// warnAboutVariables warns, by name only, about required secrets that will be
-// blank because neither envPath (the .env Compose reads) nor the shell sets
-// them. It parses it with compose-go's parser so both agree. It returns its
-// values, and false when it can't be parsed.
 func warnAboutVariables(envPath string, p *project.Project, stderr io.Writer) (map[string]string, bool) {
 	values := map[string]string{}
 	_, statErr := os.Stat(envPath)
@@ -201,7 +180,7 @@ func warnAboutVariables(envPath string, p *project.Project, stderr io.Writer) (m
 			continue
 		}
 		if shell, ok := os.LookupEnv(v.Name); ok && shell != "" {
-			continue // compose prefers the shell's value
+			continue
 		}
 		blank = append(blank, v.Name)
 	}
@@ -215,10 +194,6 @@ func warnAboutVariables(envPath string, p *project.Project, stderr io.Writer) (m
 	return values, true
 }
 
-// noteBlankOptional names the optional variables that come out blank in
-// dev --production: in dev an app may fall back without them (a key file its
-// .dockerignore keeps out of the image, say), but the production image may
-// need them.
 func noteBlankOptional(p *project.Project, values map[string]string, stderr io.Writer) {
 	var blank []string
 	for _, v := range p.Variables {
@@ -247,10 +222,6 @@ func warnAboutOverrideFiles(dir string, stderr io.Writer) {
 	}
 }
 
-// writeGenerated writes a file into .houston/, which ignores itself in git so
-// generated files are never committed, even in repos that never ran init.
-// writeGenerated writes .houston/<name> in dir (a plain directory: see
-// project.GeneratedDir), and returns its path.
 func writeGenerated(dir, name string, data []byte) (string, error) {
 	houston, err := project.GeneratedDir(dir)
 	if err != nil {
@@ -263,9 +234,6 @@ func writeGenerated(dir, name string, data []byte) (string, error) {
 	return path, writeAtomic(path, data)
 }
 
-// writeAtomic replaces path with data via a temp file and rename, so a crash
-// never leaves a half-written file behind. An existing file keeps its mode;
-// a new one gets 0644.
 func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -283,7 +251,7 @@ func writeAtomic(path string, data []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err

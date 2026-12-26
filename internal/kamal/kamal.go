@@ -1,7 +1,3 @@
-// Package kamal writes the Kamal configuration for a project on a Houston
-// server: the app becomes Kamal service <name>, every other service an
-// accessory named <name>-<service>, and named volumes get the project's name
-// as a prefix. It's pure: a validated project in, bytes out.
 package kamal
 
 import (
@@ -22,45 +18,28 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// Single-host v1: Kamal runs on the server itself, in a container on the host
-// network, and deploys to it over SSH as the houston user.
 const (
-	host   = "127.0.0.1"
-	sshKey = "/ssh/id_ed25519"
-	// Not "localhost:5000": for localhost… Kamal starts its own registry on
-	// that port and forwards it over SSH, which fights the installer's
-	// registry on the same host. Any other server needs a login, which
-	// Houston's registry ignores.
+	host             = "127.0.0.1"
+	sshKey           = "/ssh/id_ed25519"
 	registry         = "127.0.0.1:5000"
 	registryUser     = "houston"
 	registryPassword = "KAMAL_REGISTRY_PASSWORD"
-	// houston deploy passes each secret's value as HOUSTON_S_<NAME> in the
-	// Kamal container's environment.
-	carrierPrefix = "HOUSTON_S_"
+	carrierPrefix    = "HOUSTON_S_"
 )
 
-// Target is what the generated config needs beyond the compose file.
 type Target struct {
-	BaseDomain string // <name>.<BaseDomain> is the app's default host
-	Arch       string // amd64 or arm64; Kamal requires builder.arch
-	Generation int    // the project's data generation; 0 or 1: today's names
-	// A copy's deploy (docs/plans/copy-project.md): hosts another project
-	// still serves, left for the handover, and hosts added meanwhile (a
-	// placeholder, so the service is never kamal-proxy's catch-all).
+	BaseDomain   string
+	Arch         string
+	Generation   int
 	ExcludeHosts []string
 	ExtraHosts   []string
 }
 
-// Names are a project's Docker and Kamal names in one data generation. A
-// restore builds generation g+1 beside the live one; generation 1 is the
-// names every project had before generations (docs/plans/restore.md).
 type Names struct {
 	Project    string
 	Generation int
 }
 
-// Volume is a named volume's Docker name: <project>_<volume>, or
-// <project>.g<g>_<volume> (project names have no dots, so no clash).
 func (n Names) Volume(volume string) string {
 	if n.Generation <= 1 {
 		return n.Project + "_" + volume
@@ -68,7 +47,6 @@ func (n Names) Volume(volume string) string {
 	return fmt.Sprintf("%s.g%d_%s", n.Project, n.Generation, volume)
 }
 
-// Accessory is a service's Kamal accessory name: <service>, or <service>-g<g>.
 func (n Names) Accessory(service string) string {
 	if n.Generation <= 1 {
 		return service
@@ -76,10 +54,8 @@ func (n Names) Accessory(service string) string {
 	return fmt.Sprintf("%s-g%d", service, n.Generation)
 }
 
-// Container is the accessory's container (and <SERVICE>_HOST): <project>-<accessory>.
 func (n Names) Container(service string) string { return n.Project + "-" + n.Accessory(service) }
 
-// Accessories are the project's accessory containers in a generation, sorted.
 func Accessories(p *project.Project, generation int) []string {
 	n := Names{Project: p.Name, Generation: generation}
 	var out []string
@@ -92,17 +68,13 @@ func Accessories(p *project.Project, generation int) []string {
 	return out
 }
 
-// VolumePrefix begins every named volume of the generation, and no other
-// project's or generation's: project names have no "_" and no ".".
 func (n Names) VolumePrefix() string { return n.Volume("") }
 
 var (
 	labelRE      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	secretNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	nonNameRE    = regexp.MustCompile(`[^A-Za-z0-9_]`)
-	// A value that is exactly one variable, with no default: $V, ${V},
-	// ${V:?msg}, ${V?msg}. Such values share the variable's secret.
-	exactRE = regexp.MustCompile(`^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?::?\?[^}]*)?\})$`)
+	exactRE      = regexp.MustCompile(`^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?::?\?[^}]*)?\})$`)
 )
 
 type deployYAML struct {
@@ -160,8 +132,6 @@ type accessory struct {
 	Options map[string]string `yaml:"options,omitempty"`
 }
 
-// Config returns deploy.yml for p. Every string taken from the compose file is
-// ERB-escaped, because Kamal renders deploy.yml as ERB.
 func Config(p *project.Project, t Target) ([]byte, error) {
 	var ps problems
 	checkTarget(t, &ps)
@@ -177,13 +147,9 @@ func Config(p *project.Project, t Target) ([]byte, error) {
 	return out, nil
 }
 
-// SecretsFile returns .kamal/secrets for p: names only. Each value comes from
-// HOUSTON_S_<NAME> through printenv, whose output Kamal never substitutes
-// again (with NAME=$NAME, a value containing $(…) would run in the Kamal
-// container).
 func SecretsFile(p *project.Project) ([]byte, error) {
 	var ps problems
-	g := newGenerator(p, 1, &ps) // names only: the same in every generation
+	g := newGenerator(p, 1, &ps)
 	g.config(Target{})
 	if len(ps) > 0 {
 		return nil, ps.errors(p)
@@ -225,20 +191,18 @@ func validDomain(s string) bool {
 }
 
 type generator struct {
-	p     *project.Project
-	names Names
-	ps    *problems
-	kinds map[string]project.VariableKind
-	hosts map[string]string // DB_HOST → shop-db
-	// secretNames maps each Kamal secret name to where it's defined, so two
-	// places can't claim one name with different values.
+	p           *project.Project
+	names       Names
+	ps          *problems
+	kinds       map[string]project.VariableKind
+	hosts       map[string]string
 	secretNames map[string]secretUse
 }
 
 type secretUse struct {
 	path     string
-	shared   bool   // the name is a compose variable, shared by every exact use
-	template string // the compose value, resolved at deploy time
+	shared   bool
+	template string
 }
 
 func newGenerator(p *project.Project, generation int, ps *problems) *generator {
@@ -295,8 +259,6 @@ func (g *generator) config(t Target) deployYAML {
 			Volumes: volumes,
 			Options: withLimits(g.healthOptions(path+".healthcheck", svc.HealthCheck), svc),
 		}
-		// Kamal skips booting an accessory whose container exists (spike
-		// S10); houston deploy compares this label to spot a changed config.
 		acc.Labels = map[string]string{ConfigLabel: configHash(acc)}
 		cfg.Accessories[g.names.Accessory(name)] = acc
 	}
@@ -306,7 +268,7 @@ func (g *generator) config(t Target) deployYAML {
 func configHash(a accessory) string {
 	data, err := yaml.Marshal(a)
 	if err != nil {
-		panic(err) // plain structs of strings always marshal
+		panic(err)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -334,7 +296,6 @@ func copyHosts(hosts []string, t Target) []string {
 	return append(kept, t.ExtraHosts...)
 }
 
-// Hosts are the hosts a deploy of p to t serves: kamal-proxy's.
 func Hosts(p *project.Project, t Target) []string { return copyHosts(proxyHosts(p, t.BaseDomain), t) }
 
 func proxyHosts(p *project.Project, base string) []string {
@@ -349,10 +310,6 @@ func proxyHosts(p *project.Project, base string) []string {
 	return hosts
 }
 
-// env splits a service's environment into clear values (literals, and values
-// that only name services) and secrets (anything referencing a user's
-// variable). A value that is exactly one variable shares that variable's
-// secret; any other value gets its own, <SERVICE>__<KEY>.
 func (g *generator) env(service string, environment types.MappingWithEquals) *env {
 	e := &env{Clear: map[string]string{}}
 	keys := make([]string, 0, len(environment))
@@ -417,8 +374,6 @@ func (g *generator) secretName(service, key, value string) (name string, shared 
 	return strings.ToUpper(nonNameRE.ReplaceAllString(service, "_")) + "__" + strings.ToUpper(key), false
 }
 
-// referencesSecret reports whether s names any variable that isn't a service
-// host (after $$ escapes, which aren't references).
 func (g *generator) referencesSecret(s string) bool {
 	for name := range template.ExtractVariables(map[string]any{"v": s}, template.DefaultPattern) {
 		if kind, known := g.kinds[name]; !known || kind == project.Secret {
@@ -428,8 +383,6 @@ func (g *generator) referencesSecret(s string) bool {
 	return false
 }
 
-// resolveHosts substitutes service hosts and unescapes $$, as compose would
-// on the server.
 func (g *generator) resolveHosts(path, s string) string {
 	out, err := template.Substitute(s, func(name string) (string, bool) {
 		v, ok := g.hosts[name]
@@ -441,9 +394,6 @@ func (g *generator) resolveHosts(path, s string) string {
 	return out
 }
 
-// plain resolves a string that Kamal puts on a command line (image, docker
-// options). A secret can't go there, and Kamal leaves ${…} in option values
-// unescaped for the host's shell.
 func (g *generator) plain(path, s string, option bool) string {
 	if g.referencesSecret(s) {
 		g.ps.add(path, "a secret can only reach the server as environment: put it in environment and refer to it as $$NAME")
@@ -457,9 +407,6 @@ func (g *generator) plain(path, s string, option bool) string {
 	return out
 }
 
-// command turns compose's exec-form command into Kamal's cmd string, which
-// runs through the host's shell: every argument is single-quoted unless it's
-// plainly safe, so the container gets exactly compose's argv.
 func (g *generator) command(path string, args types.ShellCommand) string {
 	if len(args) == 0 {
 		return ""
@@ -484,8 +431,6 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// healthOptions turns an accessory's compose healthcheck into docker run
-// options. The app's healthcheck is kamal-proxy's (x-houston.health).
 func (g *generator) healthOptions(path string, h *types.HealthCheckConfig) map[string]string {
 	if h == nil || h.Disable || len(h.Test) == 0 || h.Test[0] == "NONE" {
 		return nil
@@ -523,9 +468,6 @@ func (g *generator) healthOptions(path string, h *types.HealthCheckConfig) map[s
 	return opts
 }
 
-// volumes maps a service's named volumes to <project>_<volume>. Bind mounts
-// are dev-only; the loader has already rejected anonymous volumes and binds
-// on other services.
 func (g *generator) volumes(svc types.ServiceConfig) []string {
 	var out []string
 	for _, v := range svc.Volumes {
@@ -541,9 +483,6 @@ func (g *generator) volumes(svc types.ServiceConfig) []string {
 	return out
 }
 
-// withLimits adds svc's resource limits to an accessory's options, as the
-// app's get them: docker compose applies them to every service, so houston
-// dev and the server agree.
 func withLimits(opts map[string]string, svc types.ServiceConfig) map[string]string {
 	l := limits(svc)
 	if len(l) == 0 {
@@ -588,12 +527,10 @@ func memory(b int64) string {
 	return strconv.FormatInt(b, 10)
 }
 
-// escapeERB returns cfg as plain YAML values with every <% written <%%, so
-// Kamal's ERB pass gives back the literal text.
 func escapeERB(cfg deployYAML) any {
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
-		panic(err) // plain structs of strings always marshal
+		panic(err)
 	}
 	var node yaml.Node
 	if err := yaml.Unmarshal(data, &node); err != nil {
@@ -627,11 +564,6 @@ func (ps problems) errors(p *project.Project) error {
 	return &project.Errors{File: file, Problems: ps}
 }
 
-// CarrierValue is a secret's value as houston deploy passes it to the Kamal
-// container (HOUSTON_S_<NAME>). Kamal's dotenv runs the secrets file's
-// printenv, then substitutes variables in its output: a backslash before
-// every $ that isn't $( keeps the value literal. Values Kamal can't carry
-// (see uncarriable) are an error.
 func CarrierValue(v string) (string, error) {
 	if why := uncarriable(v); why != "" {
 		return "", fmt.Errorf("%s", why)
@@ -646,10 +578,6 @@ func CarrierValue(v string) (string, error) {
 	return b.String(), nil
 }
 
-// uncarriable says why Kamal can't deliver v unchanged, or "". Kamal writes
-// environment into docker env files, which docker reads literally, after
-// escaping each value with Ruby's String#dump: a backslash would arrive
-// doubled, and a line break or tab as the two characters \n or \t.
 func uncarriable(v string) string {
 	for _, r := range v {
 		switch {
@@ -662,10 +590,6 @@ func uncarriable(v string) string {
 	return ""
 }
 
-// ResolveSecrets returns the value of every secret in the secrets file, by
-// secret name. lookup gives a variable's value from Mission Control (false:
-// no value). Values are resolved the way compose would: service hosts are
-// the project's containers, and ${X:?msg} with no value is an error.
 func ResolveSecrets(p *project.Project, generation int, lookup func(string) (string, bool)) (map[string]string, error) {
 	var ps problems
 	g := newGenerator(p, generation, &ps)
@@ -677,7 +601,6 @@ func ResolveSecrets(p *project.Project, generation int, lookup func(string) (str
 		if host, ok := g.hosts[name]; ok {
 			return host, true
 		}
-		// compose-go uses the value even when told it's unset.
 		if v, ok := lookup(name); ok {
 			return v, true
 		}
@@ -694,8 +617,6 @@ func ResolveSecrets(p *project.Project, generation int, lookup func(string) (str
 	return out, nil
 }
 
-// AppEnv is the app container's environment: the clear values plus each
-// secret key's value (following its alias). The release hook runs with it.
 func AppEnv(p *project.Project, generation int, secrets map[string]string) (map[string]string, error) {
 	var ps problems
 	g := newGenerator(p, generation, &ps)
@@ -724,22 +645,15 @@ func AppEnv(p *project.Project, generation int, secrets map[string]string) (map[
 	return env, nil
 }
 
-// AppVolumes are the app's named volumes as docker -v values, the same ones
-// Kamal mounts (the release hook's container needs them too).
 func AppVolumes(p *project.Project, generation int) []string {
 	var ps problems
 	return newGenerator(p, generation, &ps).volumes(p.Compose.Services[p.AppService])
 }
 
-// GenerationLabel is on the app's containers from generation 2 on: which
-// data generation they use (a restore checks it after a failed switch).
 const GenerationLabel = "houston.generation"
 
-// ConfigLabel is the label on each accessory holding its config's hash.
 const ConfigLabel = "houston.config"
 
-// AccessoryLabels returns each accessory's config hash (see ConfigLabel), by
-// accessory name (the generation's), as deploy.yml labels them.
 func AccessoryLabels(p *project.Project, generation int) map[string]string {
 	var ps problems
 	cfg := newGenerator(p, generation, &ps).config(Target{})

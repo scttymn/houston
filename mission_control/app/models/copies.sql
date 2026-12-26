@@ -2,7 +2,6 @@
 SELECT * FROM project_copies WHERE from_project_id = ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1;
 
 -- name: CopyOf :one
--- The copy that made a project: its latest.
 SELECT * FROM project_copies WHERE project_id = ? ORDER BY id DESC LIMIT 1;
 
 -- name: CopyByDeploy :one
@@ -25,7 +24,6 @@ UPDATE project_copies SET handed_over = ?, handed_over_at = ?, updated_at = ? WH
 UPDATE project_copies SET undone_at = @now, updated_at = @now WHERE id = @id;
 
 -- name: CopyWebhookTarget :one
--- A deleted project's webhook rings its copy: the newest one that went.
 SELECT project_id FROM project_copies WHERE from_name = ? AND status = 'go' AND from_project_id IS NULL AND project_id IS NOT NULL
 ORDER BY id DESC LIMIT 1;
 

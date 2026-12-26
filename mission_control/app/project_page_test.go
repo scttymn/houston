@@ -18,7 +18,6 @@ import (
 
 const sha = "1111111111111111111111111111111111111111"
 
-// shop is a linked project, deployed, with secrets, volumes and storage.
 func shop(t *testing.T) (*app.App, *browser) {
 	t.Helper()
 	a, b := signedIn(t)
@@ -75,7 +74,6 @@ func TestProjectPage(t *testing.T) {
 	if strings.Contains(page, "b2 (S3") {
 		t.Error("an object store offered for a live volume")
 	}
-	// The required first, then by name.
 	if order := []int{strings.Index(page, `data-secret="DB_PASSWORD"`), strings.Index(page, `data-secret="SECRET_KEY_BASE"`),
 		strings.Index(page, `data-secret="API_TOKEN"`), strings.Index(page, `data-secret="SENTRY_DSN"`)}; !(order[0] < order[1] && order[1] < order[2] && order[2] < order[3]) {
 		t.Errorf("secrets in the order %v", order)
@@ -90,8 +88,6 @@ func TestProjectPage(t *testing.T) {
 	}
 }
 
-// What the page says above everything: maintenance, a deletion, copies to
-// and from a new name, a deploy that held for one.
 func TestProjectPageNotices(t *testing.T) {
 	a, b := shop(t)
 	must(t, a, `UPDATE projects SET maintenance_since = ?, maintenance_by = 'one@example.com', maintenance_message = 'Back soon'`, time.Date(2026, 9, 30, 9, 0, 0, 0, time.UTC))
@@ -112,7 +108,6 @@ func TestProjectPageNotices(t *testing.T) {
 		t.Error("the maintenance panel while on, or a copy offered for a refused name")
 	}
 
-	// A copy that failed before is said once the one running ends.
 	must(t, a, `INSERT INTO project_copies (project_id, from_project_id, from_name, to_name, sha, requested_by, status, error, updated_at)
 		VALUES (NULL, 1, 'shop', 'old-store', ?, 'admin', 'no_go', 'it broke', CURRENT_TIMESTAMP)`, sha)
 	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "it broke") {
@@ -120,16 +115,13 @@ func TestProjectPageNotices(t *testing.T) {
 	}
 	must(t, a, `DELETE FROM project_copies WHERE to_name = 'old-store'`)
 
-	// The copy went: store tells of it, shop too.
 	must(t, a, `UPDATE project_copies SET status = 'go', handed_over = '["shop.example.com"]'`)
-	// A deletion stopped before anything went is said for a day.
 	must(t, a, `UPDATE project_deletions SET status = 'no_go', error = 'cancelled by admin', finished_at = ?`, time.Now().Add(-time.Hour))
 	contains(t, b.do("GET", "/projects/shop", nil).Body.String(), `Deleting shop was cancelled by admin. Nothing was removed.`)
 	must(t, a, `UPDATE project_deletions SET finished_at = ?`, time.Now().Add(-25*time.Hour))
 	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "Nothing was removed") {
 		t.Error("a day-old cancelled deletion")
 	}
-	// A deploy that failed naming another project isn't a proposal.
 	must(t, a, `UPDATE deploys SET status = 'no_go' WHERE project_id = 1 AND number = 12`)
 	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "so deploy #12 held") {
 		t.Error("a NO-GO deploy as a proposal")
@@ -140,7 +132,6 @@ func TestProjectPageNotices(t *testing.T) {
 	contains(t, b.do("GET", "/projects/store", nil).Body.String(), `store was copied from shop, which is still there`,
 		`<strong>Undo the copy from shop.</strong>`, `action="/projects/store/copy/undo"`)
 
-	// A failed copy, with its log.
 	must(t, a, `UPDATE project_copies SET status = 'no_go', error = 'kamal deploy failed', log = 'Build ok'||char(10)||'Deploy failed'||char(10)`)
 	contains(t, b.do("GET", "/projects/shop", nil).Body.String(), `The copy to store failed: kamal deploy failed.`,
 		`<details class="copy-log"><summary>Its log</summary><pre class="mono log">Build ok
@@ -148,8 +139,6 @@ Deploy failed
 </pre></details>`)
 }
 
-// The secrets: saved, refused with why, generated, removed; only what
-// compose.yml references.
 func TestProjectPageSecrets(t *testing.T) {
 	a, b := shop(t)
 	w := b.do("POST", "/projects/shop/secrets/DB_PASSWORD", url.Values{"_method": {"put"}, "value": {"hunter2"}})
@@ -179,8 +168,6 @@ func TestProjectPageSecrets(t *testing.T) {
 	}
 }
 
-// The page's other forms: a volume's place, the backup target, a backup
-// now, the webhook's secret, the repo, the maintenance page.
 func TestProjectPageForms(t *testing.T) {
 	a, b := shop(t)
 	say := func(method, path string, form url.Values) string {
@@ -189,7 +176,7 @@ func TestProjectPageForms(t *testing.T) {
 		if w.Code != 303 && w.Code != 302 {
 			t.Fatalf("%s %s = %d\n%s", method, path, w.Code, w.Body.String())
 		}
-		to, _, _ := strings.Cut(location(w), "#") // a browser keeps the fragment to itself
+		to, _, _ := strings.Cut(location(w), "#")
 		return b.do("GET", to, nil).Body.String()
 	}
 	contains(t, say("POST", "/projects/shop/volumes/cache", url.Values{"_method": {"patch"}, "location": {"nas"}}), "cache will be made on nas at the next deploy.")
@@ -205,7 +192,7 @@ func TestProjectPageForms(t *testing.T) {
 	contains(t, b.do("GET", "/projects/shop", nil).Body.String(), "shop backs up to b2.")
 	contains(t, say("POST", "/projects/shop/backup_target", url.Values{"_method": {"patch"}, "location": {""}}), "shop backs up to nas (the default).")
 	contains(t, say("POST", "/projects/shop/backups", url.Values{}), "Backing up shop.")
-	contains(t, say("POST", "/projects/shop/backups", url.Values{}), "Backing up shop.") // the one queued
+	contains(t, say("POST", "/projects/shop/backups", url.Values{}), "Backing up shop.")
 	var manual int
 	a.DB.Read.QueryRow(`SELECT count(*) FROM backup_runs WHERE reason = 'manual'`).Scan(&manual)
 	if manual != 1 {
@@ -221,8 +208,6 @@ func TestProjectPageForms(t *testing.T) {
 	contains(t, say("POST", "/projects/shop/repo", url.Values{"_method": {"patch"}, "repo_url": {"/srv/shop.git"}}),
 		"the repo URL must be an ssh://, https:// or user@host:path repo URL")
 
-	// Maintenance goes through Cloudflare: refused before it's connected,
-	// then on and off.
 	contains(t, say("POST", "/projects/shop/maintenance", url.Values{"_method": {"patch"}, "on": {"1"}}), "Cloudflare isn&#39;t connected, so there&#39;s no tunnel to route through")
 	fake := cloudflaretest.New(t)
 	a.Cloudflare = fake.URL
@@ -236,7 +221,6 @@ func TestProjectPageForms(t *testing.T) {
 	contains(t, say("POST", "/projects/shop/maintenance", url.Values{"_method": {"patch"}, "on": {"0"}}), "shop is back: its hostnames go to the app again.")
 }
 
-// Check for changes, and deploy the head, read from the repo.
 func TestProjectPageDeploys(t *testing.T) {
 	a, b := shop(t)
 	head := strings.Repeat("f", 40)
@@ -260,7 +244,6 @@ func TestProjectPageDeploys(t *testing.T) {
 	if !fresh {
 		t.Error("not a rebuild")
 	}
-	// A repo that can't be read says so.
 	a.Git.Run = func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
 		return dockercmd.Result{Output: "git@github.com: Permission denied (publickey).\n", Code: 128}
 	}
@@ -272,7 +255,6 @@ func TestProjectPageDeploys(t *testing.T) {
 	contains(t, b.do("GET", location(w), nil).Body.String(), "Link the repo first (Add project or houston link): a deploy fetches its commit from it.")
 }
 
-// Host by host, the project's own name has no wildcard to show.
 func TestProjectPagePerHost(t *testing.T) {
 	a, b := shop(t)
 	must(t, a, `UPDATE installations SET dns_mode = 'per_host'`)

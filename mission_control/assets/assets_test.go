@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// Every name a script imports from a vendored package is one the package
-// exports: a browser refuses a module that imports a missing name, and a
-// controller that doesn't load is never registered, silently.
 func TestVendorImports(t *testing.T) {
 	importFrom := regexp.MustCompile(`import\s*\{([^}]*)\}\s*from\s*"([^"]+)"`)
 	exportList := regexp.MustCompile(`export\s*\{([^}]*)\}`)
@@ -25,7 +22,7 @@ func TestVendorImports(t *testing.T) {
 			vendor := filepath.Join("js", "vendor", strings.ReplaceAll(m[2], "/", "--")+".js")
 			pkg, err := os.ReadFile(vendor)
 			if err != nil {
-				continue // not a vendored package
+				continue
 			}
 			exported := map[string]bool{}
 			for _, list := range exportList.FindAllStringSubmatch(string(pkg), -1) {

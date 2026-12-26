@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"html"
 	"net/http"
 	"strconv"
 	"time"
@@ -20,10 +19,8 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Stream is a deploy's page's live stream.
 func Stream(id int64) string { return "deploy:" + strconv.FormatInt(id, 10) }
 
-// Word is what a deploy is: Deploy, Rebuild, Restore, Copy.
 func Word(d models.Deploy) string {
 	switch {
 	case d.Restore():
@@ -36,20 +33,17 @@ func Word(d models.Deploy) string {
 	return "Deploy"
 }
 
-// view is how times show: now, and when it started, in Houston's zone.
 type view struct {
 	now     time.Time
 	started string
 }
 
-// Controller draws deploys' pages.
 type Controller struct {
 	DB     *db.DB
 	Live   *live.Hub
-	Signer sign.Signer // the flash's
+	Signer sign.Signer
 }
 
-// Show is GET /projects/{name}/deploys/{number}.
 func (c Controller) Show(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	q := models.New(c.DB.Read)
@@ -79,7 +73,6 @@ func (c Controller) Show(w http.ResponseWriter, r *http.Request) error {
 	return web.Render(w, r, http.StatusOK, ShowPage(page))
 }
 
-// status is what the deploy's head shows.
 func status(ctx context.Context, d *db.DB, p models.Project, dep models.Deploy, zone *time.Location) (Status, error) {
 	q := models.New(d.Read)
 	now := time.Now().In(zone)
@@ -105,13 +98,10 @@ func status(ctx context.Context, d *db.DB, p models.Project, dep models.Deploy, 
 	return s, nil
 }
 
-// Progress sends a deploy's page what changed: the log appended, and when
-// its status or step changed, its head and its steps again, in Houston's
-// zone as the page is. Best effort: the page can always be reloaded.
 func Progress(ctx context.Context, hub *live.Hub, d *db.DB, dep models.Deploy, appended string, changed bool) error {
 	var actions []templ.Component
 	if appended != "" {
-		actions = append(actions, turbo.Append("deploy_log", templ.Raw(html.EscapeString(appended))))
+		actions = append(actions, turbo.Append("deploy_log", logChunk(appended)))
 	}
 	if changed {
 		q := models.New(d.Read)

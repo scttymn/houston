@@ -31,7 +31,6 @@ func contains(t *testing.T, page string, wants ...string) {
 	}
 }
 
-// signedIn is the admin signed in on the network.
 func signedIn(t *testing.T) (*app.App, *browser) {
 	t.Helper()
 	a, b := admin(t)
@@ -39,15 +38,12 @@ func signedIn(t *testing.T) (*app.App, *browser) {
 	return a, b
 }
 
-// reachable has the route probes (admin. and hooks.) answered as this
-// install, from a local server.
 func reachable(t *testing.T, a *app.App) {
 	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, a.Identity) }))
 	t.Cleanup(ping.Close)
 	a.SystemStatus.PingURL = func(string) string { return ping.URL }
 }
 
-// Before any project: the launch pad, and the pre-flight check.
 func TestFlightBoardEmpty(t *testing.T) {
 	a, b := signedIn(t)
 	reachable(t, a)
@@ -66,9 +62,6 @@ func TestFlightBoardEmpty(t *testing.T) {
 	}
 }
 
-// The board: each project's state, flags, what's serving, its domains,
-// its last deploy and backup, and its resources; the counts, and the next
-// backup in Houston's zone.
 func TestFlightBoard(t *testing.T) {
 	a, b := signedIn(t)
 	a.Version = "v0.4.2"
@@ -91,8 +84,6 @@ func TestFlightBoard(t *testing.T) {
 		(2, 1, 'no_go', 'ccccccc3', 'refs/tags/v1', ?, ?, ?)`,
 		now, now.Add(-2*time.Hour), now.Add(-2*time.Hour+108*time.Second), now, now.Add(-52*time.Second), now, now.Add(-3*time.Hour), now.Add(-3*time.Hour))
 	must(t, a, `UPDATE deploys SET step = 'Build' WHERE number = 2`)
-	// blog served before its failure (a backup schedule, but no data); cart
-	// serves, and holds for a copy; esther's failure named another project.
 	must(t, a, `INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at, finished_at, proposed_name) VALUES
 		(2, 0, 'go', 'ddddddd4', 'main', ?, ?, ''), (4, 1, 'go', 'eeeeeee5', 'main', ?, ?, ''), (4, 2, 'hold', 'fffffff6', 'main', ?, ?, 'store'),
 		(5, 1, 'no_go', 'aaaaaaa7', 'main', ?, ?, 'other')`, now, now, now, now, now, now, now, now)
@@ -107,7 +98,6 @@ func TestFlightBoard(t *testing.T) {
 	fake.On(dockercmdtest.OK("w1 0 0"), "inspect")
 	page := b.do("GET", "/", nil).Body.String()
 
-	// cart's, at 02:00, before shop's at 03:00.
 	nextBackup := time.Date(now.In(denver).Year(), now.In(denver).Month(), now.In(denver).Day(), 2, 0, 0, 0, denver)
 	if !nextBackup.After(now) {
 		nextBackup = nextBackup.AddDate(0, 0, 1)
@@ -140,7 +130,6 @@ func TestFlightBoard(t *testing.T) {
 		`<span>Never deployed</span>`, `<small class="">main</small>`,
 		`<article class="flight-card flight-card--in-flight" data-card="shop">`)
 
-	// The resources, read now, as streams for each row and card.
 	w := b.do("GET", "/resources", nil)
 	body := w.Body.String()
 	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/vnd.turbo-stream.html") || !strings.Contains(body, `<turbo-stream action="update" targets="[data-resources=&#39;shop&#39;]"><template>`) ||
@@ -149,7 +138,6 @@ func TestFlightBoard(t *testing.T) {
 	}
 }
 
-// On the LAN address once setup's done: whether admin.<base> reaches here.
 func TestFlightBoardRoutes(t *testing.T) {
 	a, b := signedIn(t)
 	must(t, a, `INSERT INTO installations (id, base_domain, cloudflare_connected_at, cloudflare_api_token) VALUES (1, 'svnmns.com', ?, ?)`, time.Now().Add(-time.Minute), crypt.Of("x"))

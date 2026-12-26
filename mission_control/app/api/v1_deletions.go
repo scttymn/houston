@@ -30,8 +30,6 @@ type deletionView struct {
 	Log              *string    `json:"log,omitempty"`
 }
 
-// viewDeletion is a deletion as the API shows it: with its log unless
-// it's inside a project's view.
 func (c Controller) viewDeletion(ctx context.Context, d models.ProjectDeletion, withLog bool) deletionView {
 	v := deletionView{ID: d.ID, Name: d.Name, Status: d.Status, Step: orNull(d.Step), Error: orNull(d.Error), DeleteBackups: d.DeleteBackups,
 		SnapshotID: orNull(d.SnapshotID), RepoURL: orNull(d.RepoUrl), By: d.RequestedBy, QueuedAt: d.CreatedAt,
@@ -47,9 +45,6 @@ func (c Controller) viewDeletion(ctx context.Context, d models.ProjectDeletion, 
 	return v
 }
 
-// DeleteProject is DELETE /api/v1/projects/{name} {confirm,
-// delete_backups}: the project's deletion queued (202), or one that
-// stopped partway resumed.
 func (c V1) DeleteProject(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, v1Body)
 	if err != nil {
@@ -81,7 +76,6 @@ func (c V1) DeleteProject(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusAccepted, map[string]any{"deletion": c.viewDeletion(ctx, d, true)})
 }
 
-// Deletion is GET /api/v1/deletions/{id}: where one stands, with its log.
 func (c V1) Deletion(w http.ResponseWriter, r *http.Request) error {
 	d, err := models.New(c.DB.Read).DeletionByID(r.Context(), web.ID(r, "id"))
 	if errors.Is(err, sql.ErrNoRows) {

@@ -19,8 +19,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
 
-// execApp is the personal API with every log Mission Control writes going
-// to the returned buffer, at every level.
 func execApp(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake, *bytes.Buffer) {
 	t.Helper()
 	a, _ := remote(t)
@@ -35,8 +33,6 @@ func execApp(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake, *bytes.
 
 var shopWeb = []string{"ps", "--filter", "label=service=shop", "--filter", "label=role=web", "--format", "{{.Names}}"}
 
-// The command's argv goes to docker exec as an array, its stdout and
-// stderr come back apart in frames, then its exit code.
 func TestV1Exec(t *testing.T) {
 	_, h, fake, _ := execApp(t)
 	fake.On(dockercmdtest.OK("shop-web-abc123\nshop-web-old\n"), shopWeb...)
@@ -77,9 +73,6 @@ func TestV1Exec_Succeeds(t *testing.T) {
 	}
 }
 
-// The CLI's client against this route, over real HTTP: argv there and the
-// output and code back. And against a router without the route (a server
-// too old for it, as v0.5.9 is): ErrNoExec, not "no project".
 func TestV1Exec_WithTheCLIClient(t *testing.T) {
 	_, h, fake, _ := execApp(t)
 	fake.On(dockercmdtest.OK("shop-web-abc123\n"), shopWeb...)
@@ -106,8 +99,6 @@ func TestV1Exec_WithTheCLIClient(t *testing.T) {
 	}
 }
 
-// What's refused, before any docker exec runs; every answer of the route
-// says it's the exec route, so the CLI can tell an old server's 404.
 func TestV1Exec_Refusals(t *testing.T) {
 	_, h, fake, _ := execApp(t)
 	for name, c := range map[string]struct {
@@ -139,8 +130,6 @@ func TestV1Exec_Refusals(t *testing.T) {
 	}
 }
 
-// The output (a one-time code, say) is never logged or stored: not in any
-// log Mission Control writes, at any level, and not in the database.
 func TestV1Exec_NeverLogsOrStoresTheOutput(t *testing.T) {
 	a, h, fake, logs := execApp(t)
 	const code, warning = "SETUP-CODE-7c1e2b", "STDERR-MARK-93d0"
@@ -162,7 +151,6 @@ func TestV1Exec_NeverLogsOrStoresTheOutput(t *testing.T) {
 	}
 }
 
-// stored is the table holding s anywhere in any column, or "".
 func stored(t *testing.T, a *app.App, s string) string {
 	t.Helper()
 	rows, err := a.DB.Read.Query(`SELECT name FROM sqlite_master WHERE type = 'table'`)

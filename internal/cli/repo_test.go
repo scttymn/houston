@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// houston repo: a project's repo URL, shown or changed (it moved or was
-// renamed on the git host).
 func TestRepo(t *testing.T) {
 	var method, body string
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){

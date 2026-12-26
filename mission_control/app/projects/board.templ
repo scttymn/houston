@@ -10,24 +10,23 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// Board is the flight board's.
 type Board struct {
 	Page       layout.Page
-	Live       templ.Component // its stream: refreshed when anything on it changes
+	Live       templ.Component
 	Base       string
 	Version    string
 	Rows       []Row
-	Proposals  map[string]string // a project's copy's name, when its deploy holds for one
+	Proposals  map[string]string
 	InFlight   int
 	NoGo       int
 	NextBackup *time.Time
-	Update     *models.ServerUpdate // running, or finished within a day
-	Newer      string               // a newer release, when one's out
-	OnLAN      bool                 // not on admin.<base>
+	Update     *models.ServerUpdate
+	Newer      string
+	OnLAN      bool
 	AdminRoute *systemstatus.Route
 	HooksRoute *systemstatus.Route
 	Tunnel     systemstatus.Tunnel
-	PerHost    bool // DNS host by host (another server has the wildcard)
+	PerHost    bool
 	Storage    *models.StorageLocation
 	Now        time.Time
 	Zone       *time.Location
@@ -79,7 +78,6 @@ templ stat(label, value string, none bool) {
 templ BoardPage(b Board) {
 	@layout.Layout(b.Page) {
 		@b.Live
-		// Each app's resources, read while this board is open and in view.
 		<div hidden data-controller="stats" data-stats-url-value="/resources" data-stats-every-value="30000"></div>
 		<main class="page board">
 			<div class="board__top">
@@ -160,7 +158,6 @@ templ BoardPage(b Board) {
 						</div>
 					}
 				</section>
-				// On tablets and phones, a card per project instead (CSS lays it out for each).
 				<div class="flight-cards">
 					for _, row := range b.Rows {
 						<article class={ "flight-card flight-card--" + Dasherize(row.Status) } data-card={ row.Project.Name }>

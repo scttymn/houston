@@ -1,7 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Copies the source target's text. If the browser refuses the clipboard, it
-// selects the text so it can be copied by hand.
 export default class extends Controller {
   static targets = [ "source", "button" ]
 

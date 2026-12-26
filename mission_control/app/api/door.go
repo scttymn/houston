@@ -1,6 +1,3 @@
-// Package api is Mission Control's local API for houston deploy and the
-// runners (/api, not /api/v1): the runner
-// token, never through the tunnel.
 package api
 
 import (
@@ -17,27 +14,17 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// MaxBody is a request body's limit, but where an endpoint sets its own.
 const MaxBody = 64 << 10
 
-// Door is what every runner API request passes.
 type Door struct {
-	DB *db.DB
-	// RunnerToken is HOUSTON_RUNNER_TOKEN: shorter than 32 characters, it
-	// opens nothing.
+	DB          *db.DB
 	RunnerToken string
 }
 
-// Pipeline is the door's filters, in order: answers are JSON; through the
-// tunnel, nothing; the runner token; setup finished.
 func (d Door) Pipeline() web.Pipeline {
 	return web.Pipeline{web.AcceptJSON, refuseTunnel, d.authenticate, d.requireSetup}
 }
 
-// refuseTunnel answers an empty 404 to a request through the tunnel:
-// Cloudflare adds Cf-Ray and Cf-Connecting-Ip to every request it forwards,
-// and a client can't remove them. (gantry removes a Cf-Connecting-Ip that
-// didn't come from cloudflared; Cf-Ray stays.)
 func refuseTunnel(w http.ResponseWriter, r *http.Request) error {
 	if r.Header.Get("Cf-Ray") != "" || r.Header.Get("Cf-Connecting-Ip") != "" {
 		w.WriteHeader(http.StatusNotFound)
@@ -61,12 +48,8 @@ func (d Door) requireSetup(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// Body is a request's JSON object, each value still JSON: an endpoint
-// checks each field's type itself, so a wrong one is its 422, not a 400.
 type Body map[string]json.RawMessage
 
-// readBody reads the request's JSON object, at most limit bytes: over it a
-// 413, not a JSON object a 400.
 func readBody(r *http.Request, limit int64) (Body, error) {
 	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {

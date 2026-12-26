@@ -1,11 +1,3 @@
-// Package execstream is how a command's output crosses Mission Control's
-// API for houston exec --server (docs/plans/exec-server.md): framed
-// records of stdout, stderr and, last, the exit code. Frames rather than
-// an HTTP trailer, since a proxy on the way (Cloudflare's) may drop
-// trailers.
-//
-// A frame is one byte of kind, four bytes of big-endian length, then that
-// many bytes: the output, or for Exit the code in decimal.
 package execstream
 
 import (
@@ -17,25 +9,18 @@ import (
 	"sync"
 )
 
-// ContentType marks an answer in frames.
 const ContentType = "application/vnd.houston.exec-stream"
 
-// Header is set on every answer of the exec route, its errors too, so a
-// client can tell a 404 from it from a server too old to have it.
 const Header = "Houston-Exec"
 
-// The kinds of frame.
 const (
 	Stdout byte = 1
 	Stderr byte = 2
 	Exit   byte = 3
 )
 
-// maxFrame is the largest frame Read accepts.
 const maxFrame = 1 << 20
 
-// Writer writes frames to w, one at a time (stdout and stderr may be
-// written from two goroutines). flush, if not nil, runs after each frame.
 type Writer struct {
 	mu    sync.Mutex
 	w     io.Writer
@@ -61,11 +46,9 @@ func (w *Writer) frame(kind byte, p []byte) error {
 	return nil
 }
 
-// Stdout and Stderr are writers of that kind of frame.
 func (w *Writer) Stdout() io.Writer { return kindWriter{w, Stdout} }
 func (w *Writer) Stderr() io.Writer { return kindWriter{w, Stderr} }
 
-// Exit writes the last frame: the command's exit code.
 func (w *Writer) Exit(code int) error { return w.frame(Exit, []byte(strconv.Itoa(code))) }
 
 type kindWriter struct {
@@ -84,11 +67,8 @@ func (k kindWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// ErrCutOff is a stream that ended before its exit code.
 var ErrCutOff = errors.New("the connection ended before the command did")
 
-// Read copies r's frames to stdout and stderr until the exit frame, and
-// returns its code.
 func Read(r io.Reader, stdout, stderr io.Writer) (int, error) {
 	var head [5]byte
 	for {

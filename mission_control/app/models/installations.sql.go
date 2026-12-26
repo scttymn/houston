@@ -34,8 +34,6 @@ type ConnectCloudflareParams struct {
 	ConnectedAt         sql.NullTime
 }
 
-// Setup's Cloudflare step, done: the installation's first row, or the one
-// a rerun finishes.
 func (q *Queries) ConnectCloudflare(ctx context.Context, arg ConnectCloudflareParams) error {
 	_, err := q.db.ExecContext(ctx, connectCloudflare,
 		arg.BaseDomain,
@@ -83,7 +81,6 @@ const installationBaseDomain = `-- name: InstallationBaseDomain :one
 SELECT base_domain FROM installations WHERE id = 1
 `
 
-// The base domain setup chose ("" before it did); no row before setup.
 func (q *Queries) InstallationBaseDomain(ctx context.Context) (string, error) {
 	row := q.db.QueryRowContext(ctx, installationBaseDomain)
 	var base_domain string
@@ -95,7 +92,6 @@ const installationConnected = `-- name: InstallationConnected :one
 SELECT cloudflare_connected_at IS NOT NULL AS connected FROM installations WHERE id = 1
 `
 
-// Whether setup has connected Cloudflare (no row before setup).
 func (q *Queries) InstallationConnected(ctx context.Context) (bool, error) {
 	row := q.db.QueryRowContext(ctx, installationConnected)
 	var connected bool
@@ -107,8 +103,6 @@ const registryCleaning = `-- name: RegistryCleaning :one
 SELECT EXISTS (SELECT 1 FROM installations WHERE registry_cleanup_since >= ?1) AS cleaning
 `
 
-// The registry's garbage collection holds this lock while it runs; one
-// older than @since was left by a Mission Control that stopped.
 func (q *Queries) RegistryCleaning(ctx context.Context, since sql.NullTime) (bool, error) {
 	row := q.db.QueryRowContext(ctx, registryCleaning, since)
 	var cleaning bool

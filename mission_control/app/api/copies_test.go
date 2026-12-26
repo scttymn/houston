@@ -18,8 +18,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
 
-// storeCompose is shop's compose.yml, renamed store: its branch head once
-// shop's deploy held.
 const storeCompose = `name: store
 services:
   web:
@@ -35,8 +33,6 @@ x-houston:
   domains: [shop.example.com]
 `
 
-// copyable is shop, linked, with data and a secret store's compose.yml
-// doesn't reference, deployed once, then held: its compose.yml names store.
 func copyable(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake) {
 	t.Helper()
 	a, _ := remote(t)
@@ -53,9 +49,6 @@ func copyable(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake) {
 	return a, a.Handler(), a.DockerCLI.(*dockercmdtest.Fake)
 }
 
-// Asking for a copy makes the new project from the branch head, with the
-// old one's link, the secrets it references, where its volumes live and
-// its backup target, and queues its copy deploy.
 func TestV1Copy(t *testing.T) {
 	a, h, _ := copyable(t)
 	got := answer(t, v1(h, "GET", "/projects/shop", personal, "", nil))
@@ -103,7 +96,6 @@ func TestV1Copy(t *testing.T) {
 	}
 	is(t, v1(h, "POST", "/projects/shop/copy", personal, `{"confirm":"shop"}`, nil), 422, `{"error":"shop is already being copied to store"}`)
 
-	// Cancelled before the handover: its deploy ends, and store goes.
 	is(t, v1(h, "POST", "/projects/shop/copy/cancel", personal, "", nil), 404, `{"error":"shop isn't a copy"}`)
 	w = v1(h, "POST", "/projects/store/copy/cancel", personal, "", nil)
 	if cp := answer(t, w)["copy"].(map[string]any); w.Code != 200 || cp["status"] != "no_go" || cp["error"] != "cancelled by token laptop" {
@@ -128,7 +120,6 @@ func TestV1Copy(t *testing.T) {
 	}
 }
 
-// A copy is asked for only when it can be made.
 func TestV1CopyRefused(t *testing.T) {
 	a, h, _ := copyable(t)
 	count := func() string {
@@ -198,8 +189,6 @@ func TestV1CopyRefused(t *testing.T) {
 	refused(`{"error":"shop's latest deploy doesn't propose a copy: change name: in compose.yml, push, and its deploy holds with the new name"}`)
 }
 
-// kamalProxy is kamal-proxy's state: shop serving its hosts, store on its
-// placeholder (or the hosts it took).
 func kamalProxy(fake *dockercmdtest.Fake, shop, store []string) {
 	service := func(name string, hosts []string, target string) map[string]any {
 		return map[string]any{"name": name, "options": map[string]any{"hosts": hosts}, "active_targets": []string{target},
@@ -209,8 +198,6 @@ func kamalProxy(fake *dockercmdtest.Fake, shop, store []string) {
 	fake.On(dockercmdtest.OK(string(state)), "exec", "kamal-proxy", "cat")
 }
 
-// copying is shop's copy to store asked for and claimed: its deploy, and
-// the token that owns it.
 func copying(t *testing.T) (*app.App, http.Handler, *dockercmdtest.Fake, int64, string) {
 	t.Helper()
 	a, h, fake := copyable(t)
@@ -234,8 +221,6 @@ func copyRow(t *testing.T, a *app.App) models.ProjectCopy {
 	return c
 }
 
-// The copy's data: a late snapshot of the old project when its runner asks,
-// then that snapshot restored into the new project.
 func TestCopyData(t *testing.T) {
 	a, h, _, id, token := copying(t)
 	if c := copyRow(t, a); c.Status != "running" {
@@ -279,7 +264,6 @@ func TestCopyData(t *testing.T) {
 		t.Errorf("done %v", got)
 	}
 
-	// The snapshot failing is the copy's error.
 	exec(t, a, `UPDATE backup_runs SET status = 'no_go', error = 'pg_dump failed' WHERE id = ?`, run.ID)
 	if got := answer(t, ask(h, "GET", id, "copy_data", token)); got["status"] != "no_go" || got["error"] != "the snapshot of shop failed: pg_dump failed" {
 		t.Errorf("failed %v", got)
@@ -287,13 +271,11 @@ func TestCopyData(t *testing.T) {
 	exec(t, a, `UPDATE backup_runs SET status = 'skipped', error = 'nothing to back up' WHERE id = ?`, run.ID)
 	is(t, ask(h, "GET", id, "copy_data", token), 200, `{"id":0,"status":"skipped","error":"nothing to back up"}`)
 
-	// Not the copy's token, not a copy.
 	is(t, ask(h, "GET", id, "copy_data", "nope"), 403, `{"error":"that token isn't this deploy's"}`)
 	exec(t, a, `UPDATE deploys SET kind = 'deploy' WHERE id = ?`, id)
 	is(t, ask(h, "POST", id, "copy_data", token), 422, `{"error":"deploy #1 isn't a copy"}`)
 }
 
-// With no data to copy, there's nothing to wait for.
 func TestCopyDataSkipped(t *testing.T) {
 	a, h, _, id, token := copying(t)
 	is(t, ask(h, "GET", id, "copy_data", token), 200, `{"id":0,"status":"queued","error":null}`)
@@ -311,8 +293,6 @@ func TestCopyDataSkipped(t *testing.T) {
 	is(t, ask(h, "POST", id, "copy_data", token), 202, `{"id":0,"status":"no_go","error":"no backup storage for the copy's snapshot"}`)
 }
 
-// The handover, asked for by the copy's runner: the hosts shop and store
-// share become store's.
 func TestCopyHandover(t *testing.T) {
 	a, h, fake, id, token := copying(t)
 	kamalProxy(fake, []string{"shop.svnmns.com", "shop.example.com"}, []string{"store.houston-copy.invalid"})
@@ -329,7 +309,6 @@ func TestCopyHandover(t *testing.T) {
 	if !strings.Contains(script, "kamal-proxy deploy store-web --target bbb:80 --host store.svnmns.com --host shop.example.com ") {
 		t.Errorf("script %s", script)
 	}
-	// Once it has taken hosts, it isn't cancelled.
 	is(t, v1(h, "POST", "/projects/store/copy/cancel", personal, "", nil), 422, `{"error":"store has taken over shop's hosts; undo the copy instead"}`)
 
 	fake.On(dockercmdtest.Fail(1, "Error: host settings conflict with another service"), "exec", "kamal-proxy", "sh")
@@ -342,8 +321,6 @@ func TestCopyHandover(t *testing.T) {
 	is(t, ask(h, "POST", id, "handover", token), 409, `{"error":"copy #1 is no longer in flight"}`)
 }
 
-// A copy's deploy settles its copy: GO, or NO-GO, when the new project goes
-// unless it already serves the hosts it took.
 func TestCopySettles(t *testing.T) {
 	a, h, _, id, token := copying(t)
 	exec(t, a, `UPDATE deploys SET log = 'Build…'||char(10) WHERE id = ?`, id)
@@ -360,7 +337,6 @@ func TestCopySettles(t *testing.T) {
 		t.Errorf("deletion by %q", by)
 	}
 
-	// After the handover, a failed copy keeps its new project.
 	a, h, _, id, token = copying(t)
 	exec(t, a, `UPDATE project_copies SET handed_over = '["shop.example.com"]', handed_over_at = CURRENT_TIMESTAMP`)
 	report(h, id, token, `{"status":"no_go","error":"stopped"}`)
@@ -370,7 +346,6 @@ func TestCopySettles(t *testing.T) {
 	if n := pendingJobs(t, a); n != 0 {
 		t.Errorf("%d jobs pending", n)
 	}
-	// A clean-up queued before a handover took hosts leaves it be.
 	a.CopyCleanUp.Enqueue(t.Context(), models.CopyArgs{ID: 1})
 	a.Jobs.Drain(t.Context())
 	var deletions int
@@ -386,8 +361,6 @@ func TestCopySettles(t *testing.T) {
 	}
 }
 
-// A copy's deploy gone silent is abandoned by the next claim, and its new
-// project goes.
 func TestCopyAbandoned(t *testing.T) {
 	a, h, _, id, _ := copying(t)
 	exec(t, a, `UPDATE deploys SET heartbeat_at = ? WHERE id = ?`, time.Now().Add(-time.Hour), id)
@@ -402,10 +375,6 @@ func TestCopyAbandoned(t *testing.T) {
 	}
 }
 
-// A clean-up the new project's restore holds up is tried again.
-
-// A copy that switched but has not handed over hosts is still abandoned
-// NO-GO, and its new project goes.
 func TestCopyAbandonedAfterSwitchWithoutHandover(t *testing.T) {
 	a, h, _, id, token := copying(t)
 	report(h, id, token, `{"step":"Clean up"}`)
@@ -427,7 +396,6 @@ func TestCopyAbandonedAfterSwitchWithoutHandover(t *testing.T) {
 	}
 }
 
-// A copy that has handed over hosts and then gone silent is finished GO.
 func TestCopyAbandonedAfterHandoverFinishesGo(t *testing.T) {
 	a, h, _, id, token := copying(t)
 	report(h, id, token, `{"step":"Clean up"}`)
@@ -463,8 +431,6 @@ func TestCopyCleanUpWaits(t *testing.T) {
 	}
 }
 
-// Undo: after a GO copy, the hosts go back to the old project, then the
-// new one is deleted, its backups kept.
 func TestV1UndoCopy(t *testing.T) {
 	a, h, fake, id, token := copying(t)
 	is(t, v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil), 422, `{"error":"the copy to store isn't done"}`)
@@ -508,14 +474,12 @@ func TestV1UndoCopyRefused(t *testing.T) {
 	is(t, v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil), 422, `{"error":"shop is deleted: there's nothing to go back to"}`)
 }
 
-// Once the old project is deleted, its webhook rings the copy that went: the
-// git host's webhook, set up for the old name, keeps working.
 func TestWebhookRingsTheCopy(t *testing.T) {
 	a, h, _, id, token := copying(t)
 	report(h, id, token, `{"status":"go"}`)
 	hook := http.Header{"X-Houston-Token": {"whsec"}}
 	empty(t, ring(h, "shop", "140.82.112.1", "{}", hook), 202, "the old project, still there")
-	exec(t, a, `UPDATE project_copies SET from_project_id = NULL`) // as a deletion leaves it
+	exec(t, a, `UPDATE project_copies SET from_project_id = NULL`)
 	exec(t, a, `UPDATE projects SET name = 'gone' WHERE name = 'shop'`)
 	empty(t, ring(h, "shop", "140.82.112.1", "{}", hook), 202, "the copy, once it's gone")
 	pending, _ := a.Jobs.Pending(t.Context())

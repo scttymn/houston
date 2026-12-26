@@ -59,7 +59,7 @@ type gitCall struct {
 
 type fakeGit struct {
 	calls  []gitCall
-	head   string // what rev-parse HEAD answers; default: the job's SHA
+	head   string
 	failOn string
 	onCall func(gitCall)
 }
@@ -102,7 +102,6 @@ func TestRunnerFetchesTheClaimedCommit(t *testing.T) {
 	m.jobs = []mission.Job{job(), job()}
 	var keyMode os.FileMode
 	var knownHosts, keyPath string
-	// Keys an older runner kept in the workspace (security fixes, L4).
 	os.MkdirAll(filepath.Join(r.Workspace, ".keys"), 0o700)
 	os.WriteFile(filepath.Join(r.Workspace, ".keys", "old"), []byte("old key"), 0o600)
 	g.onCall = func(c gitCall) {
@@ -161,7 +160,6 @@ func TestRunnerFetchesTheClaimedCommit(t *testing.T) {
 	if keyMode != 0o600 || knownHosts != "forgejo ssh-ed25519 AAAAhost\n" {
 		t.Errorf("key mode %o, known_hosts %q", keyMode, knownHosts)
 	}
-	// The key is only on disk while git fetches, and never in the workspace.
 	if strings.HasPrefix(keyPath, r.Workspace) {
 		t.Errorf("the deploy key was written in the workspace: %s", keyPath)
 	}
@@ -207,8 +205,6 @@ func TestRunnerReportsAFailedFetch(t *testing.T) {
 	}
 }
 
-// A restore's data only fits its snapshot's code: the checkout must be the
-// job's exact commit, for every deploy, or nothing runs.
 func TestCheckoutIsTheJobsCommit(t *testing.T) {
 	r, m, g, deploys := setup(t)
 	m.jobs = []mission.Job{job()}
@@ -247,8 +243,8 @@ func TestRunnerKeepsPolling(t *testing.T) {
 }
 
 type fakeDocker struct {
-	projects string            // docker compose ls --all --format json
-	created  map[string]string // project → its containers' creation times, one per line
+	projects string
+	created  map[string]string
 	downs    [][]string
 	lsErr    error
 	prunes   [][]string
@@ -307,9 +303,6 @@ func TestSweepRemovesOnlyStaleTestProjects(t *testing.T) {
 	}
 }
 
-// Docker's build cache grew to 15.7 GB on the production server in a day
-// (every deploy builds), and Houston never pruned it. The hourly sweep
-// keeps it to BuildCacheLimit, so builds stay fast and the disk stays free.
 func TestPruneBuildCache(t *testing.T) {
 	d := &fakeDocker{prune: func([]string) ([]byte, error) { return []byte("ID\tRECLAIMABLE\nabc\t1GB\nTotal:\t14.38GB\n"), nil }}
 	var log strings.Builder
@@ -322,7 +315,6 @@ func TestPruneBuildCache(t *testing.T) {
 		t.Errorf("log = %q", log.String())
 	}
 
-	// Nothing freed: nothing logged, since it runs every hour.
 	d = &fakeDocker{}
 	log.Reset()
 	PruneBuildCache(d, &log)
@@ -330,10 +322,9 @@ func TestPruneBuildCache(t *testing.T) {
 		t.Errorf("an empty prune logged %q", log.String())
 	}
 
-	// Docker before 28 names the limit --keep-storage.
 	d = &fakeDocker{prune: func(args []string) ([]byte, error) {
 		if slices.Contains(args, "--max-used-space") {
-			return nil, errors.New("exit status 125: unknown flag: --max-used-space") // stderr, as docker.Output puts it
+			return nil, errors.New("exit status 125: unknown flag: --max-used-space")
 		}
 		return []byte("Total:\t2GB\n"), nil
 	}}
@@ -344,7 +335,6 @@ func TestPruneBuildCache(t *testing.T) {
 		t.Errorf("older docker: prunes %v, log %q", d.prunes, log.String())
 	}
 
-	// Any other failure is logged, not retried, and never stops the runner.
 	d = &fakeDocker{prune: func([]string) ([]byte, error) { return nil, errors.New("Cannot connect to the Docker daemon") }}
 	log.Reset()
 	PruneBuildCache(d, &log)
@@ -366,9 +356,6 @@ func TestRunPrunesTheBuildCacheHourly(t *testing.T) {
 	}
 }
 
-// The deploy treats compose.yml's folder as the checkout (builds and
-// .houston are relative to it), so compose_path must stay in the checkout:
-// no folder on the way may be a symlink, and no .. (security fixes, review).
 func TestRunnerKeepsComposePathInTheCheckout(t *testing.T) {
 	for name, setupRepo := range map[string]func(r *Runner, j *mission.Job){
 		"a symlinked folder": func(r *Runner, j *mission.Job) {

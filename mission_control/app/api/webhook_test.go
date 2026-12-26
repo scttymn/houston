@@ -13,7 +13,6 @@ import (
 	"github.com/scttymn/gantry/crypt"
 )
 
-// ring posts a push to hooks.<base>/name from peer.
 func ring(h http.Handler, name, peer, body string, header http.Header) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/"+name, strings.NewReader(body))
@@ -38,9 +37,6 @@ func empty(t *testing.T, w *httptest.ResponseRecorder, code int, what string) {
 	}
 }
 
-// A push rings the doorbell: verified by the git host's signature or token,
-// it queues a look at the repo's refs (the payload is never read).
-// Anything unverified is the same empty 404 as an unknown project.
 func TestWebhook(t *testing.T) {
 	a, h := synced(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}}), nil)
@@ -83,9 +79,6 @@ func TestWebhook(t *testing.T) {
 	empty(t, ring(h, "shop", "140.82.112.1", big, http.Header{"X-Hub-Signature-256": {"sha256=" + sign("whsec", big)}}), 202, "a big push")
 }
 
-// Limits, a minute at a time: unverified requests per address and name,
-// checked before the body is read, so junk can't block real pushes from
-// another address or to another project; verified ones per project.
 func TestWebhookLimits(t *testing.T) {
 	a, h := synced(t)
 	exec(t, a, `UPDATE projects SET webhook_secret = ? WHERE name = 'shop'`, crypt.Of("whsec"))

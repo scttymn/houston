@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// defaultDockerfile is what `houston init` writes where there's no
-// Dockerfile: the four stages Houston builds, serving the folder as a static
-// site. The developer changes them for their project.
 const defaultDockerfile = `# Houston builds the stage it needs: dev (houston dev), test (houston test),
 # production (deploys). These defaults serve this folder as a static site;
 # change them for your project.
@@ -26,7 +23,6 @@ COPY . /app
 CMD ["httpd", "-f", "-p", "8080", "-h", "/app"]
 `
 
-// FROM [--flag=…] image [AS name], on one logical instruction.
 var fromRE = regexp.MustCompile(`(?i)^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$`)
 
 var (
@@ -34,21 +30,15 @@ var (
 	heredocRE   = regexp.MustCompile(`<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)(["']?)`)
 )
 
-// stage is a FROM instruction: its last physical line, and its name.
 type stage struct {
 	last int
-	name string // as written; "" when unnamed
+	name string
 }
 
-// stages reads the FROM instructions as Docker does: a line ending in the
-// escape character (\, or what a leading `# escape=` directive sets) goes
-// on to the next, comments and blank lines between instructions don't
-// count, and heredoc bodies (RUN <<EOF … EOF) aren't instructions. lines
-// have no \r; a UTF-8 BOM on the first line is ignored.
 func stages(lines []string) []stage {
 	escape := `\`
 	i := 0
-	for ; i < len(lines); i++ { // parser directives come first, before anything else
+	for ; i < len(lines); i++ {
 		m := directiveRE.FindStringSubmatch(strings.TrimPrefix(lines[i], "\ufeff"))
 		if m == nil {
 			break
@@ -63,15 +53,13 @@ func stages(lines []string) []stage {
 		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		// One instruction: a line ending in the escape character goes on to
-		// the next one; comment and blank lines inside it don't count.
 		text := line
 		for continued := endsWith(text, escape); continued && i+1 < len(lines); {
 			text = strings.TrimSuffix(strings.TrimRight(text, " \t"), escape)
 			i++
 			next := strings.TrimSpace(lines[i])
 			if next == "" || strings.HasPrefix(next, "#") {
-				continue // still continued: the next line carries on
+				continue
 			}
 			text += " " + lines[i]
 			continued = endsWith(lines[i], escape)
@@ -99,14 +87,7 @@ func endsWith(line, escape string) bool {
 	return strings.HasSuffix(strings.TrimRight(line, " \t"), escape)
 }
 
-// upsertDockerfile adds the stages Houston builds that src lacks: an unnamed
-// final stage is named production; a missing production is made from the
-// final stage; missing dev and test start as production. Every other line
-// stays as it was, in the file's own line endings. summary is empty when
-// nothing changed. The result is read again before it's returned.
 func upsertDockerfile(src string) (content, summary string, err error) {
-	// Lines keep their own endings: only what init writes uses the first
-	// line's (CRLF or LF).
 	raw := strings.Split(src, "\n")
 	lines := make([]string, len(raw))
 	for i, l := range raw {
@@ -161,7 +142,6 @@ func upsertDockerfile(src string) (content, summary string, err error) {
 		did = append(did, "added "+andList(added))
 	}
 
-	// Read what would be written: all three stages, or nothing is written.
 	got := map[string]bool{}
 	for _, s := range stages(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")) {
 		got[strings.ToLower(s.name)] = true
@@ -172,7 +152,6 @@ func upsertDockerfile(src string) (content, summary string, err error) {
 	return content, strings.Join(did, "; "), nil
 }
 
-// andList is "a", "a and b", or "a, b and c".
 func andList(items []string) string {
 	if len(items) == 1 {
 		return items[0]

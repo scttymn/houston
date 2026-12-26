@@ -1,0 +1,30 @@
+{
+  "requireIssue": true,
+  "exceptions": [
+    {
+      "rule": "sql-outside-models",
+      "file": "app/services/backup/sqlite.go",
+      "reason": "The backup-sqlite helper subcommand opens arbitrary user-app SQLite files read-only for VACUUM INTO rather than Mission Control's own database (https://github.com/scttymn/houston/blob/main/docs/plans/volumes-backups.md)."
+    },
+    {
+      "rule": "shared-layout",
+      "file": "app/projects/maintenance.templ",
+      "reason": "A project's standalone 503 maintenance page is served on the project's domain with inline styles and must not load Mission Control chrome, sessions, or assets (https://github.com/scttymn/houston/blob/main/docs/plans/mission-control-go.md)."
+    },
+    {
+      "rule": "js-timer",
+      "file": "assets/js/controllers/refresh_controller.js",
+      "reason": "Polls window.location.href during server updates while Mission Control restarts and SSE streams are unavailable, and during DNS switches (https://github.com/scttymn/houston/blob/main/docs/plans/update-from-mission-control.md)."
+    },
+    {
+      "rule": "js-timer",
+      "file": "assets/js/controllers/stats_controller.js",
+      "reason": "Polls /resources only while the flight board tab is visible so Mission Control avoids running docker stats when no browser is viewing the board (https://github.com/scttymn/houston/blob/main/docs/plans/app-stats.md)."
+    },
+    {
+      "rule": "js-timer",
+      "file": "assets/js/controllers/toast_controller.js",
+      "reason": "Auto-dismisses transient flash toasts after afterValue ms with matching clearTimeout in disconnect() (https://github.com/scttymn/houston/blob/main/docs/plans/update-from-mission-control.md)."
+    }
+  ]
+}

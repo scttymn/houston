@@ -12,8 +12,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
 
-// restoring is shop with restore #2 in flight into generation 2, and its
-// data's run queued.
 func restoring(t *testing.T) (*db.DB, *dockercmdtest.Fake, backup.Runner, int64) {
 	t.Helper()
 	d, docker, r, _ := setUp(t, "manual")
@@ -35,10 +33,6 @@ func manifest(project, commit, file, path string) string {
 		"sqlite":[{"volume":"data","path":"` + path + `","file":"` + file + `","uid":1000,"gid":1000,"mode":420}]}`
 }
 
-// A restore's data: generation 2's volumes made, the snapshot staged, its
-// manifest checked, each volume emptied and refilled (SQLite copies in
-// place, with their owner and mode), each database recreated and restored
-// into generation 2's Postgres once it's up.
 func TestRestoreData(t *testing.T) {
 	d, docker, r, id := restoring(t)
 	docker.On(dockercmdtest.OK(manifest("shop", sha, "sqlite/1.sqlite3", "app.db")), "run", "--rm", "--name", "houston-restore.shop.read")
@@ -70,8 +64,6 @@ func TestRestoreData(t *testing.T) {
 	}
 }
 
-// Nothing is touched unless the manifest is this restore's, naming only
-// what a backup writes, inside its volumes; the serving generation never.
 func TestRestoreDataRefuses(t *testing.T) {
 	for _, c := range []struct {
 		name, manifest, want string
@@ -120,9 +112,6 @@ func TestRestoreDataRefuses(t *testing.T) {
 	}
 }
 
-// Each volume gets only its own databases; an owner or mode that isn't
-// one (an older snapshot's, or out of range) is left to the fill's
-// defaults; an absolute path leaves its volume.
 func TestRestoreDataDetails(t *testing.T) {
 	d, docker, r, id := restoring(t)
 	d.Write.Exec(`UPDATE deploys SET sync_payload = ? WHERE number = 2`, `{"volumes":[{"name":"data","path":"/d"},{"name":"cache","path":"/c"}]}`)
@@ -152,8 +141,6 @@ func TestRestoreDataDetails(t *testing.T) {
 	}
 }
 
-// copying is restoring's run as a copy's: shop is the copy of old, never
-// served, its deploy building generation 1 from old's snapshot at e…e.
 func copying(t *testing.T) (*db.DB, *dockercmdtest.Fake, backup.Runner, int64) {
 	t.Helper()
 	d, docker, r, id := restoring(t)
@@ -172,8 +159,6 @@ func copying(t *testing.T) (*db.DB, *dockercmdtest.Fake, backup.Runner, int64) {
 	return d, docker, r, id
 }
 
-// A copy's data is the old project's snapshot, at the commit it was taken
-// at, restored into the generation the new project will first serve.
 func TestRestoreCopyData(t *testing.T) {
 	for _, c := range []struct {
 		name, manifest, want string
@@ -190,8 +175,6 @@ func TestRestoreCopyData(t *testing.T) {
 		}
 	}
 
-	// Once the new project has served, its serving generation is never
-	// restored into.
 	d, docker, r, id := copying(t)
 	docker.On(dockercmdtest.OK(manifest("old", strings.Repeat("e", 40), "sqlite/1.sqlite3", "app.db")), "run", "--rm", "--name", "houston-restore.shop.read")
 	d.Write.Exec(`INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (1, 3, 'go', 'x', 'main', CURRENT_TIMESTAMP)`)

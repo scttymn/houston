@@ -16,11 +16,8 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// followEvery is how often deploys show --follow asks for more. Tests shorten it.
 var followEvery = 2 * time.Second
 
-// remote is a --server command's client and project: --project, else the
-// compose file's name. needProject: whether "no project" is an error.
 func remote(file, projectFlag string, needProject bool, stderr io.Writer) (*server.Client, string, int) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -68,8 +65,6 @@ func runStatus(file, projectFlag string, asJSON bool, stdout, stderr io.Writer) 
 		return printRaw(ctx, client, path, stdout, stderr)
 	}
 	if name == "" {
-		// Which Houston answered, first. A server too old to say is skipped;
-		// the projects request reports any real problem.
 		if me, err := client.Me(ctx); err == nil && me.Version != "" {
 			line := fmt.Sprintf("Houston %s at %s", me.Version, me.Server)
 			if me.Updating != "" {
@@ -184,8 +179,6 @@ func runDeploys(file, projectFlag string, asJSON bool, stdout, stderr io.Writer)
 	return 0
 }
 
-// runDeployShow prints a deploy's steps and log; with follow, keeps printing
-// new log until it's finished. The exit code is the result: 0 GO, 1 NO-GO.
 func runDeployShow(file, projectFlag, number string, follow, asJSON bool, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -250,8 +243,6 @@ func short(sha string) string {
 	return sha
 }
 
-// usageLine is an app's CPU, memory and disk, with the share of a limit
-// where there is one: "CPU 0.15 cores of 3 (5%) · MEM 400 MB of 1.5 GB (26%) · DISK 1.4 GB".
 func usageLine(s *server.Stats) string {
 	cores := func(c float64) string {
 		return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(c, 'f', 2, 64), "0"), ".")

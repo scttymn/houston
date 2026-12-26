@@ -1,5 +1,3 @@
-// Package cfsettings is Cloudflare in Settings: what Cloudflare has for
-// this Houston, replacing its API token, and repair.
 package cfsettings
 
 import (
@@ -23,28 +21,20 @@ import (
 )
 
 const (
-	// StaleAfter is when Settings asks again, showing the last answer
-	// meanwhile.
 	StaleAfter = 5 * time.Minute
 	timeout    = 5 * time.Second
 	page       = 100
 )
 
-// Settings reads and repairs Cloudflare, keeping the last complete view
-// per tunnel.
 type Settings struct {
-	DB *db.DB
-	// API is Cloudflare's address ("": Cloudflare's own).
+	DB       *db.DB
 	API      string
 	Services dns.Services
 
 	mu   sync.Mutex
-	kept map[string]View // by tunnel id
+	kept map[string]View
 }
 
-// View is what Cloudflare has: the tunnel and its connections, its live
-// routes against the database's, and Houston's DNS records in every zone
-// the token sees. Each part that fails is a problem, not an error.
 type View struct {
 	Tunnel        *Tunnel      `json:"tunnel"`
 	Connections   []Connection `json:"connections"`
@@ -70,8 +60,6 @@ type Connection struct {
 	Since   *time.Time `json:"since"`
 }
 
-// Route is a tunnel rule: live, and drift when the database hasn't it; or
-// missing, the database's and not Cloudflare's.
 type Route struct {
 	Hostname *string `json:"hostname"`
 	Path     *string `json:"path"`
@@ -79,8 +67,6 @@ type Route struct {
 	Drift    bool    `json:"drift"`
 }
 
-// Record is one of Houston's: its project's, or Houston's own names; here
-// when it points at this server's tunnel.
 type Record struct {
 	Zone    string `json:"zone"`
 	Name    string `json:"name"`
@@ -89,7 +75,6 @@ type Record struct {
 	Here    bool   `json:"here"`
 }
 
-// Stale is a view to ask again.
 func (v View) Stale(now time.Time) bool {
 	return v.CheckedAt.IsZero() || v.CheckedAt.Before(now.Add(-StaleAfter))
 }
@@ -98,8 +83,6 @@ func (s *Settings) client(token string) cloudflare.Client {
 	return cloudflare.Client{Token: token, Base: s.API, HTTP: &http.Client{Timeout: timeout}}
 }
 
-// Fetch asks Cloudflare now. A complete answer is kept (Last); one with
-// problems is shown over the last good one, which stays kept.
 func (s *Settings) Fetch(ctx context.Context, inst models.Installation, now time.Time) View {
 	v := View{Connections: []Connection{}, Routes: []Route{}, MissingRoutes: []Route{}, Records: []Record{}, Problems: []string{}}
 	c := s.client(inst.CloudflareApiToken.Reveal())
@@ -129,7 +112,6 @@ func (s *Settings) Fetch(ctx context.Context, inst models.Installation, now time
 	if len(v.Problems) == 0 {
 		s.kept[inst.TunnelID] = v
 	} else if kept, ok := s.kept[inst.TunnelID]; ok {
-		// A failed check shows the parts that failed from the last good one.
 		if v.Tunnel == nil {
 			v.Tunnel = kept.Tunnel
 		}
@@ -147,8 +129,6 @@ func (s *Settings) Fetch(ctx context.Context, inst models.Installation, now time
 	return v
 }
 
-// Last is the last complete view of the installation's tunnel, asking
-// Cloudflare nothing.
 func (s *Settings) Last(inst models.Installation) (View, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,7 +136,6 @@ func (s *Settings) Last(inst models.Installation) (View, bool) {
 	return v, ok
 }
 
-// Forget has the next look ask Cloudflare: the token or the routes changed.
 func (s *Settings) Forget(inst models.Installation) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -240,8 +219,6 @@ var (
 	houstonName    = regexp.MustCompile(`^(admin|hooks)\.`)
 )
 
-// owner is whose a record is: a project's, one of Houston's own names, the
-// wildcard.
 func owner(r cloudflare.Record) string {
 	if m := projectComment.FindStringSubmatch(r.Comment); m != nil {
 		return m[1]
@@ -288,17 +265,11 @@ func loadRecords(ctx context.Context, c cloudflare.Client, inst models.Installat
 	return nil
 }
 
-// Check is one of a new token's checks, in words.
 type Check struct {
 	OK    bool   `json:"ok"`
 	Label string `json:"label"`
 }
 
-// ReplaceToken replaces Houston's Cloudflare API token when the new one
-// passes every check (the same account, this server's tunnel, DNS on the
-// base zone and every project domain's zone): any failure keeps the old
-// one. The checks are reads, so they can't prove edit rights; their labels
-// say which permissions to grant.
 func (s *Settings) ReplaceToken(ctx context.Context, inst models.Installation, token string, now time.Time) (bool, []Check) {
 	token = strings.TrimSpace(token)
 	checks := []Check{}
@@ -340,7 +311,6 @@ func (s *Settings) ReplaceToken(ctx context.Context, inst models.Installation, t
 		pass("Cloudflare Tunnel · this server's tunnel")
 	}
 
-	// The base domain, then the zone of each project domain outside it.
 	domains := []string{inst.BaseDomain}
 	projects, err := models.New(s.DB.Read).Projects(ctx)
 	if err != nil {
@@ -388,7 +358,6 @@ func (s *Settings) ReplaceToken(ctx context.Context, inst models.Installation, t
 	return true, checks
 }
 
-// Result is one thing repair did, and where it stands.
 type Result struct {
 	Item   string  `json:"item"`
 	State  string  `json:"state"`
@@ -403,10 +372,6 @@ func result(item, state, reason string) Result {
 	return r
 }
 
-// Repair pushes the tunnel's routes again from the database, and points
-// Houston's records again: admin. and hooks. (host by host), and every
-// project that has served, its name and domains. Only records Houston made
-// are changed; anything else is reported. Idempotent.
 func (s *Settings) Repair(ctx context.Context, inst models.Installation, now time.Time) ([]Result, error) {
 	q := models.New(s.DB.Read)
 	d := dns.DNS{Installation: inst, API: s.API}
@@ -434,7 +399,7 @@ func (s *Settings) Repair(ctx context.Context, inst models.Installation, now tim
 		if err != nil {
 			return nil, err
 		}
-		if !served { // a project's names are pointed at its first GO
+		if !served {
 			continue
 		}
 		host := p.Host(inst.BaseDomain)

@@ -19,9 +19,6 @@ import (
 
 var projectName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// Report is PATCH /api/deploys/{id} with X-Houston-Deploy-Token: progress,
-// log, result. Ownership and "still in flight" are checked in the
-// transaction that writes.
 func (c Controller) Report(w http.ResponseWriter, r *http.Request) error {
 	body, err := readBody(r, models.ChunkCap+4<<10)
 	if err != nil {
@@ -74,10 +71,6 @@ func (c Controller) Report(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"number": d.Number, "status": d.Status})
 }
 
-// afterReport points names once the report is committed: a restore's
-// adopted compose.yml's, and a project's at its first GO (the new version
-// passed its health check, so it can take the traffic). Best effort: the
-// next deploy's sync points them.
 func (c Controller) afterReport(ctx context.Context, reported models.Reported, now time.Time) {
 	q := models.New(c.DB.Read)
 	inst, err := q.CurrentInstallation(ctx)
@@ -100,10 +93,9 @@ func (c Controller) afterReport(ctx context.Context, reported models.Reported, n
 	}
 }
 
-// parseProgress is a report's fields, or why they're refused, in words.
 func parseProgress(body Body) (models.Progress, string) {
 	var p models.Progress
-	text := func(key string) (*string, bool, bool) { // value, sent, a string
+	text := func(key string) (*string, bool, bool) {
 		raw, sent := body[key]
 		if !sent {
 			return nil, false, false

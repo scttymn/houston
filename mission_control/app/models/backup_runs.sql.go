@@ -33,8 +33,6 @@ WHERE location.acknowledged_at IS NOT NULL AND (location.id = ?1 OR (location.is
 ORDER BY location.id LIMIT 1
 `
 
-// Where a project's backups go: its own location once set up, else the
-// default (once setup's storage step is finished).
 func (q *Queries) BackupLocationFor(ctx context.Context, chosen int64) (StorageLocation, error) {
 	row := q.db.QueryRowContext(ctx, backupLocationFor, chosen)
 	var i StorageLocation
@@ -91,7 +89,6 @@ func (q *Queries) BackupRunByID(ctx context.Context, id int64) (BackupRun, error
 }
 
 const beatRun = `-- name: BeatRun :execrows
-
 UPDATE backup_runs SET heartbeat_at = ?1 WHERE id = ?2 AND status = 'running' AND token_digest = ?3
 `
 
@@ -101,8 +98,6 @@ type BeatRunParams struct {
 	TokenDigest string
 }
 
-// Writes below go through the token: only the job holding it may write,
-// and only while the run is running (one abandoned and taken over stays).
 func (q *Queries) BeatRun(ctx context.Context, arg BeatRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, beatRun, arg.Now, arg.ID, arg.TokenDigest)
 	if err != nil {
@@ -257,7 +252,6 @@ func (q *Queries) CreateScheduledRun(ctx context.Context, arg CreateScheduledRun
 }
 
 const deploySnapshot = `-- name: DeploySnapshot :one
-
 SELECT id, project_id, location_id, operation, kind, reason, status, deploy_number, scheduled_for, sha, snapshot_id, source_snapshot_id, bytes, found, error, log, token_digest, heartbeat_at, started_at, finished_at, created_at, updated_at FROM backup_runs WHERE project_id = ? AND operation = 'backup' AND reason = ? AND deploy_number = ?
 `
 
@@ -267,7 +261,6 @@ type DeploySnapshotParams struct {
 	DeployNumber sql.NullInt64
 }
 
-// the chosen one, or else the defaults: never both
 func (q *Queries) DeploySnapshot(ctx context.Context, arg DeploySnapshotParams) (BackupRun, error) {
 	row := q.db.QueryRowContext(ctx, deploySnapshot, arg.ProjectID, arg.Reason, arg.DeployNumber)
 	var i BackupRun
@@ -344,7 +337,6 @@ type GiveUpRunParams struct {
 	ID    int64
 }
 
-// A queued run that will never start (its job gave up waiting).
 func (q *Queries) GiveUpRun(ctx context.Context, arg GiveUpRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, giveUpRun, arg.Error, arg.Now, arg.ID)
 	if err != nil {
@@ -357,8 +349,6 @@ const lastBackup = `-- name: LastBackup :one
 SELECT id, project_id, location_id, operation, kind, reason, status, deploy_number, scheduled_for, sha, snapshot_id, source_snapshot_id, bytes, found, error, log, token_digest, heartbeat_at, started_at, finished_at, created_at, updated_at FROM backup_runs WHERE project_id = ? AND operation = 'backup' ORDER BY id DESC LIMIT 1
 `
 
-// The project's last snapshot run: what "last backup" means (a restore's
-// data is put back from one and has none of its own).
 func (q *Queries) LastBackup(ctx context.Context, projectID int64) (BackupRun, error) {
 	row := q.db.QueryRowContext(ctx, lastBackup, projectID)
 	var i BackupRun
@@ -439,7 +429,6 @@ SELECT id, name, kind, settings, credentials, restic_password, is_default, ackno
   AND id IN (SELECT location_id FROM backup_runs WHERE project_id = ? AND operation = 'backup') ORDER BY name
 `
 
-// The set-up locations a project's backups went to.
 func (q *Queries) LocationsUsedBy(ctx context.Context, projectID int64) ([]StorageLocation, error) {
 	rows, err := q.db.QueryContext(ctx, locationsUsedBy, projectID)
 	if err != nil {
@@ -542,8 +531,6 @@ type ProjectsUsingLocationParams struct {
 	IsDefaultAndReady interface{}
 }
 
-// The projects backing up to a location: their own choice of it, or the
-// default for those without one.
 func (q *Queries) ProjectsUsingLocation(ctx context.Context, arg ProjectsUsingLocationParams) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, projectsUsingLocation, arg.Location, arg.IsDefaultAndReady)
 	if err != nil {
@@ -571,7 +558,6 @@ const prunedLocations = `-- name: PrunedLocations :many
 SELECT id, name, kind, settings, credentials, restic_password, is_default, acknowledged_at, verified_at, pruned_at, prune_error, created_at, updated_at FROM storage_locations WHERE acknowledged_at IS NOT NULL AND id IN (SELECT DISTINCT location_id FROM backup_runs) ORDER BY id
 `
 
-// The set-up locations any backup went to: what prune cleans.
 func (q *Queries) PrunedLocations(ctx context.Context) ([]StorageLocation, error) {
 	rows, err := q.db.QueryContext(ctx, prunedLocations)
 	if err != nil {

@@ -7,8 +7,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
 
-// CloudflarePage is step 2: the base domain and Cloudflare's API token,
-// with the token's checks after a try.
 templ CloudflarePage(page layout.Page, form cfsetup.Form, checks []cfsetup.Check, errs web.Invalid) {
 	{{ base := form.BaseDomain }}
 	if base == "" {

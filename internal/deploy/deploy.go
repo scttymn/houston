@@ -1,6 +1,3 @@
-// Package deploy is houston deploy on a Houston server: from a clean checkout
-// of the project to the new version serving at <name>.<base>, with Mission
-// Control told every step. See docs/plans/deploy-path.md, Batch 4.
 package deploy
 
 import (
@@ -27,28 +24,19 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// KamalImage is the Kamal houston deploy runs, pinned (spike: Kamal 2.12.0).
 const KamalImage = "ghcr.io/basecamp/kamal:v2.12.0@sha256:7b5be276aa17bbe122887f6a1ff12865f4848111989699b9786083be95d98415"
 
 const (
 	DefaultTimeout = 30 * time.Minute
-	// A restore puts a whole snapshot back and snapshots again: hours for a
-	// big database, not minutes (docs/plans/restore.md, Batch 6).
 	RestoreTimeout = 4 * time.Hour
 	HeartbeatEvery = 15 * time.Second
 	FenceAfter     = 60 * time.Second
-	// StaleAfter is how long Mission Control waits without a word, counted
-	// from the last heartbeat it took, before another runner may take the
-	// deploy over (models.StaleAfter). A GO after the switch is retried
-	// this long from finish. A stale row still accepts reports until a
-	// later claim finishes it.
-	StaleAfter = 2 * time.Minute
+	StaleAfter     = 2 * time.Minute
 )
 
-// Exit codes, as the rest of the CLI uses them.
 const (
-	exitFailure = 1 // the deploy didn't happen or didn't finish
-	exitUsage   = 2 // the checkout or compose file can't be deployed as it is
+	exitFailure = 1
+	exitUsage   = 2
 )
 
 type Docker interface {
@@ -60,7 +48,6 @@ type Git interface {
 	Output(dir string, args ...string) (string, error)
 }
 
-// Exec runs a program other than docker (houston test, for step 00).
 type Exec interface {
 	Stream(ctx context.Context, dir string, env []string, out io.Writer, name string, args ...string) (int, error)
 }
@@ -80,33 +67,24 @@ type Mission interface {
 }
 
 type Options struct {
-	File    string    // the project's compose file, in a clean checkout
-	Ref     string    // what's being deployed; default: the checked-out branch
-	Arch    string    // the server's architecture, for Kamal's builder.arch
-	SSHDir  string    // the houston user's ~/.ssh, mounted into Kamal's container
-	Environ []string  // the environment for docker; secrets are added to it
-	Stdout  io.Writer // step output, as it happens
+	File    string
+	Ref     string
+	Arch    string
+	SSHDir  string
+	Environ []string
+	Stdout  io.Writer
 	Stderr  io.Writer
 
-	Timeout        time.Duration // the whole deploy; zero: DefaultTimeout
-	HeartbeatEvery time.Duration // zero: HeartbeatEvery
-	FenceAfter     time.Duration // zero: FenceAfter
-	StaleAfter     time.Duration // GO retry window after the switch; zero: StaleAfter
+	Timeout        time.Duration
+	HeartbeatEvery time.Duration
+	FenceAfter     time.Duration
+	StaleAfter     time.Duration
 
-	// Claimed is a deploy houston runner already claimed: it isn't started
-	// again, and every failure finishes it NO-GO.
-	Claimed *mission.Deploy
-	// Project is the claimed job's project: a compose.yml naming another
-	// is refused before anything is synced or built.
-	Project string
-	// RunTests runs x-houston.commands.test first (step 00) with Houston.
-	RunTests bool
-	// Fresh builds without Docker's layer cache (houston rebuild on the
-	// server; a claimed rebuild says so itself): docs/plans/rebuild.md.
-	Fresh   bool
-	Houston string // this binary, for houston test
-	// SnapshotEvery: how often a run in Mission Control (a snapshot, a
-	// restore's data) is checked, and a must-arrive report retried; zero: 2 s.
+	Claimed       *mission.Deploy
+	Project       string
+	RunTests      bool
+	Fresh         bool
+	Houston       string
 	SnapshotEvery time.Duration
 }
 
@@ -115,17 +93,10 @@ type Deps struct {
 	Git     Git
 	Mission Mission
 	Exec    Exec
-	// HTTP fetches the new version's pages and files through their public
-	// addresses once it serves, filling Cloudflare's cache (the Warm-up
-	// step: docs/plans/warm-up.md). Nil: no warm-up.
-	HTTP *http.Client
+	HTTP    *http.Client
 }
 
-// Run deploys and returns the exit code.
 func Run(ctx context.Context, o Options, d Deps) int {
-	// Before the run proper, a failure is only printed, unless the deploy
-	// was claimed: then it's finished NO-GO, so it doesn't sit in flight
-	// until it goes stale.
 	early := func(code int, printed, msg string) int {
 		fmt.Fprint(o.Stderr, printed)
 		if o.Claimed != nil {
@@ -140,8 +111,6 @@ func Run(ctx context.Context, o Options, d Deps) int {
 		return early(exitUsage, err.Error(), strings.TrimSpace(err.Error()))
 	}
 	if o.Project != "" && p.Name != o.Project {
-		// A new name is a new app (docs/plans/copy-project.md): the claimed
-		// deploy holds, offering the copy; the old version keeps serving.
 		msg := fmt.Sprintf("compose.yml names %q, not %q: copy %s to it in Mission Control (houston copy --confirm %s), or change name: back; nothing was synced or built",
 			p.Name, o.Project, o.Project, o.Project)
 		fmt.Fprint(o.Stderr, "houston deploy: "+msg+"\n")
@@ -167,7 +136,6 @@ func Run(ctx context.Context, o Options, d Deps) int {
 	if restore {
 		req.RestoreDeploy, req.DeployToken = o.Claimed.ID, o.Claimed.Token
 	} else if o.Claimed != nil {
-		// Mission Control checks the claimed deploy is this project's.
 		req.ClaimedDeploy, req.DeployToken = o.Claimed.ID, o.Claimed.Token
 	}
 	if serving, known := routed(d.Docker, p.Name); known {
@@ -190,7 +158,6 @@ func Run(ctx context.Context, o Options, d Deps) int {
 	}
 	target := kamal.Target{BaseDomain: strings.TrimPrefix(synced.Host, p.Name+"."), Arch: o.Arch, Generation: synced.Generation}
 	if restore {
-		// A restore builds the next generation; sync reports the serving one.
 		target.Generation = o.Claimed.Generation
 	}
 	if o.Claimed != nil && o.Claimed.IsCopy() {
@@ -212,10 +179,6 @@ func Run(ctx context.Context, o Options, d Deps) int {
 		fmt.Fprintf(o.Stderr, "houston deploy: %v\n", err)
 		return exitFailure
 	}
-	// Every docker command runs under runCtx. It ends when the deadline
-	// passes, when the deploy is taken over, or when Mission Control has been
-	// unreachable for FenceAfter (see stop). Reports use ctx, so the final one
-	// still goes out after a timeout.
 	timeout, every, fence := orDefault(o.Timeout, DefaultTimeout), orDefault(o.HeartbeatEvery, HeartbeatEvery), orDefault(o.FenceAfter, FenceAfter)
 	if restore {
 		timeout = orDefault(o.Timeout, RestoreTimeout)
@@ -265,25 +228,16 @@ func Run(ctx context.Context, o Options, d Deps) int {
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-// serving is the app kamal-proxy routes a project to: its data generation
-// (0: nothing routed) and its commit.
 type serving struct {
 	generation int
 	sha        string
 }
 
-// routed reads what kamal-proxy routes the project to: the target container
-// of its <name>-web service, that container's houston.generation label
-// (none: generation 1), and the commit in its name (<name>-web-<sha>).
-// What serves is what the proxy routes to, not what runs: a switch killed
-// midway can leave the new version running, unrouted. known is false when
-// Docker or the proxy can't say.
 func routed(docker Docker, name string) (s serving, known bool) {
 	out, err := docker.Output("exec", "kamal-proxy", "kamal-proxy", "list")
 	if err != nil {
 		return serving{}, false
 	}
-	// Service  Host  Path  Target  State  TLS, colored even without a terminal.
 	target := ""
 	for _, line := range strings.Split(ansi.ReplaceAllString(string(out), ""), "\n") {
 		if f := strings.Fields(line); len(f) >= 4 && f[0] == name+"-web" {
@@ -305,15 +259,11 @@ func routed(docker Docker, name string) (s serving, known bool) {
 		}
 	}
 	if sha, ok := strings.CutPrefix(strings.TrimPrefix(container, "/"), name+"-web-"); ok && len(sha) >= 40 {
-		s.sha = sha[:40] // a replaced one is <sha>_replaced_<hex>
+		s.sha = sha[:40]
 	}
 	return s, true
 }
 
-// checkRef returns the commit and ref to deploy, or why they can't be: the
-// worktree must be clean, the ref must be the checked-out commit, and the
-// project's deploy rule must allow it.
-// A restore's commit is any the project had, so its deploy rule isn't checked.
 func checkRef(g Git, dir, ref string, rule project.Deploy, restore bool) (sha, fullRef string, err error) {
 	status, err := g.Output(dir, "status", "--porcelain")
 	if err != nil {
@@ -365,25 +315,24 @@ func checkRef(g Git, dir, ref string, rule project.Deploy, restore bool) (sha, f
 	return head, ref, nil
 }
 
-// run is one started deploy: every failure from here on is reported.
 type run struct {
 	ctx         context.Context
 	o           Options
 	d           Deps
 	p           *project.Project
-	generation  int // the data generation: sync's for a deploy, the claim's (g+1) for a restore
+	generation  int
 	dir         string
-	file        string // the compose file, absolute
+	file        string
 	sha         string
 	image       string
 	kamalDir    string
 	config      []byte
 	secretsFile []byte
 	timeout     time.Duration
-	kamalEnv    []string // Environ plus HOUSTON_S_<NAME>=<carrier>
-	kamalArgs   []string // -e HOUSTON_S_<NAME> for each
+	kamalEnv    []string
+	kamalArgs   []string
 	appEnv      map[string]string
-	hosts       []string // the hosts the new version serves, to warm up
+	hosts       []string
 	report      *reporter
 }
 
@@ -419,8 +368,6 @@ func (r *run) deploy(tookOver bool) int {
 		return r.fail(msg)
 	}
 
-	// After the long build, before anything touches the data: the accessories
-	// may reboot (a new Postgres image) and the release hook migrates.
 	r.report.step("Snapshot")
 	if code, stopped := r.snapshot(); stopped {
 		return code
@@ -465,15 +412,10 @@ func (r *run) deploy(tookOver bool) int {
 		return r.fail(fmt.Sprintf("kamal deploy failed (exit %d%s); the old version keeps serving", code, errText(err)))
 	}
 
-	// Traffic is on the new version. Tell Mission Control now, with
-	// retries: a lost GO or a fence after this must not leave the deploy
-	// in flight, then abandoned NO-GO, while the new version serves.
 	if !r.report.stepConfirmed("Clean up") {
 		r.report.logf("Mission Control didn't confirm the switch; the GO report will say so.\n")
 	}
 
-	// A copy's app passed its health check: the hosts it shares with the old
-	// project move to it, with no failed request (Mission Control does it).
 	if copy := r.report.deploy.Copy; r.report.deploy.IsCopy() {
 		r.report.step("Handover")
 		moved, err := r.d.Mission.Handover(r.ctx, r.report.deploy)
@@ -517,7 +459,6 @@ func (r *run) deploy(tookOver bool) int {
 		if errors.Is(context.Cause(r.ctx), errTakenOver) {
 			return r.stop()
 		}
-		// Already serving: don't report NO-GO or release Kamal's lock.
 		r.capProxy()
 		note := r.afterSwitchNote()
 		r.report.logf("GO: %s is serving %s (%s)\n", r.p.Name, r.sha[:7], note)
@@ -534,13 +475,6 @@ func (r *run) deploy(tookOver bool) int {
 	return 0
 }
 
-// capProxy gives kamal-proxy a quarter of the server's cores, at least one,
-// as the installer gives the tunnel (docs/plans/tunnel-cpus.md). Kamal
-// starts the proxy, with no limit, and overloaded it spins on what it can't
-// pass, taking the machine from every other app. A deploy sets it each time,
-// so a proxy Kamal has just started has it too. docker update changes a
-// running container's limit without restarting it. It's the deploy's last
-// care, not its condition: what goes wrong is said, and the deploy stands.
 func (r *run) capProxy() {
 	out, err := r.d.Docker.Output("info", "--format", "{{.NCPU}}")
 	cores, convErr := strconv.Atoi(strings.TrimSpace(string(out)))
@@ -553,8 +487,6 @@ func (r *run) capProxy() {
 	}
 }
 
-// snapshot asks Mission Control for the pre-deploy snapshot of the version
-// that's serving, and waits for it. stopped: the deploy ends here, with code.
 func (r *run) snapshot() (code int, stopped bool) {
 	s, err := r.await(r.d.Mission.Snapshot, r.d.Mission.SnapshotStatus, "the snapshot")
 	switch {
@@ -581,10 +513,6 @@ var (
 	errStopped  = errors.New("stopped")
 )
 
-// await starts one of the deploy's runs in Mission Control (a snapshot, a
-// restore's data) and checks on it until it's go or skipped. The error is
-// why not: its NO-GO, errDeadline, errStopped (taken over, which a 409 also
-// means, or lost touch), or Mission Control refusing to start it.
 func (r *run) await(start, status func(context.Context, mission.Deploy) (mission.Snapshot, error), what string) (mission.Snapshot, error) {
 	s, err := start(r.ctx, r.report.deploy)
 	for {
@@ -594,13 +522,12 @@ func (r *run) await(start, status func(context.Context, mission.Deploy) (mission
 		case r.ctx.Err() != nil:
 			return s, errStopped
 		case errors.Is(err, mission.ErrTakenOver):
-			// No longer this runner's deploy: stop, touching nothing more.
 			r.report.cancel(errTakenOver)
 			return s, errStopped
 		case err != nil && s.ID == 0:
 			return s, err
 		case err != nil:
-			r.report.logf("checking %s: %v\n", what, err) // a blip: keep checking until the deadline
+			r.report.logf("checking %s: %v\n", what, err)
 		case s.Status == "go" || s.Status == "skipped":
 			return s, nil
 		case s.Status == "no_go":
@@ -625,24 +552,15 @@ func first(s string, n int) string {
 	return s
 }
 
-// fresh: a rebuild, asked for here or by the claimed deploy.
 func (r *run) fresh() bool { return r.o.Fresh || (r.o.Claimed != nil && r.o.Claimed.Fresh) }
 
-// build builds the app's image at the commit and pushes it to Houston's
-// registry. Returns why it couldn't.
 func (r *run) build() string {
-	// Only the checkout: a context or Dockerfile resolving outside it
-	// (a symlink to the runner's files) builds nothing.
 	context, dockerfile, err := r.p.BuildPaths(r.dir)
 	if err != nil {
 		return err.Error()
 	}
-	// Kamal only deploys images labelled service=<name> (its own builder
-	// adds the label; Houston builds the image itself).
 	args := []string{"build", "--target", "production", "--label", "service=" + r.p.Name, "-t", r.image, "-f", dockerfile, context}
 	if r.fresh() {
-		// Every step again: Docker's layer cache doesn't know the machine
-		// changed (a VM's CPU, say). BuildKit's cache mounts are kept.
 		args = slices.Insert(args, 1, "--no-cache")
 	}
 	if msg := r.docker("the image didn't build", args...); msg != "" {
@@ -654,8 +572,6 @@ func (r *run) build() string {
 	return ""
 }
 
-// secrets fetches every value, resolves the composites, and prepares what
-// the Kamal container gets. Returns why it can't, without any value in it.
 func (r *run) secrets() string {
 	var fetchErr error
 	lookup := func(name string) (string, bool) {
@@ -694,8 +610,6 @@ func (r *run) secrets() string {
 }
 
 func (r *run) writeKamalFiles() error {
-	// .houston/ ignores itself (as houston dev leaves it), so the next deploy
-	// doesn't find the checkout dirty.
 	houston, err := project.GeneratedDir(r.dir)
 	if err != nil {
 		return err
@@ -703,10 +617,6 @@ func (r *run) writeKamalFiles() error {
 	if err := writeFile(filepath.Join(houston, ".gitignore"), []byte("*\n"), 0o644); err != nil {
 		return err
 	}
-	// Kamal's working directory holds only what's generated here: Kamal runs
-	// hooks from .kamal/hooks and reads .kamal/secrets-common, so anything a
-	// repo commits under .houston/kamal goes first. (RemoveAll removes a
-	// symlink, not what it points at.)
 	if err := os.RemoveAll(filepath.Join(houston, "kamal")); err != nil {
 		return err
 	}
@@ -727,8 +637,6 @@ func (r *run) writeKamalFiles() error {
 
 func writePrivate(path string, data []byte) error { return writeFile(path, data, 0o600) }
 
-// writeFile replaces path with a new file, never writing through whatever
-// was there: a symlink the repo committed is removed, not followed.
 func writeFile(path string, data []byte, mode os.FileMode) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -747,11 +655,7 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	return os.Chmod(path, mode)
 }
 
-// release runs the release hook in a one-off container of the new image,
-// with the app's environment and volumes, before any traffic moves.
 func (r *run) release(hook string) string {
-	// Outside the checkout, readable only by us, and removed when the hook
-	// ends: a crash doesn't leave the app's secrets in the working tree.
 	f, err := os.CreateTemp("", "houston-release-*.env")
 	if err != nil {
 		return fmt.Sprintf("can't write the release hook's environment: %v", err)
@@ -784,12 +688,6 @@ func (r *run) release(hook string) string {
 	return ""
 }
 
-// kamal runs Kamal in its container on the host network, with the generated
-// files, the Docker socket, the houston user's SSH key, and the secrets in
-// its environment (never its arguments).
-// rebootChangedAccessories reboots each accessory whose running container
-// carries a different config label than deploy.yml's: Kamal's boot skips
-// an accessory whose container exists (spike S10). Volumes are kept.
 func (r *run) rebootChangedAccessories() string {
 	labels := kamal.AccessoryLabels(r.p, r.generation)
 	names := make([]string, 0, len(labels))
@@ -827,11 +725,6 @@ func (r *run) kamalTo(ctx context.Context, out io.Writer, args ...string) (int, 
 	return r.d.Docker.Stream(ctx, r.dir, r.kamalEnv, out, full...)
 }
 
-// kamalDeploy runs kamal deploy, and once more when it failed pulling the
-// image. Kamal pulls first, before it takes its deploy lock or touches a
-// container, so trying again repeats nothing it had changed. Docker's
-// containerd store can fail to unpack a layer when several deploys pull the
-// same layers at once ("failed to extract layer").
 func (r *run) kamalDeploy() (int, error) {
 	for try := 1; ; try++ {
 		watch := &pullWatch{w: r.report}
@@ -843,16 +736,12 @@ func (r *run) kamalDeploy() (int, error) {
 	}
 }
 
-// pullWatch passes kamal deploy's output on, following it (Kamal v2.12) to
-// tell whether the command that failed was its pull of the app image: the
-// last command it ran after "Pull app image..." was docker pull, and it
-// never got to "Ensure kamal-proxy is running...".
 type pullWatch struct {
 	w       io.Writer
 	line    []byte
-	pulling bool   // past "Pull app image..."
-	past    bool   // past the pull: Kamal has started changing things
-	last    string // the last command Kamal ran in its pull step
+	pulling bool
+	past    bool
+	last    string
 }
 
 var kamalRunning = regexp.MustCompile(`INFO \[[0-9a-f]+\] Running (.+) on \S+$`)
@@ -899,12 +788,11 @@ func (r *run) docker(failure string, args ...string) string {
 
 func (r *run) fail(msg string) int {
 	if r.ctx.Err() != nil {
-		return r.stop() // the failure is the run being stopped
+		return r.stop()
 	}
 	return r.noGo(msg)
 }
 
-// noGo finishes the run NO-GO with msg, whatever the context.
 func (r *run) noGo(msg string) int {
 	r.report.logf("NO-GO: %s\n", msg)
 	r.report.finish("no_go", msg)
@@ -917,10 +805,6 @@ var (
 	errLostTouch = errors.New("lost touch with Mission Control")
 )
 
-// stop ends a run whose context ended. Cancelling kills the docker CLI, not
-// its container, so houston's own containers go first. A taken-over deploy
-// isn't ours to report on or unlock; otherwise we held Kamal's lock, so we
-// release it and report NO-GO.
 func (r *run) stop() int {
 	cause := context.Cause(r.ctx)
 	r.d.Docker.Output("rm", "-f", "houston-kamal-"+r.p.Name, r.p.Name+"-release-"+r.sha[:7])
@@ -946,8 +830,6 @@ func (r *run) stop() int {
 	return exitFailure
 }
 
-// afterSwitchNote is why the run ended after Kamal had already switched
-// traffic: the deploy still finishes GO, and the note is kept on the row.
 func (r *run) afterSwitchNote() string {
 	cause := context.Cause(r.ctx)
 	switch {
@@ -974,36 +856,26 @@ func errText(err error) string {
 	return ": " + err.Error()
 }
 
-// reporter tees step output to the terminal and the deploy's log in Mission
-// Control, sent with each step, every heartbeat, and at the end. A 409 means
-// the deploy was taken over, and a long stretch of failed reports means
-// Mission Control is gone: either cancels the run.
 type reporter struct {
 	ctx        context.Context
 	mission    Mission
 	deploy     mission.Deploy
 	out        io.Writer
 	fenceAfter time.Duration
-	staleAfter time.Duration // GO retry window after the switch, set at construction
-	retryEvery time.Duration // between tries of a report that must get through
+	staleAfter time.Duration
+	retryEvery time.Duration
 	cancel     context.CancelCauseFunc
 
-	mu     sync.Mutex // buf, lastOK, closed, secrets
-	buf    strings.Builder
-	lastOK time.Time
-	closed bool
-	sendMu sync.Mutex // one report at a time, in order
-	// secrets masks secret values in what's sent (hide); nil until they're known.
+	mu      sync.Mutex
+	buf     strings.Builder
+	lastOK  time.Time
+	closed  bool
+	sendMu  sync.Mutex
 	secrets *strings.Replacer
 }
 
-// minHidden: shorter secret values aren't masked, since they'd hide ordinary
-// text ("pw", "true").
 const minHidden = 6
 
-// hide masks each secret's value in the log sent to Mission Control from now
-// on: "[secret NAME]". (A deploy refuses values with line breaks, so a value
-// is one line.) The terminal, the runner's own output, still shows what ran.
 func (r *reporter) hide(values map[string]string) {
 	type secret struct{ value, name string }
 	var found []secret
@@ -1012,7 +884,6 @@ func (r *reporter) hide(values map[string]string) {
 			found = append(found, secret{v, name})
 		}
 	}
-	// Longest first: a value that contains another is masked whole.
 	sort.Slice(found, func(i, j int) bool {
 		if len(found[i].value) != len(found[j].value) {
 			return len(found[i].value) > len(found[j].value)
@@ -1030,7 +901,6 @@ func (r *reporter) hide(values map[string]string) {
 	}
 }
 
-// A log chunk may be at most 256 KiB (Deploy::CHUNK_CAP); stay well under.
 const chunkSize = 200 << 10
 
 func (r *reporter) Write(p []byte) (int, error) {
@@ -1060,8 +930,6 @@ func (r *reporter) finish(status, msg string) bool {
 	return ok
 }
 
-// heartbeat sends progress every interval (the log so far, or nothing), so
-// Mission Control knows this deploy is alive. It returns a stop function.
 func (r *reporter) heartbeat(every time.Duration) func() {
 	done := make(chan struct{})
 	go func() {
@@ -1079,9 +947,6 @@ func (r *reporter) heartbeat(every time.Duration) func() {
 	return func() { close(done) }
 }
 
-// send attaches the log written since the last report, in chunks. A chunk
-// that doesn't get through goes back in the buffer for the next report.
-// It says whether p got through.
 func (r *reporter) send(p mission.Progress) bool {
 	r.sendMu.Lock()
 	defer r.sendMu.Unlock()
@@ -1093,8 +958,6 @@ func (r *reporter) send(p mission.Progress) bool {
 	log := r.buf.String()
 	r.buf.Reset()
 	if r.secrets != nil {
-		// A secret may be split across writes: an unfinished last line
-		// waits for the next report, unless this is the last one.
 		if i := strings.LastIndexByte(log, '\n'); p.Status == "" && i+1 < len(log) && len(log)-(i+1) < chunkSize {
 			r.buf.WriteString(log[i+1:])
 			log = log[:i+1]
@@ -1131,9 +994,6 @@ func (r *reporter) post(p mission.Progress) bool {
 	defer r.mu.Unlock()
 	switch {
 	case err == nil:
-		// lastOK is the request start, which is never after the heartbeat_at
-		// this report writes (Mission Control stamps it after reading the body).
-		// Using the reply time would let the fence land after a takeover.
 		r.lastOK = start
 		return true
 	case errors.Is(err, mission.ErrTakenOver):

@@ -10,27 +10,18 @@ import (
 	"github.com/scttymn/gantry/db"
 )
 
-// NothingDeployed is a snapshot asked for before anything served: there's
-// nothing to hold yet.
 const NothingDeployed = "nothing deployed yet"
 
-// BackupStaleAfter is how long a running backup may go without a word (its
-// job beats every 15 s) before it's abandoned.
 const BackupStaleAfter = 2 * time.Minute
 
-// BackupArgs is the backup job's: the run it carries out.
 type BackupArgs struct {
 	RunID int64 `json:"run_id"`
 }
 
-// Enqueuer queues a job inside a transaction (gantry's jobs.Job).
 type Enqueuer[A any] interface {
 	EnqueueTx(ctx context.Context, tx *db.Tx, a A) (int64, error)
 }
 
-// RequestSnapshot is deploy d's snapshot before it goes on (reason deploy),
-// or a restore's safety snapshot (reason restore): one per deploy, so a
-// retried request gets the same run; a new one is queued with its job.
 func RequestSnapshot(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], p Project, d Deploy, now time.Time) (BackupRun, error) {
 	q := New(tx)
 	reason := "deploy"
@@ -47,7 +38,7 @@ func RequestSnapshot(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], 
 	if !served {
 		return BackupRun{}, Refused{NothingDeployed}
 	}
-	location, err := q.BackupLocationFor(ctx, p.BackupLocationID.Int64) // 0: no row has it
+	location, err := q.BackupLocationFor(ctx, p.BackupLocationID.Int64)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BackupRun{}, Refused{"no backup storage yet (finish setup's storage step)"}
 	}
@@ -68,8 +59,6 @@ func RequestSnapshot(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], 
 	return run, err
 }
 
-// RequestRestoreData is a restore's data, put back from its snapshot into
-// the generation it builds: one per restore.
 func RequestRestoreData(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs], d Deploy, now time.Time) (BackupRun, error) {
 	q := New(tx)
 	number := sql.NullInt64{Int64: d.Number, Valid: true}
@@ -86,20 +75,14 @@ func RequestRestoreData(ctx context.Context, tx *db.Tx, jobs Enqueuer[BackupArgs
 	return run, err
 }
 
-// Stale is a running run silent for BackupStaleAfter: Mission Control
-// stopped during it. The next claim for the project records that; answers
-// say so meanwhile.
 func (r BackupRun) Stale(now time.Time) bool {
 	return r.Status == "running" && r.HeartbeatAt.Before(now.Add(-BackupStaleAfter))
 }
 
-// StaleError is what a stale run is finished with.
 func (r BackupRun) StaleError() string {
 	return "Mission Control stopped during the backup (no word since " + r.HeartbeatAt.UTC().Format(time.RFC3339) + ")"
 }
 
-// WhereItIs is a location in words: an NFS export, a folder, or its
-// restic repository.
 func WhereItIs(l StorageLocation) string {
 	s := l.Settings.V
 	switch l.Kind {

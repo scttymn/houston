@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// TestInit_DefaultsRun (docs/plans/init-generic.md, row 11): in a folder with
-// only index.html, `houston init` then `houston dev`, `houston test` and
-// `houston dev --production` work with the defaults as written.
 func TestInit_DefaultsRun(t *testing.T) {
 	repo, err := filepath.Abs("../..")
 	must(t, err)
@@ -28,7 +25,6 @@ func TestInit_DefaultsRun(t *testing.T) {
 	index, err := os.ReadFile(filepath.Join("testdata", "static", "index.html"))
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, "index.html"), index, 0o644))
-	// What a real folder has beside the site: none of it may be served.
 	must(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=do-not-serve\n"), 0o644))
 	must(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
 	must(t, os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
@@ -38,15 +34,12 @@ func TestInit_DefaultsRun(t *testing.T) {
 	if out, err := exec.Command(bin, "-f", composeFile, "init").CombinedOutput(); err != nil {
 		t.Fatalf("houston init: %v\n%s", err, out)
 	}
-	// No host port (docs/plans/dev-localhost.md): houston dev serves it by
-	// name, so nothing on this machine can collide with it.
 	written, err := os.ReadFile(composeFile)
 	must(t, err)
 	if !bytes.Contains(written, []byte(`expose: ["8080"]`)) || bytes.Contains(written, []byte("ports:")) {
 		t.Fatalf("init didn't write expose, or wrote a host port:\n%s", written)
 	}
 
-	// Each variant serves index.html on 8080 inside the app container.
 	serves := func(project string, overrides ...string) {
 		t.Helper()
 		args := []string{"compose", "-p", project, "--project-directory", dir, "-f", composeFile}
@@ -96,12 +89,10 @@ func TestInit_DefaultsRun(t *testing.T) {
 	serves(name)
 	stop()
 
-	// No commands.test: houston test passes without running anything.
 	if out, err := exec.Command(bin, "-f", composeFile, "test").CombinedOutput(); err != nil {
 		t.Errorf("houston test: %v\n%s", err, out)
 	}
 
-	// --production is its own Compose project, with volumes of its own.
 	stop = dev(name+"-production", "--production")
 	production := filepath.Join(dir, ".houston", "compose.production.yml")
 	serves(name+"-production", production)

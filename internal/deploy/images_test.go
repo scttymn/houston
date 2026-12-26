@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// Third-party images are pinned by digest, so a moved tag can't change what
-// runs (docs/plans/security-fixes.md, M3). The installer pulls Kamal's image
-// before any deploy; it must be the one deploy runs.
 var pinnedByDigest = regexp.MustCompile(`^[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 
 func TestThirdPartyImagesArePinnedByDigest(t *testing.T) {

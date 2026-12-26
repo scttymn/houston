@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/scttymn/gantry/db" // the sqlite driver
+	_ "github.com/scttymn/gantry/db"
 )
 
 func makeDB(t *testing.T, path, value string) {
@@ -41,10 +41,6 @@ func value(t *testing.T, path string) string {
 	return v
 }
 
-// The SQLite databases in the app's volumes are found (a regular file of
-// at least 512 bytes with SQLite's header, links not followed) and each is
-// copied consistently; the exclude file keeps their live files out of the
-// file copy.
 func TestCopySQLite(t *testing.T) {
 	data, out := t.TempDir(), t.TempDir()
 	makeDB(t, filepath.Join(data, "app", "production.sqlite3"), "app's")
@@ -86,8 +82,6 @@ func TestCopySQLite(t *testing.T) {
 	}
 }
 
-// A database that can't be copied is an error; its name with a line break
-// is copied, its live file kept in the file copy (a warning).
 func TestCopySQLiteTroubles(t *testing.T) {
 	data, out := t.TempDir(), t.TempDir()
 	makeDB(t, filepath.Join(data, "app", "line\nbreak.db"), "x")

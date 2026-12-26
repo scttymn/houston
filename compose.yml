@@ -1,10 +1,8 @@
-# Houston's own dev tooling (not a Houston project). Use via bin/go, bin/test.
 name: houston-dev
 
 services:
   cli:
     build: { context: ., target: dev }
-    # Same absolute path as the host, so paths Houston hands to the host Docker daemon resolve.
     working_dir: ${PWD}
     volumes:
       - ${PWD}:${PWD}

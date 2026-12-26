@@ -1,11 +1,4 @@
--- The projects Houston deploys, as last synced from their compose.yml, and
--- what hangs off each: the container names it owns, its secrets' values,
--- its deploys, and the runners that claim them. Lists and maps the sync
--- sends are JSON (db.JSON); secrets are crypt.String (sqlc.yaml).
--- +goose Up
--- Where backups and volumes live: a folder, an NFS export, S3 or B2.
--- Credentials and the restic password are crypt.String (credentials JSON
--- inside).
+-- migrate:up
 CREATE TABLE storage_locations (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
@@ -28,7 +21,6 @@ CREATE TABLE projects (
   app_service TEXT NOT NULL,
   services TEXT NOT NULL DEFAULT '[]',
   domains TEXT NOT NULL DEFAULT '[]',
-  -- domain -> {state, reason}, as the last sync or GO pointed them
   domain_states TEXT NOT NULL DEFAULT '{}',
   variables TEXT NOT NULL DEFAULT '[]',
   volumes TEXT NOT NULL DEFAULT '[]',
@@ -37,7 +29,6 @@ CREATE TABLE projects (
   deploy_rule TEXT NOT NULL DEFAULT '{}',
   health TEXT NOT NULL,
   port INTEGER NOT NULL,
-  -- The data generation serving: a restore builds the next beside it.
   data_generation INTEGER NOT NULL DEFAULT 1,
   keep_auto INTEGER NOT NULL DEFAULT 14,
   keep_deploy INTEGER NOT NULL DEFAULT 10,
@@ -56,15 +47,12 @@ CREATE TABLE projects (
   maintenance_since DATETIME,
   maintenance_by TEXT NOT NULL DEFAULT '',
   maintenance_message TEXT NOT NULL DEFAULT '' CHECK (length(maintenance_message) <= 500),
-  -- The project's own maintenance page; '' is Houston's.
   maintenance_page TEXT NOT NULL DEFAULT '',
   synced_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Each container-name prefix a project owns: the unique name keeps two
--- projects from sharing one.
 CREATE TABLE project_hosts (
   id INTEGER PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -84,9 +72,6 @@ CREATE TABLE secrets (
   UNIQUE (project_id, key)
 );
 
--- One run of houston deploy (or a runner's, a restore, a copy's first
--- deploy), numbered per project. The partial unique indexes are the locks:
--- one in flight and one queued a project.
 CREATE TABLE deploys (
   id INTEGER PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -100,7 +85,6 @@ CREATE TABLE deploys (
   step TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
   log TEXT NOT NULL DEFAULT '',
-  -- The runner that claimed it; '' for a houston deploy by hand.
   runner TEXT NOT NULL DEFAULT '',
   proposed_name TEXT NOT NULL DEFAULT '',
   token_digest TEXT NOT NULL DEFAULT '',
@@ -109,7 +93,6 @@ CREATE TABLE deploys (
   switched_at DATETIME,
   source_location_id INTEGER REFERENCES storage_locations (id),
   source_snapshot_id TEXT NOT NULL DEFAULT '',
-  -- A restore's check sync, applied at its switch; NULL without one.
   sync_payload TEXT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -118,7 +101,6 @@ CREATE TABLE deploys (
 CREATE UNIQUE INDEX deploys_one_in_flight ON deploys (project_id) WHERE status = 'in_flight';
 CREATE UNIQUE INDEX deploys_one_queued ON deploys (project_id) WHERE status = 'queued';
 
--- Where each of a project's named volumes lives: NULL is local disk.
 CREATE TABLE project_volumes (
   id INTEGER PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES projects (id),
@@ -138,7 +120,7 @@ CREATE TABLE runners (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- +goose Down
+-- migrate:down
 DROP TABLE runners;
 DROP TABLE project_volumes;
 DROP TABLE deploys;

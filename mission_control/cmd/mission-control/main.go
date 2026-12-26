@@ -1,6 +1,3 @@
-// mission-control: it serves by default, and its other commands are `mission-control db
-// ...`, `mission-control jobs` and `mission-control task NAME` (in development, `gantry db
-// migrate` runs them in the app's container).
 package main
 
 import (
@@ -62,7 +59,6 @@ const usage = `usage:
   mission-control task NAME [ARGS...]    run one
 `
 
-// command runs the command args name, and is its exit code.
 func command(ctx context.Context, cfg config.Config, logger *slog.Logger, args []string, in io.Reader, out, errOut io.Writer) int {
 	name := "serve"
 	if len(args) > 0 {
@@ -75,9 +71,6 @@ func command(ctx context.Context, cfg config.Config, logger *slog.Logger, args [
 	case "jobs":
 		err = runJobs(ctx, cfg, logger)
 	case "assets":
-		// The Dockerfile runs it before go build,
-		// which embeds what it makes (the scripts minified, the pictures'
-		// copies).
 		dir := filepath.Join("assets", "built")
 		if len(args) > 0 {
 			dir = args[0]
@@ -93,9 +86,6 @@ func command(ctx context.Context, cfg config.Config, logger *slog.Logger, args [
 	case "db":
 		return dbCommand(ctx, cfg, args, in, out, errOut)
 	case "backup-sqlite":
-		// In a backup's helper container (this image, as its tools): the
-		// app's SQLite databases copied into the staging volume. Its last
-		// line is the report; it fails when a database couldn't be copied.
 		if len(args) != 2 {
 			fmt.Fprint(errOut, usage)
 			return 2
@@ -124,8 +114,6 @@ func command(ctx context.Context, cfg config.Config, logger *slog.Logger, args [
 	return 0
 }
 
-// build opens the database, brings it up to date, and is the app on it,
-// its jobs defined. close closes the database.
 func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (a *app.App, close func(), err error) {
 	if err := useKeys(cfg); err != nil {
 		return nil, nil, err
@@ -154,14 +142,12 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (a *app.
 		return nil, nil, err
 	}
 	signer := sign.Signer{Key: key}
-	// The identity: from SECRET_KEY_BASE (app.Identity); else (in
-	// development) from the signing key.
 	identity := cfg.SecretKeyBase
 	if identity == "" {
 		identity = string(key)
 	}
 	version := app.HoustonVersion(os.Getenv("HOUSTON_VERSION"), os.Getenv("HOUSTON_SOURCE_SHA"))
-	hostname, _ := os.Hostname() // the container's name on Docker
+	hostname, _ := os.Hostname()
 	runners, _ := strconv.Atoi(cfg.Runners)
 	own := owncontainer.Own{Docker: dockercmd.Docker, Hostname: hostname}
 	a = &app.App{DB: database, Log: logger, Signer: signer, Jobs: queue, Live: live.New(signer, live.Options{Log: logger}),
@@ -180,10 +166,6 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (a *app.
 	return a, func() { database.Close() }, nil
 }
 
-// serve builds the app, then serves until ctx ends, running its jobs
-// alongside when cfg says to. Anything that fails before listening is
-// returned, so the process exits non-zero and its health check never
-// passes. listening, when set, gets the address.
 func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listening chan<- string) error {
 	a, closeDB, err := build(ctx, cfg, logger)
 	if err != nil {
@@ -191,7 +173,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listenin
 	}
 	defer closeDB()
 	server := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	server.RegisterOnShutdown(a.Live.Close) // live streams end, so shutting down doesn't wait on them
+	server.RegisterOnShutdown(a.Live.Close)
 
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -201,8 +183,6 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listenin
 	if listening != nil {
 		listening <- ln.Addr().String()
 	}
-	// The jobs stop with the server: running ones get their grace, then go
-	// back to the queue.
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	jobsDone := make(chan error, 1)
 	if cfg.JobsInServer {
@@ -226,8 +206,6 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listenin
 	return nil
 }
 
-// runJobs builds the app and runs its jobs until ctx ends: a process of
-// jobs alone, beside servers started with JOBS_IN_SERVER=false.
 func runJobs(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	a, closeDB, err := build(ctx, cfg, logger)
 	if err != nil {
@@ -238,7 +216,6 @@ func runJobs(ctx context.Context, cfg config.Config, logger *slog.Logger) error 
 	return a.Jobs.Run(ctx)
 }
 
-// task runs one of app.Tasks, on the migrated database.
 func task(ctx context.Context, cfg config.Config, logger *slog.Logger, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("which task? `mission-control tasks` lists them")
@@ -247,7 +224,6 @@ func task(ctx context.Context, cfg config.Config, logger *slog.Logger, args []st
 		if t.Name != args[0] {
 			continue
 		}
-		// Tasks read what the server does, its encrypted columns too.
 		if err := useKeys(cfg); err != nil {
 			return err
 		}
@@ -264,7 +240,6 @@ func task(ctx context.Context, cfg config.Config, logger *slog.Logger, args []st
 	return fmt.Errorf("no task %q: `mission-control tasks` lists them", args[0])
 }
 
-// useKeys sets gantry's crypt keys, which secrets are kept with.
 func useKeys(cfg config.Config) error {
 	keys, err := crypt.ParseKeys(cfg.EncryptionKeys)
 	if err == nil && len(keys) == 0 {

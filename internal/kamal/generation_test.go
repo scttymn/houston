@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// Data generations: a restore builds generation g+1 beside the live one.
-// Generation 1 is today's names; generation g ≥ 2 has its own volumes and
-// accessories (docs/plans/restore.md, Batch 3).
 func TestNames(t *testing.T) {
 	one, two := Names{Project: "equip", Generation: 1}, Names{Project: "equip", Generation: 2}
 	zero := Names{Project: "equip"}
@@ -45,9 +42,6 @@ func TestConfigGeneration2(t *testing.T) {
 	}
 }
 
-// What a restore removes: a generation's accessory containers, and the
-// volumes that begin with its prefix, which no other project's or
-// generation's do.
 func TestAccessoriesAndVolumePrefix(t *testing.T) {
 	p := load(t, "testdata/phoenix.compose.yml")
 	if got := Accessories(p, 1); !reflect.DeepEqual(got, []string{"phoenixapp-cache", "phoenixapp-db"}) {

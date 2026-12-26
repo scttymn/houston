@@ -9,8 +9,6 @@ import (
 	"github.com/scttymn/houston/internal/project"
 )
 
-// runConsole implements `houston console`: the dev console command inside the
-// app container `houston dev` is running.
 func runConsole(file string, stderr io.Writer, d docker.Runner) int {
 	p, ok := loadProject(file, stderr)
 	if !ok {
@@ -39,8 +37,6 @@ func runConsole(file string, stderr io.Writer, d docker.Runner) int {
 	return runDocker(d, stderr, append(args, id, "sh", "-c", console.Dev)...)
 }
 
-// runLogs implements `houston logs [-f]` for the dev app container, running
-// or stopped.
 func runLogs(file string, follow bool, stderr io.Writer, d docker.Runner) int {
 	p, ok := loadProject(file, stderr)
 	if !ok {
@@ -64,15 +60,10 @@ func runLogs(file string, follow bool, stderr io.Writer, d docker.Runner) int {
 	return runDocker(d, stderr, append(args, id)...)
 }
 
-// appContainer finds the newest container of the app service in the project
-// `houston dev` runs, by compose's labels ("" when there is none). Stopped
-// containers count only when all is set. One-off `run` containers and
-// `houston test` projects never match.
 func appContainer(d docker.Runner, p *project.Project, all bool, stderr io.Writer) (string, bool) {
 	return serviceContainer(d, p.Name, p.AppService, all, stderr)
 }
 
-// serviceContainer is appContainer for any Compose project and service.
 func serviceContainer(d docker.Runner, project, service string, all bool, stderr io.Writer) (string, bool) {
 	args := []string{"ps"}
 	if all {
@@ -87,14 +78,13 @@ func serviceContainer(d docker.Runner, project, service string, all bool, stderr
 		fmt.Fprintf(stderr, "houston: docker ps failed: %v\n", err)
 		return "", false
 	}
-	ids := strings.Fields(string(out)) // docker lists newest first
+	ids := strings.Fields(string(out))
 	if len(ids) == 0 {
 		return "", true
 	}
 	return ids[0], true
 }
 
-// runDocker runs docker attached and returns its exit code.
 func runDocker(d docker.Runner, stderr io.Writer, args ...string) int {
 	code, err := d.Run("", nil, args...)
 	if err != nil {

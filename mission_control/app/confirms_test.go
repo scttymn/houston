@@ -14,8 +14,6 @@ import (
 
 const snapshotSha = "5ade5ade5ade5ade5ade5ade5ade5ade5ade5ade"
 
-// withSnapshots is shop with snapshots in nas: a scheduled one, a
-// pre-deploy one, and a deleted project's final one.
 func withSnapshots(t *testing.T) (*app.App, *browser, *dockercmdtest.Fake) {
 	t.Helper()
 	a, b := shop(t)
@@ -26,10 +24,8 @@ func withSnapshots(t *testing.T) (*app.App, *browser, *dockercmdtest.Fake) {
 	return a, b, fake
 }
 
-// The Snapshots panel's list: each tab, and the backup plan.
 func TestSnapshotsFrame(t *testing.T) {
 	a, b, _ := withSnapshots(t)
-	// Visited on its own, it's a page; the project page's frame gets the list alone.
 	contains(t, b.do("GET", "/projects/shop/snapshots", nil).Body.String(), "<title>Mission Control</title>", "Sign out", `<turbo-frame id="snapshots-list">`)
 	b.frame = "snapshots-list"
 	page := b.do("GET", "/projects/shop/snapshots", nil).Body.String()
@@ -52,24 +48,21 @@ func TestSnapshotsFrame(t *testing.T) {
 		`<option value="b2">b2</option>`, `<span><span class="mono">data</span> → /rails/storage</span>`, `<span><span class="mono">app.db</span> · .backup</span>`,
 		`<span class="mono">db</span> · start empty after a restore`)
 
-	contains(t, b.do("GET", "/projects/shop/snapshots?kind=bogus", nil).Body.String(), `data-snapshot="aaaa1111"`) // the scheduled tab
+	contains(t, b.do("GET", "/projects/shop/snapshots?kind=bogus", nil).Body.String(), `data-snapshot="aaaa1111"`)
 	must(t, a, `UPDATE projects SET backup_location_id = 2`)
 	contains(t, b.do("GET", "/projects/shop/snapshots?kind=settings", nil).Body.String(), `<option value="">nas (default)</option>`, `<option value="b2" selected>b2</option>`)
 
-	// restic failing: said in the list; Settings shows anyway.
 	a2, b2 := shop(t)
 	a2.DockerCLI.(*dockercmdtest.Fake).On(dockercmdtest.Fail(1, "Fatal: unable to open repository"), "run")
 	contains(t, b2.do("GET", "/projects/shop/snapshots", nil).Body.String(), `<span class="field__error">Can&#39;t read snapshots: `)
 	contains(t, b2.do("GET", "/projects/shop/snapshots?kind=settings", nil).Body.String(), `<dt class="mono">KEEP</dt><dd>14 scheduled · 10 pre-deploy</dd>`)
 
-	// No default storage: setup's storage step first.
 	must(t, a2, `UPDATE storage_locations SET is_default = FALSE`)
 	if w := b2.do("GET", "/projects/shop/snapshots", nil); location(w) != "/setup/storage" {
 		t.Errorf("no default storage = %d %q", w.Code, location(w))
 	}
 }
 
-// Restore: the page for a snapshot, then asked once the name's typed.
 func TestRestorePage(t *testing.T) {
 	a, b, _ := withSnapshots(t)
 	page := b.do("GET", "/projects/shop/restores/new?snapshot=aaaa1111&location=nas", nil).Body.String()
@@ -97,8 +90,6 @@ func TestRestorePage(t *testing.T) {
 	contains(t, b.do("GET", "/projects/shop/deploys/13", nil).Body.String(), `<h1 class="disp">Restore #13</h1>`)
 }
 
-// Copy: nothing to copy without a held deploy; otherwise the plan, asked
-// once the name's typed.
 func TestCopyPage(t *testing.T) {
 	a, b := shop(t)
 	page := b.do("GET", "/projects/shop/copy/new", nil).Body.String()
@@ -117,8 +108,6 @@ func TestCopyPage(t *testing.T) {
 	}
 }
 
-// Delete: what goes and what's kept, asked once the name's typed; then the
-// deletion's page, in each state.
 func TestDeletePage(t *testing.T) {
 	a, b := shop(t)
 	page := b.do("GET", "/projects/shop/deletion/new", nil).Body.String()
@@ -165,13 +154,11 @@ func TestDeletePage(t *testing.T) {
 		t.Errorf("no deletion = %d", w.Code)
 	}
 
-	// Nothing to keep: a project without data.
 	must(t, a, `INSERT INTO projects (id, name, app_service, services, health, port) VALUES (7, 'blog', 'web', '["web"]', '/', 80)`)
 	must(t, a, `INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (7, 1, 'go', ?, 'main', CURRENT_TIMESTAMP)`, sha)
 	contains(t, b.do("GET", "/projects/blog/deletion/new", nil).Body.String(), "blog has no data to snapshot, and its backups stay (nas).", `<dd>none</dd>`)
 }
 
-// Cancel, from a copy's deploy page: its deploy ends, its new project goes.
 func TestCancelCopyPage(t *testing.T) {
 	a, b := shop(t)
 	must(t, a, `INSERT INTO projects (id, name, app_service, services, health, port) VALUES (2, 'store', 'web', '["web"]', '/', 80)`)

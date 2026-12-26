@@ -21,9 +21,6 @@ var refs = map[string]string{
 	"refs/tags/v1.9": sha("c"), "refs/tags/v1.10": sha("d"), "refs/tags/v1.10^{}": sha("e"), "refs/tags/release/2": sha("f"),
 }
 
-// The refs a rule deploys: a branch's head (main by default), or the tags
-// its pattern matches (v* by default; * matches a slash, as File.fnmatch),
-// an annotated tag by the commit it points at.
 func TestMatching(t *testing.T) {
 	for rule, want := range map[string]string{
 		`{}`:                              "refs/heads/main=" + sha("a"),
@@ -72,17 +69,13 @@ func reader(found map[string]string, problem string) models.RefReader {
 	return func(context.Context, models.Project) (map[string]string, string) { return found, problem }
 }
 
-// A check queues a deploy of each wanted ref that moved since the last
-// one, and remembers what it saw; a later push switches the queued deploy.
 func TestCheckForChanges(t *testing.T) {
 	ctx, now := context.Background(), time.Now()
 	d, p := shopWith(t, `{"on":"tag"}`)
 	queued, err := models.CheckForChanges(ctx, d, reader(refs, ""), p, now)
 	if err != nil || len(queued) != 2 || queued[0].ID != queued[1].ID {
-		t.Fatalf("= %+v, %v", queued, err) // a deploy a moved ref, the same one: the second switched it
+		t.Fatalf("= %+v, %v", queued, err)
 	}
-	// Both tags moved, and one deploy is queued: the later ref (by name)
-	// switched it, and its log says so.
 	q, _ := models.New(d.Read).QueuedDeploy(ctx, 1)
 	if q.Ref != "refs/tags/v1.9" || q.Sha != sha("c") || q.Number != 1 || q.Log != "A newer push switched to ccccccc (refs/tags/v1.9).\n" {
 		t.Errorf("queued %+v", q)
@@ -97,7 +90,6 @@ func TestCheckForChanges(t *testing.T) {
 		t.Errorf("nothing moved, queued %d", len(again))
 	}
 
-	// A restore underway: nothing queues, and what was seen stays.
 	moved := map[string]string{"refs/tags/v2": sha("9")}
 	if _, err := d.Write.Exec(`INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at) VALUES (1, 9, 'restore', 'in_flight', ?, 'r', ?)`, sha("1"), now); err != nil {
 		t.Fatal(err)
@@ -110,7 +102,6 @@ func TestCheckForChanges(t *testing.T) {
 		t.Errorf("seen %s", seen)
 	}
 
-	// git's no is the project's last check error.
 	d2, p2 := shopWith(t, `{}`)
 	models.CheckForChanges(ctx, d2, reader(nil, "fatal: repository not found"), p2, now)
 	var problem string
@@ -120,8 +111,6 @@ func TestCheckForChanges(t *testing.T) {
 	}
 }
 
-// One deploy queued a project: a newer push switches it and says so; a
-// rebuild asked for makes it one, and a push never undoes that.
 func TestQueueDeploy(t *testing.T) {
 	ctx, now := context.Background(), time.Now()
 	d, p := shopWith(t, `{}`)
@@ -149,8 +138,6 @@ func TestQueueDeploy(t *testing.T) {
 	}
 }
 
-// Deploy now: the branch's head, or the highest tag by its numbers, moved
-// or not; refused while a restore is underway or when nothing matches.
 func TestQueueHead(t *testing.T) {
 	ctx, now := context.Background(), time.Now()
 	d, p := shopWith(t, `{"on":"tag"}`)
@@ -168,10 +155,6 @@ func TestQueueHead(t *testing.T) {
 	}
 }
 
-// A restore or copy asked for while the poll fetches refs must keep its
-// snapshot's commit: the later write must not treat that row as a queued
-// deploy and rewrite it (TLA+ C7). What was seen stays, so the check after
-// it can still queue the push.
 func TestCheckForChangesLeavesRestoreQueuedDuringFetch(t *testing.T) {
 	for _, kind := range []string{"restore", "copy"} {
 		t.Run(kind, func(t *testing.T) {
@@ -205,8 +188,6 @@ func TestCheckForChangesLeavesRestoreQueuedDuringFetch(t *testing.T) {
 	}
 }
 
-// The same window on deploy now: a restore or copy asked for during the
-// ref fetch is refused, and keeps its snapshot's commit.
 func TestQueueHeadLeavesRestoreQueuedDuringFetch(t *testing.T) {
 	for _, kind := range []string{"restore", "copy"} {
 		t.Run(kind, func(t *testing.T) {

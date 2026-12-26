@@ -11,7 +11,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
 
-// A repository's manifests: each tag's digest once, deleted.
 func TestDeleteRepository(t *testing.T) {
 	var deleted []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +43,6 @@ func TestDeleteRepository(t *testing.T) {
 	}
 }
 
-// Its container, whether deletes are on, and its garbage collection.
 func TestRegistryContainer(t *testing.T) {
 	docker := &dockercmdtest.Fake{}
 	docker.On(dockercmdtest.OK("abc123\n"), "ps")

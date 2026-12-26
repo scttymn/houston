@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Build step 4, Batch 5: queued deploys run by houston-runner-N on a fresh
-# Houston server (OrbStack machine). A Forgejo container is the git host;
-# Cloudflare is marked connected in wildcard mode (houston.test). Linking,
-# secrets and checks are driven with rails runner (the pages are covered by
-# link-repo.sh); webhooks are signed POSTs to hooks.houston.test.
-#
-#   install/test/runner-e2e.sh          # KEEP=1 keeps the machine
-# shellcheck disable=SC2016,SC2015 # single-quoted code runs in the machine; ok/bad return 0
 set -uo pipefail
 
 name="houston-runner-e2e"
@@ -49,9 +41,9 @@ key=$(rails 'puts RepoLink.start!("git@forgejo:houston/spike.git").deploy_key_pu
 fj /repos/houston/spike/keys -X POST -d "{\"title\":\"houston\",\"key\":\"$key\",\"read_only\":true}" >/dev/null
 secret=$(rails '
   link = RepoLink.last
-  raise "no access: #{GitRemote.check(link).message}" unless GitRemote.check(link).ok
+  raise "no access: " + GitRemote.check(link).message.to_s unless GitRemote.check(link).ok
   read = GitRemote.read(link)
-  raise "read: #{read.problems}" unless read.ok
+  raise "read: " + read.problems.to_s unless read.ok
   link.update!(preview: read.inspection, preview_sha: read.sha)
   project = ProjectLinking.new(link).save!
   project.secrets.create!(key: "HOSTILE", value: "hello from a runner")
@@ -59,7 +51,7 @@ secret=$(rails '
   puts project.webhook_secret' 2>&1 | tail -1)
 [ ${#secret} -ge 43 ] && ok "linked; secrets set" || bad "linking: $secret"
 
-wait_for_deploy() { # number, then prints "status|runner|error"
+wait_for_deploy() {
   local got=""
   for _ in $(seq 1 90); do
     got=$(rails "d = Project.find_by!(name: 'spike').deploys.find_by(number: $1); puts d ? [d.status, d.runner, d.error].join('|') : 'none'" 2>/dev/null | tail -1)
@@ -72,7 +64,7 @@ wait_for_deploy() { # number, then prints "status|runner|error"
 echo "== Check for changes → a runner deploys it"
 rails 'ChangeCheck.new(Project.find_by!(name: "spike")).run' >/dev/null
 result=$(wait_for_deploy 1)
-case "$result" in go\|houston-runner-*) ok "deploy #1 GO, run by ${result#go|}" ;; *) bad "deploy #1: $result"; rails 'puts Project.find_by!(name: "spike").deploys.find_by!(number: 1).log' 2>/dev/null | tail -25 | sed 's/^/      /' ;; esac
+case "$result" in go\|houston-runner-*) ok "deploy 1 GO, run by ${result#go|}" ;; *) bad "deploy 1: $result"; rails 'puts Project.find_by!(name: "spike").deploys.find_by!(number: 1).log' 2>/dev/null | tail -25 | sed 's/^/      /' ;; esac
 rails 'puts Project.find_by!(name: "spike").deploys.find_by!(number: 1).log' 2>/dev/null | grep -qE 'spike-test-[0-9a-f]{8}' && ok "step 00 ran the tests (houston test's project in the log)" || bad "no test run in the log"
 [ "$(through_proxy /env/KAMAL_VERSION)" = "$first" ] && ok "kamal-proxy serves $first" || bad "serving: $(through_proxy /env/KAMAL_VERSION)"
 [ "$(through_proxy /env/HOSTILE)" = "hello from a runner" ] && ok "secrets reached the app" || bad "HOSTILE"
@@ -84,14 +76,14 @@ echo "== a push and a webhook → a runner deploys the new commit"
 second=$(push 'echo two > version.txt' 'two')
 [ "$(ring)" = 202 ] && ok "the signed webhook is accepted" || bad "webhook"
 result=$(wait_for_deploy 2)
-[ "${result%%|*}" = go ] && ok "deploy #2 GO" || bad "deploy #2: $result"
+[ "${result%%|*}" = go ] && ok "deploy 2 GO" || bad "deploy 2: $result"
 [ "$(through_proxy /env/KAMAL_VERSION)" = "$second" ] && ok "kamal-proxy serves $second" || bad "serving: $(through_proxy /env/KAMAL_VERSION)"
 
 echo "== tests that fail stop the deploy"
 push "sed -i 's|test -x /entry.sh|exit 3|' compose.yml" 'failing tests' >/dev/null
 ring >/dev/null
 result=$(wait_for_deploy 3)
-case "$result" in no_go*"tests failed (exit 3)"*) ok "deploy #3 NO-GO: tests failed (exit 3)" ;; *) bad "deploy #3: $result" ;; esac
+case "$result" in no_go*"tests failed (exit 3)"*) ok "deploy 3 NO-GO: tests failed (exit 3)" ;; *) bad "deploy 3: $result" ;; esac
 [ "$(through_proxy /env/KAMAL_VERSION)" = "$second" ] && ok "$second still serving" || bad "serving: $(through_proxy /env/KAMAL_VERSION)"
 
 echo

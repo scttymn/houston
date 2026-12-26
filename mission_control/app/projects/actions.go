@@ -18,8 +18,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/maintenance"
 )
 
-// Check is POST /projects/{name}/check: a check for changes now (the
-// webhook does the same through a job).
 func (c Controller) Check(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -46,8 +44,6 @@ func (c Controller) Check(w http.ResponseWriter, r *http.Request) error {
 	return c.back(w, r, p, "notice", notice, "")
 }
 
-// RotateWebhook is POST /projects/{name}/rotate_webhook: a new webhook
-// secret, shown until its first verified delivery.
 func (c Controller) RotateWebhook(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -60,8 +56,6 @@ func (c Controller) RotateWebhook(w http.ResponseWriter, r *http.Request) error 
 	return c.back(w, r, p, "notice", "New webhook secret. Paste it into the repo's webhook settings.", "")
 }
 
-// Deploy is POST /projects/{name}/deploys: the head of what the deploy rule
-// matches (fresh=1: rebuilt without Docker's layer cache), then its page.
 func (c Controller) Deploy(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -83,7 +77,6 @@ func (c Controller) Deploy(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// BackUp is POST /projects/{name}/backups: a snapshot now.
 func (c Controller) BackUp(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -105,7 +98,6 @@ func (c Controller) BackUp(w http.ResponseWriter, r *http.Request) error {
 	return c.back(w, r, p, "notice", "Backing up "+p.Name+".", "")
 }
 
-// location is the storage location a form names ("": none), or a 404.
 func (c Controller) location(r *http.Request) (*models.StorageLocation, error) {
 	name := r.PostFormValue("location")
 	if name == "" {
@@ -118,8 +110,6 @@ func (c Controller) location(r *http.Request) (*models.StorageLocation, error) {
 	return &l, err
 }
 
-// ChooseVolume is PATCH /projects/{name}/volumes/{volume}: where a volume
-// will live, until Houston makes it.
 func (c Controller) ChooseVolume(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -151,8 +141,6 @@ func (c Controller) ChooseVolume(w http.ResponseWriter, r *http.Request) error {
 	return c.back(w, r, p, "notice", name+" will be made on "+where+" at the next deploy.", "")
 }
 
-// BackupTarget is PATCH /projects/{name}/backup_target: where the
-// project's backups go ("": the default).
 func (c Controller) BackupTarget(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -180,8 +168,6 @@ func (c Controller) BackupTarget(w http.ResponseWriter, r *http.Request) error {
 	return c.back(w, r, p, "notice", words+".", "?snapshots=settings#snapshots")
 }
 
-// MoveRepo is PATCH /projects/{name}/repo: the repo moved or renamed on
-// its git host (checked first).
 func (c Controller) MoveRepo(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -200,8 +186,6 @@ func (c Controller) MoveRepo(w http.ResponseWriter, r *http.Request) error {
 	return c.back(w, r, p, "notice", p.Name+"'s repo is now "+strings.TrimSpace(url)+".", "#webhook")
 }
 
-// ToggleMaintenance is PATCH /projects/{name}/maintenance {on, message}: the
-// maintenance page on or off.
 func (c Controller) ToggleMaintenance(w http.ResponseWriter, r *http.Request) error {
 	p, err := c.project(r)
 	if err != nil {
@@ -232,8 +216,6 @@ func (c Controller) ToggleMaintenance(w http.ResponseWriter, r *http.Request) er
 	return c.back(w, r, p, "notice", p.Name+" is back: its hostnames go to the app again.", "")
 }
 
-// secretKey is the project and the secret the request names: only a
-// variable compose.yml references.
 func (c Controller) secretKey(r *http.Request) (models.Project, string, error) {
 	p, err := c.project(r)
 	if err != nil {
@@ -246,8 +228,6 @@ func (c Controller) secretKey(r *http.Request) (models.Project, string, error) {
 	return p, key, nil
 }
 
-// SetSecret is PUT /projects/{name}/secrets/{key} {value}: write-only; a
-// value refused is the page again, with why.
 func (c Controller) SetSecret(w http.ResponseWriter, r *http.Request) error {
 	p, key, err := c.secretKey(r)
 	if err != nil {
@@ -267,8 +247,6 @@ func (c Controller) SetSecret(w http.ResponseWriter, r *http.Request) error {
 	return c.back(w, r, p, "notice", key+" saved.", "")
 }
 
-// GenerateSecret is POST /projects/{name}/secrets/{key}/generate: a value
-// nobody needs to know.
 func (c Controller) GenerateSecret(w http.ResponseWriter, r *http.Request) error {
 	p, key, err := c.secretKey(r)
 	if err != nil {
@@ -280,7 +258,6 @@ func (c Controller) GenerateSecret(w http.ResponseWriter, r *http.Request) error
 	return c.back(w, r, p, "notice", key+" generated and saved.", "")
 }
 
-// RemoveSecret is DELETE /projects/{name}/secrets/{key}.
 func (c Controller) RemoveSecret(w http.ResponseWriter, r *http.Request) error {
 	p, key, err := c.secretKey(r)
 	if err != nil {

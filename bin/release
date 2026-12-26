@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build houston for darwin/linux × arm64/amd64 into dist/, stamped with the
-# git version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"

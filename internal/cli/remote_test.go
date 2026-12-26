@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// remoteServer answers /api/v1 like Mission Control, one handler per path.
 func remoteServer(t *testing.T, routes map[string]func(w http.ResponseWriter, r *http.Request)) {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +43,7 @@ func TestStatus(t *testing.T) {
 		"/api/v1/projects":        respond(`{"projects":[` + garageJSON + `,{"name":"fresh","status":"standby","host":"fresh.svnmns.com","domains":{}}]}`),
 		"/api/v1/projects/garage": respond(garageJSON),
 	})
-	t.Chdir(t.TempDir()) // no compose.yml here
+	t.Chdir(t.TempDir())
 
 	code, out, errOut := run(&fakeDocker{}, "status")
 	if code != 0 || !strings.Contains(out, "garage") || !strings.Contains(out, "fresh") || !strings.Contains(out, "STANDBY") {
@@ -66,8 +65,6 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-// The server's version (docs/plans/releases.md, row 3): first, before the
-// projects, from /api/v1/me.
 func TestStatusPrintsServerVersion(t *testing.T) {
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
 		"/api/v1/me":       respond(`{"token":"laptop","server":"svnmns.com","version":"v0.1.0"}`),
@@ -81,7 +78,6 @@ func TestStatusPrintsServerVersion(t *testing.T) {
 		t.Errorf("status: exit %d\n%s%s", code, out, errOut)
 	}
 
-	// A newer release (docs/plans/update-available.md): said on the same line.
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
 		"/api/v1/me":       respond(`{"token":"laptop","server":"svnmns.com","version":"v0.1.0","latest":"v0.1.1"}`),
 		"/api/v1/projects": respond(`{"projects":[]}`),
@@ -145,7 +141,6 @@ func TestProjectResolution(t *testing.T) {
 	}
 }
 
-// docs/plans/app-stats.md, row 8.
 func TestStatusPrintsStats(t *testing.T) {
 	stats := `,"stats":{"cpu_cores":0.15,"cpu_limit":3,"memory_bytes":419430400,"memory_limit":1610612736,"disk_bytes":1500000000,"sampled_at":"2026-09-26T12:00:00Z"}`
 	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){

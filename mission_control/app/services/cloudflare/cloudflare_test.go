@@ -13,7 +13,6 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/cloudflare/cloudflaretest"
 )
 
-// A record is found, made, changed and removed through the API.
 func TestRecords(t *testing.T) {
 	ctx := context.Background()
 	f := cloudflaretest.New(t)
@@ -42,8 +41,6 @@ func TestRecords(t *testing.T) {
 	}
 }
 
-// A zone's apex has mail and verification records beside its address:
-// they aren't in the way of a CNAME there, so Find passes over them.
 func TestFindPassesOverMailRecords(t *testing.T) {
 	ctx := context.Background()
 	f := cloudflaretest.New(t)
@@ -60,8 +57,6 @@ func TestFindPassesOverMailRecords(t *testing.T) {
 	}
 }
 
-// Cloudflare's no is its own words; no JSON is the HTTP status; no answer
-// says it couldn't reach it.
 func TestErrors(t *testing.T) {
 	ctx := context.Background()
 	f := cloudflaretest.New(t)

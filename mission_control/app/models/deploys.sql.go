@@ -89,7 +89,6 @@ type ClaimQueuedParams struct {
 	ID          int64
 }
 
-// Only if it's still queued: another runner may have had it since.
 func (q *Queries) ClaimQueued(ctx context.Context, arg ClaimQueuedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, claimQueued,
 		arg.Runner,
@@ -331,7 +330,6 @@ func (q *Queries) DeployInFlight(ctx context.Context, projectID int64) (Deploy, 
 }
 
 const deploySummaries = `-- name: DeploySummaries :many
-
 SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, CAST('' AS TEXT) AS log, runner, proposed_name,
   token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
 FROM deploys WHERE project_id = ? ORDER BY number DESC LIMIT ? OFFSET ?
@@ -369,8 +367,6 @@ type DeploySummariesRow struct {
 	UpdatedAt        time.Time
 }
 
-// A deploy without its log (up to 4 MiB): for lists. The columns are the
-// table's, in order, so each row converts to a Deploy.
 func (q *Queries) DeploySummaries(ctx context.Context, arg DeploySummariesParams) ([]DeploySummariesRow, error) {
 	rows, err := q.db.QueryContext(ctx, deploySummaries, arg.ProjectID, arg.Limit, arg.Offset)
 	if err != nil {
@@ -427,8 +423,6 @@ type FirstGoParams struct {
 	ID        int64
 }
 
-// Whether nothing else of the project's has served: no other GO, no other
-// switched restore.
 func (q *Queries) FirstGo(ctx context.Context, arg FirstGoParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, firstGo, arg.ProjectID, arg.ID)
 	var is_first bool
@@ -445,7 +439,6 @@ type KeepRestoreSyncParams struct {
 	ID          int64
 }
 
-// A restore's check sync, kept while it's in flight, applied at its switch.
 func (q *Queries) KeepRestoreSync(ctx context.Context, arg KeepRestoreSyncParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, keepRestoreSync, arg.SyncPayload, arg.ID)
 	if err != nil {
@@ -493,7 +486,6 @@ const logSize = `-- name: LogSize :one
 SELECT CAST(length(CAST(log AS BLOB)) AS INTEGER) AS log_size FROM deploys WHERE id = ?
 `
 
-// In bytes, without reading a log that can be megabytes.
 func (q *Queries) LogSize(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, logSize, id)
 	var log_size int64
@@ -534,8 +526,6 @@ SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, 
 ORDER BY created_at, id LIMIT 1
 `
 
-// The oldest queued deploy whose project has none in flight and isn't
-// being deleted.
 func (q *Queries) NextQueued(ctx context.Context) (Deploy, error) {
 	row := q.db.QueryRowContext(ctx, nextQueued)
 	var i Deploy
@@ -571,7 +561,6 @@ const projectHasServed = `-- name: ProjectHasServed :one
 SELECT EXISTS (SELECT 1 FROM deploys WHERE project_id = ? AND (status = 'go' OR switched_at IS NOT NULL)) AS served
 `
 
-// Whether anything it deployed or restored has served: a GO, or a switch.
 func (q *Queries) ProjectHasServed(ctx context.Context, projectID int64) (bool, error) {
 	row := q.db.QueryRowContext(ctx, projectHasServed, projectID)
 	var served bool
@@ -675,8 +664,6 @@ type RestoreHoldingParams struct {
 	Since     time.Time
 }
 
-// A restore that owns its project's config: queued, or in flight and heard
-// from since @since.
 func (q *Queries) RestoreHolding(ctx context.Context, arg RestoreHoldingParams) (Deploy, error) {
 	row := q.db.QueryRowContext(ctx, restoreHolding, arg.ProjectID, arg.Since)
 	var i Deploy
@@ -712,7 +699,6 @@ const restoreOrCopyUnderway = `-- name: RestoreOrCopyUnderway :one
 SELECT EXISTS (SELECT 1 FROM deploys WHERE project_id = ? AND kind IN ('restore', 'copy') AND status IN ('queued', 'in_flight')) AS underway
 `
 
-// A restore or a copy queued or in flight owns what's deployed next.
 func (q *Queries) RestoreOrCopyUnderway(ctx context.Context, projectID int64) (bool, error) {
 	row := q.db.QueryRowContext(ctx, restoreOrCopyUnderway, projectID)
 	var underway bool
@@ -731,8 +717,6 @@ type RestoreServingParams struct {
 	Sha        string
 }
 
-// The restore that built what kamal-proxy serves: of two of one commit, the
-// one whose compose.yml was kept, then the newer.
 func (q *Queries) RestoreServing(ctx context.Context, arg RestoreServingParams) (Deploy, error) {
 	row := q.db.QueryRowContext(ctx, restoreServing, arg.ProjectID, arg.Generation, arg.Sha)
 	var i Deploy
@@ -778,7 +762,6 @@ type ReturnToQueueParams struct {
 	ID  int64
 }
 
-// A claimed deploy that never started work, put back so another runner can take it.
 func (q *Queries) ReturnToQueue(ctx context.Context, arg ReturnToQueueParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, returnToQueue, arg.Now, arg.ID)
 	if err != nil {
@@ -819,8 +802,6 @@ type RunningDeploySummaryRow struct {
 	UpdatedAt        time.Time
 }
 
-// The latest GO, or a restore that switched without getting to GO,
-// whichever is newer.
 func (q *Queries) RunningDeploySummary(ctx context.Context, projectID int64) (RunningDeploySummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, runningDeploySummary, projectID)
 	var i RunningDeploySummaryRow

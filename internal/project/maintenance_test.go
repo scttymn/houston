@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// x-houston.maintenance: the project's own maintenance page, a file in the
-// repo next to compose.yml.
 func TestLoad_MaintenancePage(t *testing.T) {
 	page := "<!doctype html><h1>{{project}}</h1><p>{{message}}</p>\n"
 	dir := t.TempDir()
@@ -34,8 +32,6 @@ func TestLoad_MaintenancePage(t *testing.T) {
 	t.Cleanup(func() { os.Remove(outside) })
 	must(t, os.WriteFile(filepath.Join(dir, "big.html"), []byte(strings.Repeat("x", 512*1024+1)), 0o644))
 	must(t, os.WriteFile(filepath.Join(dir, "latin1.html"), []byte("caf\xe9"), 0o644))
-	// Symlinks out of the repo: on a runner, the checkout sits next to its
-	// deploy keys, and the page is served to anyone.
 	must(t, os.Symlink(outside, filepath.Join(dir, "link.html")))
 	must(t, os.Symlink(filepath.Dir(dir), filepath.Join(dir, "up")))
 	must(t, os.Symlink("public/maintenance.html", filepath.Join(dir, "inside-link.html")))
@@ -70,8 +66,6 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// <service>-g<n> is a data generation's accessory name (docs/plans/restore.md,
-// Batch 3): a compose service can't be called that.
 func TestLoad_ReservedGenerationNames(t *testing.T) {
 	path := writeCompose(t, doc{services: "  db-g2:\n    image: postgres:17\n"}.String())
 	problems := loadProblems(t, path)

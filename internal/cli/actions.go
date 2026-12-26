@@ -10,15 +10,11 @@ import (
 	"github.com/scttymn/houston/internal/server"
 )
 
-// How often houston link --wait checks access, and for how long.
 var (
 	linkEvery   = 5 * time.Second
 	linkTimeout = 10 * time.Minute
 )
 
-// runDeployServer implements houston deploy --server: queue the head of what
-// the deploy rule matches; with follow, wait for its result. fresh is houston
-// rebuild --server: the deploy built without Docker's layer cache.
 func runDeployServer(file, projectFlag string, follow, fresh bool, stdout, stderr io.Writer) int {
 	client, name, code := remote(file, projectFlag, true, stderr)
 	if code != 0 {
@@ -39,7 +35,6 @@ func runDeployServer(file, projectFlag string, follow, fresh bool, stdout, stder
 	return runDeployShow(file, name, strconv.Itoa(d.Number), true, false, stdout, stderr)
 }
 
-// runLink implements houston link: the Add project steps from the CLI.
 func runLink(repoURL string, continueID int, branch, composePath string, wait bool, stdout, stderr io.Writer) int {
 	client, _, code := remote("", "", false, stderr)
 	if code != 0 {

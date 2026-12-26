@@ -9,14 +9,8 @@ import (
 	"testing"
 )
 
-// houston exec (docs/plans/exec-and-init-name.md): a command in this
-// checkout's dev instance, running or not.
-
 const phoenixEnv = "POSTGRES_PASSWORD=x\nSECRET_KEY_BASE=y\n"
 
-// execDocker answers exec's lookups: app is the running app container's id
-// ("" when it isn't running), and others the project's other running
-// containers (a database left up).
 func execDocker(app, others string) *fakeDocker {
 	return &fakeDocker{outputFn: func(args []string) ([]byte, error, bool) {
 		switch {
@@ -31,7 +25,6 @@ func execDocker(app, others string) *fakeDocker {
 	}}
 }
 
-// appLookup is the running app query for project.
 func appLookup(project string) []string {
 	return []string{"ps", "-q",
 		"--filter", "label=com.docker.compose.project=" + project,
@@ -39,7 +32,6 @@ func appLookup(project string) []string {
 		"--filter", "label=com.docker.compose.oneoff=False"}
 }
 
-// oneOff is the compose run exec makes when the app isn't running.
 func oneOff(dir, path, project string, tty bool, command ...string) []string {
 	args := []string{"compose", "-p", project, "--project-directory", dir, "-f", path, "-f", filepath.Join(dir, ".houston", "compose.exec.yml"), "run", "--rm"}
 	if !tty {
@@ -48,7 +40,6 @@ func oneOff(dir, path, project string, tty bool, command ...string) []string {
 	return append(append(args, "app"), command...)
 }
 
-// stopped reports whether exec stopped the project's services afterwards.
 func stopped(d *fakeDocker) bool {
 	for _, o := range d.outputs {
 		if o[0] == "compose" && o[len(o)-1] == "stop" {
@@ -58,7 +49,6 @@ func stopped(d *fakeDocker) bool {
 	return false
 }
 
-// Row 1.
 func TestExec_RunsInRunningApp(t *testing.T) {
 	terminal(t, true)
 	_, path := newProject(t, phoenix, nil)
@@ -92,7 +82,6 @@ func TestExec_PipedInputSkipsTTY(t *testing.T) {
 	}
 }
 
-// Row 2.
 func TestExec_PassesFlagsThrough(t *testing.T) {
 	terminal(t, false)
 	_, path := newProject(t, phoenix, nil)
@@ -106,7 +95,6 @@ func TestExec_PassesFlagsThrough(t *testing.T) {
 	}
 }
 
-// Row 3.
 func TestExec_BranchInstance(t *testing.T) {
 	terminal(t, false)
 	_, path := onBranch(t, "feature1")
@@ -122,7 +110,6 @@ func TestExec_BranchInstance(t *testing.T) {
 	}
 }
 
-// Row 4.
 func TestExec_OneOffWhenNotRunning(t *testing.T) {
 	for _, tty := range []bool{true, false} {
 		terminal(t, tty)
@@ -153,7 +140,6 @@ func TestExec_OneOffWhenNotRunning(t *testing.T) {
 	}
 }
 
-// Row 5.
 func TestExec_OneOffStopsWhatItStarted(t *testing.T) {
 	terminal(t, false)
 	dir, path := newProject(t, phoenix, map[string]string{".env": phoenixEnv})
@@ -182,7 +168,6 @@ func TestExec_OneOffLeavesRunningServices(t *testing.T) {
 	}
 }
 
-// Row 6.
 func TestExec_BranchOneOffCopiesMainData(t *testing.T) {
 	terminal(t, false)
 	dir, path := onBranch(t, "feature1")
@@ -200,7 +185,6 @@ func TestExec_BranchOneOffCopiesMainData(t *testing.T) {
 	}
 }
 
-// Row 7.
 func TestExec_OneOffUsesMainCheckoutEnv(t *testing.T) {
 	terminal(t, false)
 	main, _ := mainCheckout(t, "SECRET_KEY_BASE=x\n")
@@ -215,7 +199,6 @@ func TestExec_OneOffUsesMainCheckoutEnv(t *testing.T) {
 	}
 }
 
-// Row 8.
 func TestExec_NeedsACommand(t *testing.T) {
 	_, path := newProject(t, phoenix, nil)
 	d := execDocker("abc123\n", "")
