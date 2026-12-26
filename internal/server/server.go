@@ -93,12 +93,21 @@ func Remove(home string) error {
 	return err
 }
 
+const domainMutationTimeout = 5 * time.Minute
+
 type Client struct {
-	c    Config
-	http *http.Client
+	c          Config
+	http       *http.Client
+	domainHTTP *http.Client
 }
 
-func New(c Config) *Client { return &Client{c: c, http: &http.Client{Timeout: 30 * time.Second}} }
+func New(c Config) *Client {
+	return &Client{
+		c:          c,
+		http:       &http.Client{Timeout: 30 * time.Second},
+		domainHTTP: &http.Client{Timeout: domainMutationTimeout},
+	}
+}
 
 type Me struct {
 	Token    string `json:"token"`
@@ -125,6 +134,10 @@ func (cl *Client) getJSON(ctx context.Context, path string, into any) error {
 }
 
 func (cl *Client) do(ctx context.Context, method, path string, payload any) (int, []byte, error) {
+	return cl.doWith(ctx, cl.http, method, path, payload)
+}
+
+func (cl *Client) doWith(ctx context.Context, httpClient *http.Client, method, path string, payload any) (int, []byte, error) {
 	var reqBody io.Reader
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -139,7 +152,7 @@ func (cl *Client) do(ctx context.Context, method, path string, payload any) (int
 	}
 	cl.headers(req)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := cl.http.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("can't reach %s: %w", cl.c.URL, err)
 	}
@@ -167,6 +180,22 @@ func message(body []byte) string {
 type DomainState struct {
 	State  string `json:"state"`
 	Reason string `json:"reason"`
+}
+
+type DomainEntry struct {
+	Host    string `json:"host"`
+	Default bool   `json:"default"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+}
+
+type ProjectDomains struct {
+	DefaultSubdomain     bool          `json:"default_subdomain"`
+	DefaultHost          string        `json:"default_host"`
+	CloudflareAutoConfig bool          `json:"cloudflare_auto_config"`
+	CloudflareConnected  bool          `json:"cloudflare_connected"`
+	Hosts                []string      `json:"hosts"`
+	Domains              []DomainEntry `json:"domains"`
 }
 
 type Deploy struct {
@@ -199,16 +228,19 @@ type SecretSummary struct {
 }
 
 type Project struct {
-	Name         string                 `json:"name"`
-	Status       string                 `json:"status"`
-	RunningSHA   string                 `json:"running_sha"`
-	Host         string                 `json:"host"`
-	Domains      map[string]DomainState `json:"domains"`
-	LastDeploy   *Deploy                `json:"last_deploy"`
-	Stats        *Stats                 `json:"stats"`
-	Deleting     *Deletion              `json:"deleting"`
-	CopyProposal *CopyProposal          `json:"copy_proposal"`
-	DeployRule   struct {
+	Name                 string                 `json:"name"`
+	Status               string                 `json:"status"`
+	RunningSHA           string                 `json:"running_sha"`
+	Host                 string                 `json:"host"`
+	Hosts                []string               `json:"hosts"`
+	DefaultSubdomain     *bool                  `json:"default_subdomain"`
+	CloudflareAutoConfig *bool                  `json:"cloudflare_auto_config"`
+	Domains              map[string]DomainState `json:"domains"`
+	LastDeploy           *Deploy                `json:"last_deploy"`
+	Stats                *Stats                 `json:"stats"`
+	Deleting             *Deletion              `json:"deleting"`
+	CopyProposal         *CopyProposal          `json:"copy_proposal"`
+	DeployRule           struct {
 		On     string `json:"on"`
 		Branch string `json:"branch"`
 		Tags   string `json:"tags"`
@@ -222,6 +254,23 @@ type Project struct {
 	Maintenance     Maintenance     `json:"maintenance"`
 	BackupSchedule  string          `json:"backup_schedule"`
 	TimeZone        string          `json:"time_zone"`
+}
+
+func (p Project) PrimaryHost() string {
+	if len(p.Hosts) > 0 {
+		return p.Hosts[0]
+	}
+	return p.Host
+}
+
+func (p Project) ActiveHosts() []string {
+	if len(p.Hosts) > 0 {
+		return p.Hosts
+	}
+	if p.Host != "" {
+		return []string{p.Host}
+	}
+	return nil
 }
 
 type Stats struct {
@@ -403,6 +452,43 @@ func (cl *Client) Project(ctx context.Context, name string) (Project, error) {
 	return p, cl.getJSON(ctx, "/api/v1/projects/"+url.PathEscape(name), &p)
 }
 
+func domainsPath(project string) string {
+	return "/api/v1/projects/" + url.PathEscape(project) + "/domains"
+}
+
+func (cl *Client) Domains(ctx context.Context, project string) (ProjectDomains, error) {
+	var d ProjectDomains
+	return d, cl.getJSON(ctx, domainsPath(project), &d)
+}
+
+func (cl *Client) doDomainJSON(ctx context.Context, method, path string, payload any) (ProjectDomains, error) {
+	var d ProjectDomains
+	status, body, err := cl.doWith(ctx, cl.domainHTTP, method, path, payload)
+	if err != nil {
+		return d, err
+	}
+	if status < 200 || status > 299 {
+		return d, fmt.Errorf("%s", message(body))
+	}
+	return d, json.Unmarshal(body, &d)
+}
+
+func (cl *Client) AddDomain(ctx context.Context, project, domain string) (ProjectDomains, error) {
+	return cl.doDomainJSON(ctx, http.MethodPost, domainsPath(project), map[string]string{"domain": domain})
+}
+
+func (cl *Client) RemoveDomain(ctx context.Context, project, domain string) (ProjectDomains, error) {
+	return cl.doDomainJSON(ctx, http.MethodDelete, domainsPath(project)+"/"+url.PathEscape(domain), nil)
+}
+
+func (cl *Client) SetDefaultSubdomain(ctx context.Context, project string, enabled bool) (ProjectDomains, error) {
+	return cl.doDomainJSON(ctx, http.MethodPatch, domainsPath(project), map[string]bool{"default_subdomain": enabled})
+}
+
+func (cl *Client) SetCloudflareAutoConfig(ctx context.Context, project string, enabled bool) (ProjectDomains, error) {
+	return cl.doDomainJSON(ctx, http.MethodPatch, domainsPath(project), map[string]bool{"cloudflare_auto_config": enabled})
+}
+
 func (cl *Client) Deploys(ctx context.Context, project string, page int) ([]Deploy, error) {
 	var body struct {
 		Deploys []Deploy `json:"deploys"`
@@ -534,7 +620,7 @@ func (cl *Client) UndoCopy(ctx context.Context, project, confirm string) (Copy, 
 		Copy     Copy     `json:"copy"`
 		Deletion Deletion `json:"deletion"`
 	}
-	err := cl.postJSON(ctx, "/api/v1/projects/"+url.PathEscape(project)+"/copy/undo", map[string]string{"confirm": confirm}, &body)
+	err := cl.postJSONWith(ctx, cl.domainHTTP, "/api/v1/projects/"+url.PathEscape(project)+"/copy/undo", map[string]string{"confirm": confirm}, &body)
 	return body.Copy, body.Deletion, err
 }
 
@@ -634,7 +720,11 @@ func (cl *Client) Webhook(ctx context.Context, project string, rotate bool) (Web
 }
 
 func (cl *Client) postJSON(ctx context.Context, path string, payload, into any) error {
-	status, body, err := cl.do(ctx, http.MethodPost, path, payload)
+	return cl.postJSONWith(ctx, cl.http, path, payload, into)
+}
+
+func (cl *Client) postJSONWith(ctx context.Context, httpClient *http.Client, path string, payload, into any) error {
+	status, body, err := cl.doWith(ctx, httpClient, http.MethodPost, path, payload)
 	if err != nil {
 		return err
 	}

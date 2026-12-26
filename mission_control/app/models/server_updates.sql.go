@@ -20,6 +20,19 @@ func (q *Queries) DeleteUpdate(ctx context.Context, id int64) error {
 	return err
 }
 
+const firstActiveDomainLease = `-- name: FirstActiveDomainLease :one
+SELECT name FROM projects
+WHERE domain_lease_token != '' AND domain_lease_expires_at IS NOT NULL AND domain_lease_expires_at > ?1
+ORDER BY id LIMIT 1
+`
+
+func (q *Queries) FirstActiveDomainLease(ctx context.Context, now sql.NullTime) (string, error) {
+	row := q.db.QueryRowContext(ctx, firstActiveDomainLease, now)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const firstBusyDeploy = `-- name: FirstBusyDeploy :one
 SELECT d.number, d.kind, d.status, p.name AS project FROM deploys d JOIN projects p ON p.id = d.project_id
 WHERE d.status IN ('queued', 'in_flight') ORDER BY d.id LIMIT 1

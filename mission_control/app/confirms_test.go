@@ -97,8 +97,20 @@ func TestCopyPage(t *testing.T) {
 	must(t, a, `UPDATE deploys SET status = 'hold', proposed_name = 'store' WHERE number = 12`)
 	page = b.do("GET", "/projects/shop/copy/new", nil).Body.String()
 	contains(t, page, `<h1 class="disp" id="copy-title">Copy shop to store?</h1>`, `at <span class="mono">2222222</span>, which names store`,
-		"its volumes where they live (data (nas), cache (local disk)), and its backup target (nas)", `<dd class="mono">shop.svnmns.com, shop.example.com</dd>`,
+		"its volumes where they live (data (nas), cache (local disk)), and its backup target (nas)", `<dd class="mono">shop.example.com</dd>`,
 		`value="Copy to store"`)
+	if strings.Contains(page, `<dd class="mono">shop.svnmns.com`) {
+		t.Error("default subdomain wrongly listed as a shared copy host")
+	}
+	must(t, a, `UPDATE projects SET domains = '["shop.svnmns.com","shop.example.com"]', default_subdomain = 0 WHERE id = 1`)
+	page = b.do("GET", "/projects/shop/copy/new", nil).Body.String()
+	contains(t, page, `<dd class="mono">shop.example.com</dd>`)
+	if strings.Contains(page, "shop.svnmns.com") {
+		t.Error("legacy default subdomain leaked into copy hosts")
+	}
+	must(t, a, `UPDATE projects SET domains = '["store.svnmns.com"]', default_subdomain = 0 WHERE id = 1`)
+	page = b.do("GET", "/projects/shop/copy/new", nil).Body.String()
+	contains(t, page, `<dd class="mono">store.svnmns.com</dd>`)
 	w := b.do("POST", "/projects/shop/copy", url.Values{"confirm": {"nope"}})
 	if w.Code != 422 || !strings.Contains(w.Body.String(), `<span class="field__error">type shop to confirm</span>`) {
 		t.Errorf("unconfirmed = %d", w.Code)

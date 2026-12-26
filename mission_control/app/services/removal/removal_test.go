@@ -223,3 +223,95 @@ func TestRemovalWantsStorage(t *testing.T) {
 		t.Errorf("= %q", d.Error)
 	}
 }
+
+func TestRemovalSkipsDNSWhenAutoConfigOff(t *testing.T) {
+	w := setUp(t, false)
+	w.db.Write.Exec(`UPDATE projects SET cloudflare_auto_config = 0, maintenance_since = NULL WHERE id = 1`)
+	w.cf.Fail("Cloudflare unreachable")
+	if err := w.r.Do(context.Background(), w.deletion, nil); err != nil {
+		t.Fatal(err)
+	}
+	d := w.row(t)
+	if d.Status != "go" {
+		t.Fatalf("status = %s %q\n%s", d.Status, d.Error, d.Log)
+	}
+	if len(w.cf.Calls()) != 0 {
+		t.Errorf("Cloudflare called with auto-config off and no maintenance: %v", w.cf.Calls())
+	}
+	if !strings.Contains(d.Log, "ok  Cloudflare auto-config is off; DNS left untouched") {
+		t.Errorf("log missing message:\n%s", d.Log)
+	}
+	if len(w.cf.Records("zbase")) != 2 || len(w.cf.Records("zcom")) != 3 {
+		t.Errorf("records were deleted: zbase=%+v zcom=%+v", w.cf.Records("zbase"), w.cf.Records("zcom"))
+	}
+
+	w2 := setUp(t, false)
+	w2.db.Write.Exec(`UPDATE projects SET cloudflare_auto_config = 0 WHERE id = 1`)
+	if err := w2.r.Do(context.Background(), w2.deletion, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d2 := w2.row(t); d2.Status != "go" || !strings.Contains(d2.Log, "ok  Cloudflare auto-config is off; DNS left untouched") {
+		t.Fatalf("with maintenance: %s %q\n%s", d2.Status, d2.Error, d2.Log)
+	}
+	if len(w2.cf.Records("zbase")) != 2 || len(w2.cf.Records("zcom")) != 3 {
+		t.Errorf("records deleted when maintenance on & auto-config off: zbase=%+v zcom=%+v", w2.cf.Records("zbase"), w2.cf.Records("zcom"))
+	}
+}
+
+type fakeRemovalProvider struct {
+	checked int
+	pushed  int
+	removed []string
+}
+
+func (f *fakeRemovalProvider) Configured() bool { return true }
+func (f *fakeRemovalProvider) Check(context.Context) error {
+	f.checked++
+	return nil
+}
+func (f *fakeRemovalProvider) PointDomain(context.Context, models.Project, string) models.DomainState {
+	return models.DomainState{}
+}
+func (f *fakeRemovalProvider) EnsureDomain(context.Context, models.Project, string) dns.PointResult {
+	return dns.PointResult{}
+}
+func (f *fakeRemovalProvider) RemoveDomain(context.Context, models.Project, string) (dns.RemoveResult, error) {
+	return dns.RemoveResult{}, nil
+}
+func (f *fakeRemovalProvider) RestoreDomain(context.Context, models.Project, string, cloudflare.Record) error {
+	return nil
+}
+func (f *fakeRemovalProvider) TransferDomain(context.Context, string, string, string) (dns.TransferResult, error) {
+	return dns.TransferResult{}, nil
+}
+func (f *fakeRemovalProvider) RemoveProjectRecords(_ context.Context, _ *models.Queries, p models.Project) ([]dns.RemovalEvent, error) {
+	f.removed = append(f.removed, p.Name)
+	return []dns.RemovalEvent{{Name: "shop.example.com", Removed: true}}, nil
+}
+func (f *fakeRemovalProvider) PointServiceHost(context.Context, string) models.DomainState {
+	return models.DomainState{}
+}
+func (f *fakeRemovalProvider) PushRoutes(context.Context, *models.Queries, dns.Services) error {
+	f.pushed++
+	return nil
+}
+
+func TestRemovalUsesCustomDNSProvider(t *testing.T) {
+	w := setUp(t, false)
+	prov := &fakeRemovalProvider{}
+	w.r.Provider = func(models.Installation) dns.Provider { return prov }
+	w.cf.Fail("should not hit raw cloudflare")
+
+	if err := w.r.Do(context.Background(), w.deletion, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d := w.row(t); d.Status != "go" {
+		t.Fatalf("status = %s %q", d.Status, d.Error)
+	}
+	if prov.checked != 1 || prov.pushed != 1 || strings.Join(prov.removed, ",") != "shop" {
+		t.Errorf("provider calls checked=%d pushed=%d removed=%v", prov.checked, prov.pushed, prov.removed)
+	}
+	if len(w.cf.Calls()) != 0 {
+		t.Errorf("bypassed Provider: %v", w.cf.Calls())
+	}
+}

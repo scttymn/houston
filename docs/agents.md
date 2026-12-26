@@ -9,7 +9,7 @@ Houston deploys apps described by a Docker Compose file with an `x-houston` bloc
 - **Never put a secret on a command line, in a file you commit, or in your output.** Secrets go to `houston secrets set NAME` on stdin. `houston secrets generate NAME` makes a random one nobody sees. If a command prints a secret (`houston webhook` shows the webhook secret until the first push), pass it straight on, and don't repeat it.
 - **Don't touch DNS records** that Houston didn't create. Houston marks its own with `managed-by:houston`, and refuses the rest. If a domain has an old record, the human removes it.
 - **Deploys to a live app, restores, maintenance mode and deleting a project are the human's call.** Say what you're about to do and wait for a yes. `houston restore` and `houston delete` also need `--confirm <project name>`. Never add `--delete-backups` unless the human asked for exactly that: it can't be undone.
-- **Check, don't assume.** Every step below has a check. Exit codes: `0` success, `1` the work failed, `2` bad flags or a bad compose file. `--follow` commands exit `0` on GO and `1` on NO-GO. `status`, `deploys`, `snapshots` and `inspect` take `--json`.
+- **Check, don't assume.** Every step below has a check. Exit codes: `0` success, `1` the work failed, `2` bad flags or a bad compose file. `--follow` commands exit `0` on GO and `1` on NO-GO. `status`, `deploys`, `domains`, `snapshots`, and `inspect` take `--json`.
 
 ## 0. Find out where things stand
 ```sh
@@ -113,19 +113,31 @@ houston exec --server --project <name> <command> [args]   # in the running app o
 - **Check:** `https://<name>.<domain><health path>` answers 200.
 
 ## 6. A custom domain (optional)
-1. Add it to `x-houston.domains`, for example `[example.com, www.example.com]`. The app should redirect www to the apex itself, if that's what they want.
-2. **HUMAN, before deploying:**
+Manage custom domains, the default subdomain, and Cloudflare auto-config with `houston domains` or on the project page under **Domains**. Changes apply live without a rebuild or deploy. If DNS, `kamal-proxy`, or maintenance route updates fail, Houston rolls back every earlier step so the running domains stay unchanged.
+
+1. **HUMAN, before adding a domain with Cloudflare auto-config on:**
    - The domain's zone must be in the same Cloudflare account.
-   - Houston's Cloudflare token needs Zone › DNS › Edit on that zone. A token scoped to the base domain only can see the zone but not change it. The human widens it in Cloudflare, or makes a new one and sets it with `houston cloudflare token` (stdin), which checks every zone before replacing the old token.
-   - If the domain already has records pointing elsewhere (the old host), the human deletes them when they're ready to switch. Houston won't.
-3. Push. `houston status` shows each domain's state:
+   - Houston's Cloudflare token needs **Zone › DNS › Edit** on that zone. A token scoped to the base domain alone can see the zone but cannot change it. The human widens it in Cloudflare, or replaces it with `houston cloudflare token` on stdin. Houston checks every active zone before replacing the old token.
+   - If the domain already has records pointing elsewhere, the human deletes them when ready to switch. Houston refuses to overwrite records it did not create.
+2. Add or remove domains, or change settings:
+   ```sh
+   houston domains --project <name>                         # list active hosts and states (--json)
+   houston domains add example.com --project <name>
+   houston domains add www.example.com --project <name>
+   houston domains remove www.example.com --project <name>
+   houston domains default-subdomain off --project <name>   # requires at least one custom domain
+   houston domains cloudflare off --project <name>          # manage DNS yourself; leaves existing records untouched
+   ```
+   Redirecting `www` to the apex is up to the app. Turning `cloudflare` off leaves existing DNS records in Cloudflare untouched. Turning `cloudflare` back on points every active hostname in Cloudflare. `x-houston.domains` and `x-houston.default_subdomain` in `compose.yml` only seed a brand-new project on its first link or first deploy and are ignored afterward.
+3. Check the result with `houston domains --project <name>` or `houston status --project <name>`. Each domain shows one of these states:
    - `DNS OK`: pointed at Houston.
-   - `DNS PENDING`: the zone's nameservers aren't on Cloudflare yet.
+   - `DNS PENDING`: the zone's nameservers are not on Cloudflare yet.
+   - `WILDCARD`: served by Houston's `*.<base>` record.
    - `AFTER FIRST GO`: pointed once the first deploy is GO.
-   - `ZONE NOT IN CLOUDFLARE YET`.
-   - `NO-GO`, with the reason, for example a record Houston didn't create.
+   - `MANUAL`: Cloudflare auto-config is off for this project, or Cloudflare is not connected.
+   - `ZONE NOT IN CLOUDFLARE YET`: the zone is not in the Cloudflare account.
+   - `NO-GO`: DNS update was refused, with a reason such as a record Houston did not create.
    - `CAN'T CHECK`: Cloudflare refused or failed, often because the token lacks access to that zone.
-   - `WILDCARD`: a name under the base domain, served by Houston's `*.<base>` record.
 
 ## 7. Moving an existing app's data in (optional)
 There's no import command yet. The steps that worked, each with the human's OK:
@@ -152,7 +164,8 @@ There's no import command yet. The steps that worked, each with the human's OK:
 ## Reference
 - **Commands:** `houston --help`, and `houston <command> --help` for any command.
 - **Exit codes:** `0` done, `1` failed, `2` usage or a bad compose file. `--follow`: `0` GO, `1` NO-GO.
-- **Machine-readable:** `--json` on `status`, `deploys`, `deploys show`, `snapshots`, `inspect` and `cloudflare`.
+- **Machine-readable:** `--json` on `status`, `deploys`, `deploys show`, `domains`, `snapshots`, `inspect`, and `cloudflare`.
+- **Domains:** `houston domains` (`list`, `add DOMAIN`, `remove DOMAIN`, `default-subdomain on|off`, `cloudflare on|off`) manages custom domains, the default `<name>.<base>` subdomain, and Cloudflare DNS auto-config live without a deploy. Failed changes roll back automatically. Changes are refused while a deploy, restore, or deletion is in flight. Turning `cloudflare` off leaves existing DNS records untouched and marks domains `MANUAL`.
 - **Cloudflare:** `houston cloudflare` (the tunnel, its routes, Houston's records), and `houston cloudflare repair` after anyone changed the tunnel or records by hand (exit 1 if something couldn't be put back).
 - **Updating the server:** `houston update [vX.Y.Z]`, with the human's OK, updates the server to the latest release (or that one) and follows it to the result: exit 0 on GO, 1 if it failed (and whether it went back to the old version). It's refused while a deploy, restore or backup is running; wait and try again. Mission Control restarts on the way, so for a minute or two it doesn't answer. `houston status` says "(updating to vX.Y.Z)" meanwhile. `houston update --check` has the server ask GitHub for the latest release now (it's otherwise checked every 6 hours).
 - **Deleting a project:** only with the human's yes, `houston delete --confirm <name> --follow --project <name>` removes everything Houston made for it: containers, volumes, Houston's DNS records, Kamal's files, checkouts and its settings. It keeps its backups plus a final snapshot, unless `--delete-backups`. It's refused while a deploy, restore or backup is queued or running. A NO-GO during checks or the final snapshot changed nothing. A NO-GO after that leaves the project deleting (`houston status` says so), and running the same command again finishes it. Afterwards, tell the human to remove the deploy key and the webhook on the git host.

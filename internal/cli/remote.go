@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,7 +85,7 @@ func runStatus(file, projectFlag string, asJSON bool, stdout, stderr io.Writer) 
 			if d := p.LastDeploy; d != nil {
 				last = fmt.Sprintf("#%d %s", d.Number, statusWords[d.Status])
 			}
-			fmt.Fprintf(stdout, "%-10s %-20s %-8s %-30s %s\n", statusWords[p.Status], p.Name, short(p.RunningSHA), p.Host, last)
+			fmt.Fprintf(stdout, "%-10s %-20s %-8s %-30s %s\n", statusWords[p.Status], p.Name, short(p.RunningSHA), p.PrimaryHost(), last)
 		}
 		return 0
 	}
@@ -93,13 +95,25 @@ func runStatus(file, projectFlag string, asJSON bool, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "%s  %s\n", p.Name, statusWords[p.Status])
 	fmt.Fprintf(stdout, "running   %s\n", orDash(short(p.RunningSHA)))
-	fmt.Fprintf(stdout, "host      %s\n", p.Host)
-	for d, st := range p.Domains {
+	hosts := p.ActiveHosts()
+	if len(hosts) > 1 {
+		fmt.Fprintf(stdout, "hosts     %s\n", strings.Join(hosts, ", "))
+	} else {
+		fmt.Fprintf(stdout, "host      %s\n", orDash(p.PrimaryHost()))
+	}
+	for _, d := range slices.Sorted(maps.Keys(p.Domains)) {
+		st := p.Domains[d]
 		line := d + ": " + st.State
 		if st.Reason != "" {
 			line += " (" + st.Reason + ")"
 		}
 		fmt.Fprintf(stdout, "domain    %s\n", line)
+	}
+	if p.DefaultSubdomain != nil && !*p.DefaultSubdomain {
+		fmt.Fprintln(stdout, "default-subdomain off")
+	}
+	if p.CloudflareAutoConfig != nil && !*p.CloudflareAutoConfig {
+		fmt.Fprintln(stdout, "cloudflare manual")
 	}
 	rule := "Every commit to " + p.DeployRule.Branch
 	if p.DeployRule.On == "tag" {

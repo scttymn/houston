@@ -46,4 +46,19 @@ func TestDeployPage(t *testing.T) {
 			t.Errorf("%s = %d", path, w.Code)
 		}
 	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0 WHERE id = 1`)
+	must(t, a, `UPDATE deploys SET status = 'in_flight', finished_at = NULL WHERE id = ?`, id)
+	page = b.do("GET", "/projects/shop/deploys/13", nil).Body.String()
+	contains(t, page, `<span class="mono">2222222</span> is still serving shop.example.com.`)
+	if strings.Contains(page, "shop.svnmns.com") {
+		t.Errorf("disabled default subdomain shown on deploy page:\n%s", page)
+	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["store.example.com"]' WHERE id = 2`)
+	page = b.do("GET", "/projects/store/deploys/1", nil).Body.String()
+	contains(t, page, `Nothing is serving store.example.com yet.`)
+	if strings.Contains(page, "store.svnmns.com") {
+		t.Errorf("disabled default subdomain shown for unserved deploy:\n%s", page)
+	}
 }

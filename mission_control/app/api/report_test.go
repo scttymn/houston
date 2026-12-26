@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/scttymn/gantry/db"
+
 	"github.com/scttymn/houston/mission_control/app/api"
+	"github.com/scttymn/houston/mission_control/app/models"
 )
 
 func report(h http.Handler, id int64, token, body string) *httptest.ResponseRecorder {
@@ -192,5 +195,243 @@ func TestReportFirstGoPointsDNS(t *testing.T) {
 	report(h, second.ID, second.Token, `{"status":"go"}`)
 	if len(f.Calls()) != calls {
 		t.Errorf("a second GO asked Cloudflare: %v", f.Calls()[calls:])
+	}
+}
+
+func TestReportFirstGoRespectsDomainSettingsAndRestoreLeavesDomainsAlone(t *testing.T) {
+	a, h, f := throughCloudflare(t)
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)
+	exec(t, a, `UPDATE projects SET cloudflare_auto_config = 0, domain_states = '{"shop.example.com":{"state":"MANUAL","reason":"off"}}' WHERE name = 'shop'`)
+	s := start(t, h, "shop")
+	report(h, s.ID, s.Token, `{"status":"go"}`)
+	if len(f.Calls()) != 0 {
+		t.Errorf("first GO with auto-config off called Cloudflare: %v", f.Calls())
+	}
+
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}, "domains": []string{"blog.example.com"}, "default_subdomain": false}), nil)
+	b := start(t, h, "blog")
+	report(h, b.ID, b.Token, `{"status":"go"}`)
+	if got := names(f.Records("zbase")) + " | " + names(f.Records("zcom")); got != " | blog.example.com" {
+		t.Errorf("default_subdomain=false first GO records = %q", got)
+	}
+
+	beforeCalls := len(f.Calls())
+	restore := deploy(t, a, "blog", 2, "restore", "in_flight", 2, sha1, "rt", 0)
+	exec(t, a, `UPDATE deploys SET sync_payload = ? WHERE id = ?`, payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}, "domains": []string{"old.example.com"}}), restore)
+	report(h, restore, "rt", `{"step":"Clean up"}`)
+	if len(f.Calls()) != beforeCalls {
+		t.Errorf("restore switch called Cloudflare: %v", f.Calls()[beforeCalls:])
+	}
+	var savedDomains string
+	a.DB.Read.QueryRow(`SELECT domains FROM projects WHERE name = 'blog'`).Scan(&savedDomains)
+	if savedDomains != `["blog.example.com"]` {
+		t.Errorf("restore switch changed domains: %s", savedDomains)
+	}
+}
+
+func TestReportFirstGoRetriesAfterTransientFailure(t *testing.T) {
+	a, h, f := throughCloudflare(t)
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)
+	f.Fail("upstream 503")
+	s := start(t, h, "shop")
+	report(h, s.ID, s.Token, `{"status":"go"}`)
+
+	var initialized bool
+	a.DB.Read.QueryRow(`SELECT dns_initialized FROM projects WHERE name = 'shop'`).Scan(&initialized)
+	if initialized {
+		t.Fatal("dns_initialized became 1 despite transient Cloudflare failure")
+	}
+	pending, err := a.Jobs.Pending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Name != "init_project_dns" {
+		t.Fatalf("pending jobs = %+v, want init_project_dns enqueued", pending)
+	}
+
+	f.Fail("")
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.DB.Read.QueryRow(`SELECT dns_initialized FROM projects WHERE name = 'shop'`).Scan(&initialized)
+	if !initialized {
+		t.Fatal("dns_initialized stayed 0 after retry succeeded")
+	}
+	if got := names(f.Records("zbase")) + " | " + names(f.Records("zcom")); got != "shop.svnmns.com | shop.example.com" {
+		t.Errorf("records after retry = %q", got)
+	}
+
+	calls := len(f.Calls())
+	second := start(t, h, "shop")
+	report(h, second.ID, second.Token, `{"status":"go"}`)
+	if len(f.Calls()) != calls {
+		t.Errorf("second GO after initialization called Cloudflare: %v", f.Calls()[calls:])
+	}
+}
+
+func TestAbandonMarkedGoInitializesDNS(t *testing.T) {
+	t.Run("StartDeploy abandons switched deploy as go", func(t *testing.T) {
+		a, h, f := throughCloudflare(t)
+		post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)
+		first := start(t, h, "shop")
+		report(h, first.ID, first.Token, `{"step":"Clean up"}`)
+		exec(t, a, `UPDATE deploys SET heartbeat_at = ? WHERE id = ?`, time.Now().Add(-3*time.Minute), first.ID)
+
+		start(t, h, "shop")
+		pending, err := a.Jobs.Pending(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) != 1 || pending[0].Name != "init_project_dns" {
+			t.Fatalf("pending jobs = %+v, want init_project_dns", pending)
+		}
+		if err := a.Jobs.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(f.Records("zbase")) + " | " + names(f.Records("zcom")); got != "shop.svnmns.com | shop.example.com" {
+			t.Errorf("records = %q", got)
+		}
+		var initialized bool
+		a.DB.Read.QueryRow(`SELECT dns_initialized FROM projects WHERE name = 'shop'`).Scan(&initialized)
+		if !initialized {
+			t.Error("dns_initialized = false after abandon-go job")
+		}
+	})
+
+	t.Run("Claim abandons switched deploy as go", func(t *testing.T) {
+		a, h, f := throughCloudflare(t)
+		post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)
+		first := start(t, h, "shop")
+		report(h, first.ID, first.Token, `{"step":"Clean up"}`)
+		exec(t, a, `UPDATE deploys SET heartbeat_at = ? WHERE id = ?`, time.Now().Add(-3*time.Minute), first.ID)
+
+		if w := claim(h, `{"runner":"houston-runner-1","wait":0}`); w.Code != 204 {
+			t.Fatalf("claim = %d %s", w.Code, w.Body.String())
+		}
+		pending, err := a.Jobs.Pending(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) != 1 || pending[0].Name != "init_project_dns" {
+			t.Fatalf("pending jobs = %+v, want init_project_dns", pending)
+		}
+		if err := a.Jobs.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(f.Records("zbase")) + " | " + names(f.Records("zcom")); got != "shop.svnmns.com | shop.example.com" {
+			t.Errorf("records = %q", got)
+		}
+	})
+}
+
+func TestReportGoActivatesNotLiveFallbackDefaultSubdomain(t *testing.T) {
+	a, h, f := throughCloudflare(t)
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.example.com"}, "default_subdomain": false}), nil)
+	first := start(t, h, "shop")
+	report(h, first.ID, first.Token, `{"status":"go"}`)
+	if got := names(f.Records("zbase")); got != "" {
+		t.Fatalf("first GO pointed disabled default subdomain: %q", got)
+	}
+
+	exec(t, a, `UPDATE projects SET domains = '[]', default_subdomain = 1, domain_states = '{"shop.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}' WHERE name = 'shop'`)
+	second := start(t, h, "shop")
+	report(h, second.ID, second.Token, `{"status":"go"}`)
+
+	if got := names(f.Records("zbase")); got != "shop.svnmns.com" {
+		t.Errorf("zbase records after GO deploy of NOT LIVE default = %q, want shop.svnmns.com", got)
+	}
+	p, err := models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := p.DomainStates.V["shop.svnmns.com"]; has {
+		t.Errorf("NOT LIVE state not cleared after GO deploy: %+v", p.DomainStates.V)
+	}
+}
+
+func TestReportGoRetriesNotLiveActivationWhenLeased(t *testing.T) {
+	a, h, f := throughCloudflare(t)
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.example.com"}, "default_subdomain": false}), nil)
+	first := start(t, h, "shop")
+	report(h, first.ID, first.Token, `{"status":"go"}`)
+
+	exec(t, a, `UPDATE projects SET domains = '[]', default_subdomain = 1, dns_initialized = 1, domain_states = '{"shop.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}' WHERE name = 'shop'`)
+	second := start(t, h, "shop")
+
+	p, err := models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lease models.DomainLease
+	if err := a.DB.Tx(t.Context(), func(tx *db.Tx) error {
+		var ok bool
+		var err error
+		lease, ok, err = models.AcquireDomainLease(t.Context(), models.New(tx), p.ID, time.Now())
+		if err != nil || !ok {
+			t.Fatalf("acquire lease = %v, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	report(h, second.ID, second.Token, `{"status":"go"}`)
+	pending, err := a.Jobs.Pending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Name != "init_project_dns" {
+		t.Fatalf("pending jobs = %+v, want init_project_dns enqueued for leased NOT LIVE activation", pending)
+	}
+
+	_ = models.ReleaseDomainLease(a.DB, lease)
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(f.Records("zbase")); got != "shop.svnmns.com" {
+		t.Errorf("zbase records after retry = %q, want shop.svnmns.com", got)
+	}
+	p, err = models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := p.DomainStates.V["shop.svnmns.com"]; has {
+		t.Errorf("NOT LIVE state not cleared after retry job: %+v", p.DomainStates.V)
+	}
+}
+
+func TestAbandonedGoActivatesNotLiveDefaultSubdomain(t *testing.T) {
+	a, h, f := throughCloudflare(t)
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.example.com"}, "default_subdomain": false}), nil)
+	first := start(t, h, "shop")
+	report(h, first.ID, first.Token, `{"status":"go"}`)
+
+	exec(t, a, `UPDATE projects SET domains = '[]', default_subdomain = 1, dns_initialized = 1, domain_states = '{"shop.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}' WHERE name = 'shop'`)
+	second := start(t, h, "shop")
+	report(h, second.ID, second.Token, `{"step":"Clean up"}`)
+	exec(t, a, `UPDATE deploys SET heartbeat_at = ? WHERE id = ?`, time.Now().Add(-3*time.Minute), second.ID)
+
+	if w := claim(h, `{"runner":"houston-runner-1","wait":0}`); w.Code != 204 {
+		t.Fatalf("claim = %d %s", w.Code, w.Body.String())
+	}
+	pending, err := a.Jobs.Pending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Name != "init_project_dns" {
+		t.Fatalf("pending jobs = %+v, want init_project_dns enqueued for abandoned GO", pending)
+	}
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(f.Records("zbase")); got != "shop.svnmns.com" {
+		t.Errorf("zbase records after abandoned GO = %q, want shop.svnmns.com", got)
+	}
+	p, err := models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := p.DomainStates.V["shop.svnmns.com"]; has {
+		t.Errorf("NOT LIVE state not cleared after abandoned GO: %+v", p.DomainStates.V)
 	}
 }

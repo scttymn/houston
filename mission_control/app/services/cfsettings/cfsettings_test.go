@@ -2,13 +2,16 @@ package cfsettings_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/scttymn/gantry/crypt"
+	"github.com/scttymn/gantry/db"
 
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/cfsettings"
@@ -242,7 +245,7 @@ func TestRepair(t *testing.T) {
 	fake.Record("zbase", cloudflare.Record{Name: "admin.svnmns.com", Comment: "managed-by:houston", Content: "old.cfargotunnel.com"})
 	fake.Record("zbase", cloudflare.Record{Name: "equip.svnmns.com", Comment: "managed-by:houston project:equip", Content: "old.cfargotunnel.com"})
 	fake.Record("zbase", cloudflare.Record{Name: "hooks.svnmns.com", Content: "somewhere-else"})
-	results, err := s.Repair(context.Background(), inst(), time.Now())
+	results, err := s.Repair(context.Background(), inst())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +281,7 @@ func TestRepair(t *testing.T) {
 	}
 
 	fake.FailCall("PUT /accounts/acct/cfd_tunnel/tun/configurations", "Authentication error")
-	results, _ = s.Repair(context.Background(), inst(), time.Now())
+	results, _ = s.Repair(context.Background(), inst())
 	if results[0].State != "NO-GO" || *results[0].Reason != "Authentication error" {
 		t.Errorf("routes %+v", results[0])
 	}
@@ -297,7 +300,7 @@ func TestViewRecordPages(t *testing.T) {
 func TestRepairOwnName(t *testing.T) {
 	s, _, inst := world(t, "cf-token")
 	s.DB.Write.Exec(`UPDATE projects SET domains = '["equip.svnmns.com"]' WHERE id = 1`)
-	results, err := s.Repair(context.Background(), inst(), time.Now())
+	results, err := s.Repair(context.Background(), inst())
 	n := 0
 	for _, r := range results {
 		if r.Item == "equip.svnmns.com" {
@@ -308,5 +311,274 @@ func TestRepairOwnName(t *testing.T) {
 	s.DB.Read.QueryRow(`SELECT domain_states FROM projects WHERE id = 1`).Scan(&states)
 	if err != nil || n != 1 || states != "{}" {
 		t.Errorf("%d results, states %s, %v", n, states, err)
+	}
+}
+
+func TestReplaceTokenAndRepairRespectDomainSettings(t *testing.T) {
+	s, fake, inst := world(t, "cf-token")
+	s.DB.Write.Exec(`UPDATE projects SET cloudflare_auto_config = 0, domain_states = '{"estherpictures.com":{"state":"MANUAL","reason":"custom"}}' WHERE id = 2`)
+	s.DB.Write.Exec(`UPDATE projects SET domains = '["unmanaged.org"]', cloudflare_auto_config = 0 WHERE id = 3`)
+
+	replaced, checks := s.ReplaceToken(context.Background(), inst(), "cf-token", time.Now())
+	if !replaced {
+		t.Fatalf("ReplaceToken failed on unmanaged zones: %+v", checks)
+	}
+	for _, c := range checks {
+		if strings.Contains(c.Label, "estherpictures.com") || strings.Contains(c.Label, "unmanaged.org") {
+			t.Errorf("ReplaceToken checked zone for project with auto-config off: %+v", c)
+		}
+	}
+
+	s.DB.Write.Exec(`UPDATE projects SET default_subdomain = 0, domains = '["custom.svnmns.com"]' WHERE id = 1`)
+	results, err := s.Repair(context.Background(), inst())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []string
+	for _, r := range results {
+		items = append(items, r.Item)
+	}
+	if strings.Contains(strings.Join(items, " "), "equip.svnmns.com") {
+		t.Errorf("Repair pointed disabled default_subdomain: %v", items)
+	}
+	if !strings.Contains(strings.Join(items, " "), "custom.svnmns.com") {
+		t.Errorf("Repair missed custom domain: %v", items)
+	}
+	if strings.Contains(strings.Join(items, " "), "estherpictures") {
+		t.Errorf("Repair touched project with auto-config off: %v", items)
+	}
+	if got := fake.Records("zeq"); len(got) != 0 {
+		t.Errorf("Repair wrote DNS records for project with auto-config off: %+v", got)
+	}
+	var states string
+	s.DB.Read.QueryRow(`SELECT domain_states FROM projects WHERE id = 2`).Scan(&states)
+	if states != `{"estherpictures.com":{"state":"MANUAL","reason":"custom"}}` {
+		t.Errorf("Repair overwrote domain_states for auto-config off project: %s", states)
+	}
+}
+
+func TestRepairRecordsDefaultSubdomainFailure(t *testing.T) {
+	s, fake, inst := world(t, "cf-token")
+	fake.Record("zbase", cloudflare.Record{Name: "equip.svnmns.com", Content: "192.0.2.9"})
+	if _, err := s.Repair(context.Background(), inst()); err != nil {
+		t.Fatal(err)
+	}
+	var equipStates, estherStates string
+	s.DB.Read.QueryRow(`SELECT domain_states FROM projects WHERE id = 1`).Scan(&equipStates)
+	s.DB.Read.QueryRow(`SELECT domain_states FROM projects WHERE id = 2`).Scan(&estherStates)
+	if !strings.Contains(equipStates, `"equip.svnmns.com":{"state":"NO-GO"`) {
+		t.Errorf("equip states = %s, want NO-GO for equip.svnmns.com", equipStates)
+	}
+	if strings.Contains(estherStates, `"estherpictures.svnmns.com"`) {
+		t.Errorf("esther states = %s, want OK default subdomain omitted", estherStates)
+	}
+}
+
+func TestRepairReloadsProjectUnderLeaseAndSkipsLeased(t *testing.T) {
+	ctx := context.Background()
+	s, fake, inst := world(t, "cf-token")
+	now := time.Now().UTC().Truncate(time.Second)
+
+	var lease models.DomainLease
+	if err := s.DB.Tx(ctx, func(tx *db.Tx) error {
+		var ok bool
+		var err error
+		lease, ok, err = models.AcquireDomainLease(ctx, models.New(tx), 1, now)
+		if err != nil || !ok {
+			t.Fatalf("acquire = %v, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.DB.Write.Exec(`UPDATE projects SET domain_states = '{"keep.example.com":{"state":"DNS OK"}}' WHERE id = 1`)
+
+	s.Now = func() time.Time { return now.Add(time.Second) }
+	results, err := s.Repair(ctx, inst())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var equipState, estherSeen bool
+	for _, r := range results {
+		if r.Item == "equip" && r.State == "BUSY" {
+			equipState = true
+		}
+		if r.Item == "equip.svnmns.com" {
+			t.Errorf("Repair pointed leased project's host: %+v", r)
+		}
+		if r.Item == "estherpictures.com" {
+			estherSeen = true
+		}
+	}
+	if !equipState || !estherSeen {
+		t.Errorf("results = %+v, want equip BUSY and estherpictures repaired", results)
+	}
+	var states string
+	s.DB.Read.QueryRow(`SELECT domain_states FROM projects WHERE id = 1`).Scan(&states)
+	if states != `{"keep.example.com":{"state":"DNS OK"}}` {
+		t.Errorf("Repair overwrote leased project's domain_states: %s", states)
+	}
+	for _, r := range fake.Records("zbase") {
+		if r.Name == "equip.svnmns.com" {
+			t.Errorf("Repair wrote DNS for leased project: %+v", r)
+		}
+	}
+	_ = models.ReleaseDomainLease(s.DB, lease)
+}
+
+type fakeRepairProvider struct {
+	pushed       int
+	serviceHosts []string
+	pointed      []string
+	onPoint      func(project, domain string)
+}
+
+func (f *fakeRepairProvider) Configured() bool            { return true }
+func (f *fakeRepairProvider) Check(context.Context) error { return nil }
+func (f *fakeRepairProvider) PointDomain(_ context.Context, p models.Project, domain string) models.DomainState {
+	f.pointed = append(f.pointed, p.Name+":"+domain)
+	if f.onPoint != nil {
+		f.onPoint(p.Name, domain)
+	}
+	return models.DomainState{State: "DNS OK"}
+}
+func (f *fakeRepairProvider) EnsureDomain(ctx context.Context, p models.Project, domain string) dns.PointResult {
+	return dns.PointResult{State: f.PointDomain(ctx, p, domain)}
+}
+func (f *fakeRepairProvider) RemoveDomain(context.Context, models.Project, string) (dns.RemoveResult, error) {
+	return dns.RemoveResult{}, nil
+}
+func (f *fakeRepairProvider) RestoreDomain(context.Context, models.Project, string, cloudflare.Record) error {
+	return nil
+}
+func (f *fakeRepairProvider) TransferDomain(context.Context, string, string, string) (dns.TransferResult, error) {
+	return dns.TransferResult{}, nil
+}
+func (f *fakeRepairProvider) RemoveProjectRecords(context.Context, *models.Queries, models.Project) ([]dns.RemovalEvent, error) {
+	return nil, nil
+}
+func (f *fakeRepairProvider) PointServiceHost(_ context.Context, label string) models.DomainState {
+	f.serviceHosts = append(f.serviceHosts, label)
+	return models.DomainState{State: "DNS OK"}
+}
+func (f *fakeRepairProvider) PushRoutes(context.Context, *models.Queries, dns.Services) error {
+	f.pushed++
+	return nil
+}
+
+func TestRepairUsesCustomDNSProviderAndReloadsChangedProject(t *testing.T) {
+	ctx := context.Background()
+	s, fake, inst := world(t, "cf-token")
+	prov := &fakeRepairProvider{
+		onPoint: func(project, _ string) {
+			if project == "equip" {
+				s.DB.Write.Exec(`UPDATE projects SET domains = '["estherpictures.com"]' WHERE id = 2`)
+			}
+		},
+	}
+	s.Provider = func(models.Installation) dns.Provider { return prov }
+	fake.Fail("should not hit raw cloudflare")
+
+	if _, err := s.Repair(ctx, inst()); err != nil {
+		t.Fatal(err)
+	}
+	if prov.pushed != 1 || strings.Join(prov.serviceHosts, ",") != "admin,hooks" {
+		t.Errorf("provider calls pushed=%d serviceHosts=%v", prov.pushed, prov.serviceHosts)
+	}
+	if len(fake.Calls()) != 0 {
+		t.Errorf("Repair bypassed Provider: %v", fake.Calls())
+	}
+	if strings.Contains(strings.Join(prov.pointed, ","), "www.estherpictures.com") {
+		t.Errorf("Repair did not reload project 2 under lease; pointed=%v", prov.pointed)
+	}
+	var states string
+	s.DB.Read.QueryRow(`SELECT domain_states FROM projects WHERE id = 2`).Scan(&states)
+	if strings.Contains(states, "www.estherpictures.com") {
+		t.Errorf("Repair wrote stale domain_states: %s", states)
+	}
+}
+
+func TestRepairSkipsCopyBeforeHandover(t *testing.T) {
+	ctx := context.Background()
+	s, _, inst := world(t, "cf-token")
+	if _, err := s.DB.Write.Exec(`INSERT INTO projects (id, name, app_service, services, domains, domain_states, health, port) VALUES (99, 'store', 'web', '["web"]', '["estherpictures.com"]', '{}', '/up', 3000)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Write.Exec(`INSERT INTO deploys (id, project_id, number, kind, status, sha, ref, heartbeat_at, switched_at) VALUES (99, 99, 1, 'copy', 'in_flight', 'bbb', 'main', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Write.Exec(`INSERT INTO project_copies (id, project_id, from_project_id, deploy_id, from_name, to_name, sha, requested_by, status) VALUES (1, 99, 2, 99, 'esther', 'store', 'bbb', 'admin', 'running')`); err != nil {
+		t.Fatal(err)
+	}
+	prov := &fakeRepairProvider{}
+	s.Provider = func(models.Installation) dns.Provider { return prov }
+
+	if _, err := s.Repair(ctx, inst()); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range prov.pointed {
+		if strings.HasPrefix(call, "store:") {
+			t.Errorf("Repair pointed pre-handover copy domain: %s", call)
+		}
+	}
+}
+
+func TestRepairReadsClockPerProjectLease(t *testing.T) {
+	ctx := context.Background()
+	s, _, inst := world(t, "cf-token")
+	cur := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	s.Now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return cur
+	}
+	var estherExpiry time.Time
+	prov := &fakeRepairProvider{
+		onPoint: func(project, _ string) {
+			if project == "equip" {
+				mu.Lock()
+				cur = cur.Add(3 * time.Minute)
+				mu.Unlock()
+				return
+			}
+			if project == "estherpictures" && estherExpiry.IsZero() {
+				var exp sql.NullTime
+				s.DB.Read.QueryRow(`SELECT domain_lease_expires_at FROM projects WHERE id = 2`).Scan(&exp)
+				estherExpiry = exp.Time
+			}
+		},
+	}
+	s.Provider = func(models.Installation) dns.Provider { return prov }
+
+	if _, err := s.Repair(ctx, inst()); err != nil {
+		t.Fatal(err)
+	}
+	wantExpiry := time.Date(2026, 12, 26, 12, 3, 0, 0, time.UTC).Add(models.DomainLeaseTTL)
+	if !estherExpiry.Equal(wantExpiry) {
+		t.Errorf("esther lease expiry = %v, want %v (fresh clock read when acquiring second project's lease)", estherExpiry, wantExpiry)
+	}
+}
+
+func TestRepairSkipsNotLiveDefaultSubdomain(t *testing.T) {
+	ctx := context.Background()
+	s, _, inst := world(t, "cf-token")
+	if _, err := s.DB.Write.Exec(`UPDATE projects SET domains = '[]', default_subdomain = 1, domain_states = '{"equip.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	prov := &fakeRepairProvider{}
+	s.Provider = func(models.Installation) dns.Provider { return prov }
+
+	if _, err := s.Repair(ctx, inst()); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range prov.pointed {
+		if call == "equip:equip.svnmns.com" {
+			t.Errorf("Repair pointed NOT LIVE default subdomain: %v", prov.pointed)
+		}
+	}
+	p, _ := models.New(s.DB.Read).ProjectByID(ctx, 1)
+	if st := p.DomainStates.V["equip.svnmns.com"]; st.State != "NOT LIVE" {
+		t.Errorf("Repair cleared NOT LIVE state: %+v", p.DomainStates.V)
 	}
 }

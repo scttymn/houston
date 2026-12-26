@@ -49,9 +49,6 @@ SELECT CAST(length(CAST(log AS BLOB)) AS INTEGER) AS log_size FROM deploys WHERE
 -- name: AppendLog :exec
 UPDATE deploys SET log = log || ? WHERE id = ?;
 
--- name: FirstGo :one
-SELECT NOT EXISTS (SELECT 1 FROM deploys WHERE project_id = ? AND id != ? AND (status = 'go' OR switched_at IS NOT NULL)) AS is_first;
-
 -- name: StaleInFlight :many
 SELECT * FROM deploys WHERE status = 'in_flight' AND heartbeat_at < ? ORDER BY id;
 
@@ -60,6 +57,13 @@ SELECT * FROM deploys WHERE status = 'queued'
   AND project_id NOT IN (SELECT project_id FROM deploys WHERE status = 'in_flight')
   AND project_id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL
     AND (status IN ('queued', 'running') OR (status = 'no_go' AND removing_at IS NOT NULL)))
+  AND project_id NOT IN (SELECT p.id FROM projects p WHERE p.domain_lease_token != '' AND p.domain_lease_expires_at IS NOT NULL AND p.domain_lease_expires_at > @now)
+  AND project_id NOT IN (
+    SELECT pc.project_id FROM project_copies pc
+    JOIN projects src ON src.id = pc.from_project_id
+    WHERE pc.project_id IS NOT NULL AND pc.status IN ('queued', 'running')
+      AND src.domain_lease_token != '' AND src.domain_lease_expires_at IS NOT NULL AND src.domain_lease_expires_at > @now
+  )
 ORDER BY created_at, id LIMIT 1;
 
 -- name: ClaimQueued :execrows

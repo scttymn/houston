@@ -120,3 +120,59 @@ x-houston:
 		t.Errorf("JSON = %s", b)
 	}
 }
+
+func TestRequestForDefaultSubdomain(t *testing.T) {
+	omitted, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(`name: shop
+services:
+  web: { build: ., ports: ["80:80"] }
+x-houston:
+  health: /up
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqOmitted := RequestFor(omitted)
+	if reqOmitted.DefaultSubdomain != nil {
+		t.Errorf("omitted DefaultSubdomain = %v, want nil", *reqOmitted.DefaultSubdomain)
+	}
+	if b, _ := json.Marshal(reqOmitted); strings.Contains(string(b), "default_subdomain") {
+		t.Errorf("omitted default_subdomain serialized: %s", b)
+	}
+
+	disabled, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(`name: shop
+services:
+  web: { build: ., ports: ["80:80"] }
+x-houston:
+  health: /up
+  domains: [shop.example.com]
+  default_subdomain: false
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqDisabled := RequestFor(disabled)
+	if reqDisabled.DefaultSubdomain == nil || *reqDisabled.DefaultSubdomain {
+		t.Fatalf("disabled DefaultSubdomain = %v, want false", reqDisabled.DefaultSubdomain)
+	}
+	if b, _ := json.Marshal(reqDisabled); !strings.Contains(string(b), `"default_subdomain":false`) {
+		t.Errorf("false default_subdomain JSON = %s", b)
+	}
+
+	enabled, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(`name: shop
+services:
+  web: { build: ., ports: ["80:80"] }
+x-houston:
+  health: /up
+  default_subdomain: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqEnabled := RequestFor(enabled)
+	if reqEnabled.DefaultSubdomain == nil || !*reqEnabled.DefaultSubdomain {
+		t.Fatalf("enabled DefaultSubdomain = %v, want true", reqEnabled.DefaultSubdomain)
+	}
+	if b, _ := json.Marshal(reqEnabled); !strings.Contains(string(b), `"default_subdomain":true`) {
+		t.Errorf("true default_subdomain JSON = %s", b)
+	}
+}

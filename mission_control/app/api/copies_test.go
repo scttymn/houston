@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/scttymn/houston/mission_control/app"
 	"github.com/scttymn/houston/mission_control/app/models"
+	"github.com/scttymn/houston/mission_control/app/services/cloudflare"
+	"github.com/scttymn/houston/mission_control/app/services/cloudflare/cloudflaretest"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
@@ -410,7 +413,7 @@ func TestCopyAbandonedAfterHandoverFinishesGo(t *testing.T) {
 	if c := copyRow(t, a); c.Status != "go" {
 		t.Errorf("copy %+v", c)
 	}
-	if pending, _ := a.Jobs.Pending(t.Context()); len(pending) != 0 {
+	if pending, _ := a.Jobs.Pending(t.Context()); len(pending) != 1 || pending[0].Name != "init_project_dns" {
 		t.Errorf("pending %+v", pending)
 	}
 }
@@ -490,4 +493,388 @@ func TestWebhookRingsTheCopy(t *testing.T) {
 	}
 	exec(t, a, `UPDATE project_copies SET status = 'no_go'`)
 	empty(t, ring(h, "shop", "140.82.112.1", "{}", hook), 404, "a copy that didn't go")
+}
+
+func TestV1CopyInheritsDomainSettingsAndSkipsAutoConfigOffDNS(t *testing.T) {
+	a, h, fake := copyable(t)
+	exec(t, a, `UPDATE projects SET domains = '["shop.svnmns.com","custom.example.com"]', default_subdomain = 0, cloudflare_auto_config = 0 WHERE name = 'shop'`)
+
+	w := v1(h, "POST", "/projects/shop/copy", personal, `{"confirm":"shop"}`, nil)
+	if w.Code != 202 {
+		t.Fatalf("copy = %d %s", w.Code, w.Body.String())
+	}
+	q := models.New(a.DB.Read)
+	store, err := q.ProjectByName(t.Context(), "store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.DefaultSubdomain || store.CloudflareAutoConfig || !slices.Equal(store.Domains.V, []string{"custom.example.com"}) ||
+		store.DomainStates.V["custom.example.com"].State != "MANUAL" {
+		t.Errorf("copied domain settings = %+v", store)
+	}
+
+	j := claimed(t, claim(h, `{"runner":"houston-runner-1","wait":0}`))
+	id, token := int64(j.Deploy["id"].(float64)), j.Deploy["token"].(string)
+	kamalProxy(fake, []string{"custom.example.com"}, []string{"store.houston-copy.invalid"})
+	if w := ask(h, "POST", id, "handover", token); w.Code != 200 {
+		t.Fatalf("handover = %d %s", w.Code, w.Body.String())
+	}
+	store, _ = q.ProjectByName(t.Context(), "store")
+	if store.DomainStates.V["custom.example.com"].State != "MANUAL" {
+		t.Errorf("handover overwrote MANUAL state: %+v", store.DomainStates.V)
+	}
+}
+
+func TestV1CopyPromotesTargetDefaultSubdomainAndRefusesThirdPartyOwner(t *testing.T) {
+	t.Run("promotes target default subdomain when inherited from source custom domains", func(t *testing.T) {
+		a, h, _ := copyable(t)
+		exec(t, a, `UPDATE projects SET domains = '["store.svnmns.com"]', default_subdomain = 0 WHERE name = 'shop'`)
+
+		w := v1(h, "POST", "/projects/shop/copy", personal, `{"confirm":"shop"}`, nil)
+		if w.Code != 202 {
+			t.Fatalf("copy = %d %s", w.Code, w.Body.String())
+		}
+		store, err := models.New(a.DB.Read).ProjectByName(t.Context(), "store")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !store.DefaultSubdomain || len(store.Domains.V) != 0 || !slices.Equal(store.Hostnames("svnmns.com"), []string{"store.svnmns.com"}) {
+			t.Errorf("copied store = default:%v domains:%v hostnames:%v", store.DefaultSubdomain, store.Domains.V, store.Hostnames("svnmns.com"))
+		}
+	})
+
+	t.Run("refuses copy when unrelated project owns target default subdomain", func(t *testing.T) {
+		a, h, _ := copyable(t)
+		exec(t, a, `INSERT INTO projects (name, app_service, services, domains, health, port) VALUES ('other', 'web', '["web"]', '["store.svnmns.com"]', '/', 80)`)
+
+		w := v1(h, "POST", "/projects/shop/copy", personal, `{"confirm":"shop"}`, nil)
+		if w.Code != 422 || !strings.Contains(w.Body.String(), "store.svnmns.com already belongs to project other") {
+			t.Fatalf("copy = %d %s, want 422 cross-project refusal", w.Code, w.Body.String())
+		}
+		if _, err := models.New(a.DB.Read).ProjectByName(t.Context(), "store"); err == nil {
+			t.Error("store project was created despite cross-project conflict")
+		}
+	})
+}
+
+func TestHandoverSkipsCopyDomainPointingWhenTunnelUnset(t *testing.T) {
+	a, h, fake, id, token := copying(t)
+	exec(t, a, `UPDATE installations SET cloudflare_connected_at = CURRENT_TIMESTAMP, cloudflare_api_token = ?, tunnel_id = ''`, crypt.Of("cf-token"))
+	a.Cloudflare = "http://127.0.0.1:1"
+	h = a.Handler()
+	kamalProxy(fake, []string{"shop.svnmns.com", "shop.example.com"}, []string{"store.houston-copy.invalid"})
+
+	if w := ask(h, "POST", id, "handover", token); w.Code != 200 {
+		t.Fatalf("handover = %d %s", w.Code, w.Body.String())
+	}
+	store, err := models.New(a.DB.Read).ProjectByName(t.Context(), "store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.DomainStates.V["shop.example.com"].State != "AFTER FIRST GO" {
+		t.Errorf("pointCopyDomains ran despite empty tunnel_id: %+v", store.DomainStates.V)
+	}
+}
+
+func TestCopyHandoverQueuesInitDNSAndExposesStatus(t *testing.T) {
+	a, h, fake, id, token := copying(t)
+	cf := cloudflaretest.New(t)
+	cf.Zone("zbase", "svnmns.com", "active")
+	cf.Zone("zcom", "example.com", "active")
+	cf.Record("zcom", cloudflare.Record{Type: "CNAME", Name: "shop.example.com", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:shop"})
+	exec(t, a, `UPDATE installations SET dns_mode = 'per_host', cloudflare_zone_id = 'zbase', cloudflare_account_id = 'acct', tunnel_id = 'tun', cloudflare_api_token = ?, cloudflare_connected_at = CURRENT_TIMESTAMP`, crypt.Of("cf-token"))
+	a.Cloudflare = cf.URL
+	h = a.Handler()
+	kamalProxy(fake, []string{"shop.svnmns.com", "shop.example.com"}, []string{"store.houston-copy.invalid"})
+
+	before := answer(t, ask(h, "GET", id, "handover", token))
+	if before["handed_over_at"] != nil {
+		t.Fatalf("before handover status = %v, want handed_over_at=nil", before)
+	}
+
+	is(t, ask(h, "POST", id, "handover", token), 200, `{"handed_over":["shop.example.com"]}`)
+
+	for _, call := range cf.Calls() {
+		if strings.HasPrefix(call, "POST /zones/zbase/dns_records") {
+			t.Errorf("Handover ran PointFirstServe synchronously inside request: %s", call)
+		}
+	}
+	store, err := models.New(a.DB.Read).ProjectByName(t.Context(), "store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.DnsInitialized {
+		t.Errorf("store.DnsInitialized = true synchronously during Handover, want deferred to init_project_dns job")
+	}
+	pending, _ := a.Jobs.Pending(t.Context())
+	hasInit := false
+	for _, j := range pending {
+		if j.Name == "init_project_dns" {
+			hasInit = true
+		}
+	}
+	if !hasInit {
+		t.Errorf("pending jobs = %+v, want init_project_dns queued", pending)
+	}
+
+	w := ask(h, "GET", id, "handover", token)
+	if w.Code != 200 {
+		t.Fatalf("GET handover = %d %s", w.Code, w.Body.String())
+	}
+	status := answer(t, w)
+	if status["handed_over_at"] == nil {
+		t.Errorf("GET handover status = %v, want handed_over_at set", status)
+	}
+}
+
+func TestV1UndoCopyAllowedWhenNoGoAfterHandover(t *testing.T) {
+	a, h, fake, id, token := copying(t)
+	exec(t, a, `UPDATE project_copies SET handed_over = '["shop.example.com"]', handed_over_at = CURRENT_TIMESTAMP`)
+	report(h, id, token, `{"status":"no_go","error":"the handover failed: timed out"}`)
+	kamalProxy(fake, []string{"shop.svnmns.com"}, []string{"store.svnmns.com", "shop.example.com"})
+
+	w := v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 202 {
+		t.Fatalf("undo no_go handed-over copy = %d %s, want 202", w.Code, w.Body.String())
+	}
+	got := answer(t, w)
+	cp, _ := got["copy"].(map[string]any)
+	if cp["undone_at"] == nil || cp["handed_over_at"] != nil {
+		t.Errorf("copy after undo = %v", cp)
+	}
+}
+
+func TestCopyHandoverAndUndoUpdateMaintenanceRoutes(t *testing.T) {
+	a, h, fake, id, token := copying(t)
+	cf := cloudflaretest.New(t)
+	cf.Zone("zbase", "svnmns.com", "active")
+	cf.Zone("zcom", "example.com", "active")
+	cf.Record("zcom", cloudflare.Record{Type: "CNAME", Name: "shop.example.com", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:shop"})
+	exec(t, a, `UPDATE installations SET cloudflare_zone_id = 'zbase', cloudflare_account_id = 'acct', tunnel_id = 'tun', cloudflare_api_token = ?, cloudflare_connected_at = CURRENT_TIMESTAMP`, crypt.Of("cf-token"))
+	exec(t, a, `UPDATE projects SET maintenance_since = CURRENT_TIMESTAMP WHERE name = 'shop'`)
+	a.Cloudflare = cf.URL
+	h = a.Handler()
+	kamalProxy(fake, []string{"shop.svnmns.com", "shop.example.com"}, []string{"store.houston-copy.invalid"})
+
+	if w := ask(h, "POST", id, "handover", token); w.Code != 200 {
+		t.Fatalf("handover = %d %s", w.Code, w.Body.String())
+	}
+	pushed := cf.Tunnel("acct", "tun")
+	if pushed == "" {
+		t.Fatalf("Forward did not push maintenance routes when source was in maintenance")
+	}
+	if strings.Contains(pushed, `"shop.example.com"`) {
+		t.Errorf("Forward left moved host shop.example.com in maintenance routes: %s", pushed)
+	}
+	if !strings.Contains(pushed, `"shop.svnmns.com"`) {
+		t.Errorf("Forward dropped shop.svnmns.com from maintenance routes: %s", pushed)
+	}
+
+	report(h, id, token, `{"status":"go"}`)
+	kamalProxy(fake, []string{"shop.svnmns.com"}, []string{"store.svnmns.com", "shop.example.com"})
+	if w := v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil); w.Code != 202 {
+		t.Fatalf("undo = %d %s", w.Code, w.Body.String())
+	}
+	pushedAfterUndo := cf.Tunnel("acct", "tun")
+	if !strings.Contains(pushedAfterUndo, `"shop.example.com"`) {
+		t.Errorf("Undo did not restore shop.example.com to source maintenance routes: %s", pushedAfterUndo)
+	}
+}
+
+func TestV1UndoNoGoCopyRetryableWhenDeletionRefused(t *testing.T) {
+	a, h, fake, id, token := copying(t)
+	exec(t, a, `UPDATE project_copies SET handed_over = '["shop.example.com"]', handed_over_at = CURRENT_TIMESTAMP`)
+	report(h, id, token, `{"status":"no_go","error":"the handover failed: timed out"}`)
+	exec(t, a, `INSERT INTO backup_runs (project_id, location_id, kind, reason, status, heartbeat_at) VALUES (2, 1, 'auto', 'manual', 'running', ?)`, time.Now())
+	kamalProxy(fake, []string{"shop.svnmns.com"}, []string{"store.svnmns.com", "shop.example.com"})
+
+	w := v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "backup of store is running") {
+		t.Fatalf("undo while backup running = %d %s, want 422", w.Code, w.Body.String())
+	}
+	for _, call := range fake.Calls() {
+		if len(call.Args) > 2 && call.Args[2] == "sh" {
+			t.Errorf("Undo ran kamal-proxy before checking deletion eligibility: %v", call.Args)
+		}
+	}
+	if cp := copyRow(t, a); !cp.HandedOverAt.Valid || cp.UndoneAt.Valid {
+		t.Fatalf("refused undo mutated copy state: %+v", cp)
+	}
+
+	exec(t, a, `UPDATE backup_runs SET status = 'go' WHERE project_id = 2`)
+	w = v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 202 {
+		t.Fatalf("retry undo after backup finished = %d %s, want 202", w.Code, w.Body.String())
+	}
+	if cp := copyRow(t, a); !cp.UndoneAt.Valid || cp.HandedOverAt.Valid {
+		t.Errorf("copy after retried undo = %+v", cp)
+	}
+}
+
+type cancelOnExec struct {
+	dockercmd.Downloader
+	cancel func()
+}
+
+func (c cancelOnExec) Run(ctx context.Context, args []string, o dockercmd.Opts) dockercmd.Result {
+	if len(args) > 2 && args[2] == "sh" {
+		c.cancel()
+	}
+	return c.Downloader.Run(ctx, args, o)
+}
+
+func TestV1UndoCompletesDeletionAndEnqueueOnClientDisconnect(t *testing.T) {
+	a, _, fake, id, token := copying(t)
+	exec(t, a, `UPDATE project_copies SET handed_over = '["shop.example.com"]', handed_over_at = CURRENT_TIMESTAMP`)
+	report(a.Handler(), id, token, `{"status":"no_go","error":"the handover failed: timed out"}`)
+	kamalProxy(fake, []string{"shop.svnmns.com"}, []string{"store.svnmns.com", "shop.example.com"})
+
+	reqCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.DockerCLI = cancelOnExec{Downloader: fake, cancel: cancel}
+	h := a.Handler()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/store/copy/undo", strings.NewReader(`{"confirm":"store"}`)).WithContext(reqCtx)
+	req.RemoteAddr = "203.0.113.7:40000"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+personal)
+	h.ServeHTTP(rec, req)
+
+	cp := copyRow(t, a)
+	if !cp.UndoneAt.Valid || cp.HandedOverAt.Valid {
+		t.Errorf("copy not marked undone after client disconnect: %+v", cp)
+	}
+	var deletions int
+	a.DB.Read.QueryRow(`SELECT count(*) FROM project_deletions WHERE name = 'store' AND status = 'queued'`).Scan(&deletions)
+	if deletions != 1 {
+		t.Errorf("queued deletions = %d, want 1", deletions)
+	}
+	pending, _ := a.Jobs.Pending(t.Context())
+	hasDelete := false
+	for _, j := range pending {
+		if j.Name == "delete_project" {
+			hasDelete = true
+		}
+	}
+	if !hasDelete {
+		t.Errorf("pending jobs = %+v, want delete_project enqueued despite client disconnect", pending)
+	}
+}
+
+type hookOnExec struct {
+	dockercmd.Downloader
+	onSh func()
+}
+
+func (h hookOnExec) Run(ctx context.Context, args []string, o dockercmd.Opts) dockercmd.Result {
+	res := h.Downloader.Run(ctx, args, o)
+	if len(args) > 2 && args[2] == "sh" && h.onSh != nil {
+		h.onSh()
+	}
+	return res
+}
+
+func TestV1UndoNoGoCopyRetryableWhenBackupStartsDuringBack(t *testing.T) {
+	a, _, fake, id, token := copying(t)
+	exec(t, a, `UPDATE project_copies SET handed_over = '["shop.example.com"]', handed_over_at = CURRENT_TIMESTAMP`)
+	report(a.Handler(), id, token, `{"status":"no_go","error":"the handover failed: timed out"}`)
+	kamalProxy(fake, []string{"shop.svnmns.com"}, []string{"store.svnmns.com", "shop.example.com"})
+
+	startedBackup := false
+	a.DockerCLI = hookOnExec{
+		Downloader: fake,
+		onSh: func() {
+			if startedBackup {
+				return
+			}
+			startedBackup = true
+			exec(t, a, `INSERT INTO backup_runs (project_id, location_id, kind, reason, status, heartbeat_at) VALUES (2, 1, 'auto', 'manual', 'running', ?)`, time.Now())
+		},
+	}
+	h := a.Handler()
+
+	w := v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "backup of store is running") {
+		t.Fatalf("first undo when backup started mid-Back = %d %s, want 422 mentioning backup", w.Code, w.Body.String())
+	}
+	if cp := copyRow(t, a); !cp.HandedOverAt.Valid || cp.UndoneAt.Valid || len(cp.HandedOver.V) != 0 {
+		t.Fatalf("copy state after refused deletion = %+v, want handed_over_at kept, undone_at NULL, handed_over empty", cp)
+	}
+
+	exec(t, a, `UPDATE backup_runs SET status = 'go' WHERE project_id = 2`)
+	w = v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 202 {
+		t.Fatalf("retry undo after backup finished = %d %s, want 202", w.Code, w.Body.String())
+	}
+	if cp := copyRow(t, a); !cp.UndoneAt.Valid || cp.HandedOverAt.Valid {
+		t.Errorf("copy after retried undo = %+v, want undone_at set and handed_over_at cleared", cp)
+	}
+}
+
+func TestV1UndoCopyChainedWithActiveAndFailedChildCopy(t *testing.T) {
+	a, h, fake, id, token := copying(t)
+	kamalProxy(fake, []string{"shop.svnmns.com", "shop.example.com"}, []string{"store.houston-copy.invalid"})
+	if w := ask(h, "POST", id, "handover", token); w.Code != 200 {
+		t.Fatalf("handover = %d %s", w.Code, w.Body.String())
+	}
+	report(h, id, token, `{"status":"go"}`)
+	kamalProxy(fake, []string{"shop.svnmns.com"}, []string{"store.svnmns.com", "shop.example.com"})
+
+	exec(t, a, `INSERT INTO projects (id, name, app_service, services, domains, health, port) VALUES (3, 'mart', 'web', '["web"]', '["shop.example.com"]', '/up', 3000)`)
+	exec(t, a, `INSERT INTO deploys (id, project_id, number, kind, status, sha, ref, heartbeat_at) VALUES (99, 3, 1, 'copy', 'in_flight', ?, 'refs/heads/main', CURRENT_TIMESTAMP)`, sha1)
+	exec(t, a, `INSERT INTO project_copies (id, project_id, from_project_id, deploy_id, from_name, to_name, sha, requested_by, status) VALUES (2, 3, 2, 99, 'store', 'mart', ?, 'admin', 'running')`, sha1)
+
+	callsBefore := len(fake.Calls())
+	w := v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "mart") {
+		t.Fatalf("undo while mart running = %d %s, want 422 mentioning mart", w.Code, w.Body.String())
+	}
+	if len(fake.Calls()) != callsBefore {
+		t.Errorf("undo touched kamal-proxy while mart running: %v", fake.Calls()[callsBefore:])
+	}
+	var deletions int
+	a.DB.Read.QueryRow(`SELECT count(*) FROM project_deletions WHERE name = 'store'`).Scan(&deletions)
+	if deletions != 0 {
+		t.Fatalf("store deletion queued while mart running: %d", deletions)
+	}
+
+	w = v1(h, "DELETE", "/projects/store", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "mart") {
+		t.Fatalf("delete store while mart running = %d %s, want 422 mentioning mart", w.Code, w.Body.String())
+	}
+
+	exec(t, a, `INSERT INTO projects (id, name, app_service, services, domains, health, port) VALUES (4, 'other', 'web', '["web"]', '[]', '/up', 3000)`)
+	w = v1(h, "POST", "/projects/other/domains", personal, `{"domain":"mart.svnmns.com"}`, nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "mart") {
+		t.Fatalf("AddDomain for pending copy host = %d %s, want 422 mentioning mart", w.Code, w.Body.String())
+	}
+	w = post(h, "POST", "/api/projects/sync", payload(map[string]any{"name": "fresh", "services": []string{"web"}, "variables": []any{}, "domains": []string{"mart.svnmns.com"}}), nil)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "mart") {
+		t.Fatalf("first-link sync for pending copy host = %d %s, want 422 mentioning mart", w.Code, w.Body.String())
+	}
+
+	exec(t, a, `UPDATE deploys SET status = 'no_go', error = 'build failed' WHERE id = 99`)
+	exec(t, a, `UPDATE project_copies SET status = 'no_go', error = 'build failed' WHERE id = 2`)
+
+	w = v1(h, "POST", "/projects/store/copy/undo", personal, `{"confirm":"store"}`, nil)
+	if w.Code != 202 {
+		t.Fatalf("undo after mart failed = %d %s, want 202", w.Code, w.Body.String())
+	}
+	shop, err := models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(shop.Domains.V, "shop.example.com") {
+		t.Errorf("shop.Domains after undo = %v, want shop.example.com restored", shop.Domains.V)
+	}
+	var lastScript string
+	for _, c := range fake.Calls() {
+		if len(c.Args) > 2 && c.Args[2] == "sh" {
+			lastScript = c.Args[len(c.Args)-1]
+		}
+	}
+	if !strings.Contains(lastScript, "kamal-proxy deploy shop-web --target aaa:80 --host shop.svnmns.com --host shop.example.com ") {
+		t.Errorf("kamal-proxy script = %s, want shop.example.com returned to shop-web", lastScript)
+	}
 }

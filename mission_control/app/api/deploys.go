@@ -55,10 +55,22 @@ func (c Controller) StartDeploy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	c.cleanUpCopies(ctx, started.CleanUp)
+	c.enqueueInitDNS(ctx, started.AbandonedGo)
 	c.Live.Refresh(FlightBoard, "")
 	var tookOver *int64
 	if started.TookOver > 0 {
 		tookOver = &started.TookOver
 	}
-	return web.JSON(w, http.StatusCreated, map[string]any{"id": started.Deploy.ID, "number": started.Deploy.Number, "token": started.Token, "took_over": tookOver})
+	inst, err := models.New(c.DB.Read).CurrentInstallation(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return web.JSON(w, http.StatusCreated, map[string]any{
+		"id":        started.Deploy.ID,
+		"number":    started.Deploy.Number,
+		"token":     started.Token,
+		"took_over": tookOver,
+		"host":      started.Project.PrimaryHost(inst.BaseDomain),
+		"hosts":     started.Project.Hostnames(inst.BaseDomain),
+	})
 }

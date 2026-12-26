@@ -12,7 +12,7 @@ import (
 )
 
 const copyCameFrom = `-- name: CopyCameFrom :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE project_id = ? AND status = 'go' AND undone_at IS NULL AND from_project_id IS NOT NULL ORDER BY id DESC LIMIT 1
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies WHERE project_id = ? AND (status = 'go' OR (status = 'no_go' AND handed_over_at IS NOT NULL)) AND undone_at IS NULL AND from_project_id IS NOT NULL ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) CopyCameFrom(ctx context.Context, projectID sql.NullInt64) (ProjectCopy, error) {
@@ -36,12 +36,13 @@ func (q *Queries) CopyCameFrom(ctx context.Context, projectID sql.NullInt64) (Pr
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
 
 const copyWentTo = `-- name: CopyWentTo :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE from_project_id = ? AND status = 'go' AND undone_at IS NULL AND project_id IS NOT NULL ORDER BY id DESC LIMIT 1
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies WHERE from_project_id = ? AND (status = 'go' OR (status = 'no_go' AND handed_over_at IS NOT NULL)) AND undone_at IS NULL AND project_id IS NOT NULL ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) CopyWentTo(ctx context.Context, fromProjectID sql.NullInt64) (ProjectCopy, error) {
@@ -65,6 +66,7 @@ func (q *Queries) CopyWentTo(ctx context.Context, fromProjectID sql.NullInt64) (
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
@@ -227,7 +229,7 @@ func (q *Queries) ReadyLocations(ctx context.Context) ([]StorageLocation, error)
 }
 
 const recentFailedCopyFrom = `-- name: RecentFailedCopyFrom :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies c WHERE c.from_project_id = ?1 AND c.status = 'no_go' AND c.updated_at >= ?2
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies c WHERE c.from_project_id = ?1 AND c.status = 'no_go' AND c.handed_over_at IS NULL AND c.updated_at >= ?2
   AND NOT EXISTS (SELECT 1 FROM project_copies later WHERE later.from_project_id = ?1 AND later.status = 'go' AND later.id > c.id)
 ORDER BY c.id DESC LIMIT 1
 `
@@ -258,6 +260,7 @@ func (q *Queries) RecentFailedCopyFrom(ctx context.Context, arg RecentFailedCopy
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }

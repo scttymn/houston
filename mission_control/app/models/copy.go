@@ -56,6 +56,9 @@ func RequestCopy(ctx context.Context, d *db.DB, read RepoReader, from Project, c
 	if err := refuseWhileDeleting(ctx, q, from); err != nil {
 		return ProjectCopy{}, err
 	}
+	if err := RefuseIfDomainLeased(ctx, q, from, now); err != nil {
+		return ProjectCopy{}, err
+	}
 	latest, err := q.DeploySummaries(ctx, DeploySummariesParams{ProjectID: from.ID, Limit: 1})
 	if err != nil {
 		return ProjectCopy{}, err
@@ -105,13 +108,56 @@ func RequestCopy(ctx context.Context, d *db.DB, read RepoReader, from Project, c
 		}
 		return refuse("%s", sentence(parts))
 	}
+	inst, err := q.CurrentInstallation(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ProjectCopy{}, err
+	}
+	base := inst.BaseDomain
 	var copied ProjectCopy
 	err = d.Tx(ctx, func(tx *db.Tx) error {
 		q := New(tx)
-		p, _, err := s.Save(ctx, tx, now)
+		fresh, err := q.ProjectByID(ctx, from.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Refused{from.Name + " is gone"}
+		}
 		if err != nil {
 			return err
 		}
+		from = fresh
+		if active, err := q.ActiveCopyFrom(ctx, sql.NullInt64{Int64: from.ID, Valid: true}); err == nil {
+			return Refused{fmt.Sprintf("%s is already being copied to %s", from.Name, active.ToName)}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if busy, err := q.BusyDeploy(ctx, from.ID); err == nil {
+			what := "deploy"
+			if busy.Restore() {
+				what = "restore"
+			}
+			return Refused{fmt.Sprintf("%s #%d is %s; wait for #%d", what, busy.Number, busy.StatusWords(), busy.Number)}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if run, err := q.BusyBackupRun(ctx, from.ID); err == nil {
+			what := "a backup"
+			if run.Operation == "restore" {
+				what = "a restore's data"
+			}
+			return Refused{fmt.Sprintf("%s of %s is %s; wait for it", what, from.Name, run.Status)}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := refuseWhileDeleting(ctx, q, from); err != nil {
+			return err
+		}
+		if err := RefuseIfDomainLeased(ctx, q, from, now); err != nil {
+			return err
+		}
+		saved, err := s.saveForCopy(ctx, tx, from, base, now)
+		if err != nil {
+			return err
+		}
+		p := saved.Project
 		if err := q.SetRepo(ctx, SetRepoParams{RepoUrl: from.RepoUrl, Branch: from.Branch, ComposePath: from.ComposePath, DeployKeyPrivate: from.DeployKeyPrivate,
 			DeployKeyPublic: from.DeployKeyPublic, WebhookSecret: from.WebhookSecret, UpdatedAt: now, ID: p.ID}); err != nil {
 			return err

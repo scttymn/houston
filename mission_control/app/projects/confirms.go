@@ -216,7 +216,8 @@ func (c Controller) copying(r *http.Request) (Copy, error) {
 	} else {
 		cp.Refusal = p.Name + "'s latest deploy doesn't propose a copy"
 	}
-	theirs := append([]string{cp.To + "." + inst.BaseDomain}, p.Domains.V...)
+	custom, defaultSub := models.InheritedDomains(p, cp.To, inst.BaseDomain)
+	theirs := models.Project{Name: cp.To, DefaultSubdomain: defaultSub, Domains: models.Names{V: custom}}.Hostnames(inst.BaseDomain)
 	for _, host := range p.Hostnames(inst.BaseDomain) {
 		if slices.Contains(theirs, host) {
 			cp.Shared = append(cp.Shared, host)
@@ -341,8 +342,8 @@ func (c Controller) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h := handover.Handover{DB: c.DB, Docker: c.Docker, Installation: inst, Cloudflare: c.Cloudflare}
-	deletion, err := h.Undo(ctx, p, cp, r.PostFormValue("confirm"), by(r), time.Now())
+	h := handover.Handover{DB: c.DB, Docker: c.Docker, Installation: inst, Cloudflare: c.Cloudflare, Services: c.Services, Log: c.Log}
+	deletion, err := h.Undo(ctx, cp, r.PostFormValue("confirm"), by(r), time.Now())
 	var refused models.Refused
 	if errors.As(err, &refused) {
 		return c.back(w, r, p, "alert", refused.Msg, "")
@@ -350,7 +351,7 @@ func (c Controller) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.Delete.Enqueue(ctx, models.DeletionArgs{ID: deletion.ID}); err != nil {
+	if _, err := c.Delete.Enqueue(context.WithoutCancel(ctx), models.DeletionArgs{ID: deletion.ID}); err != nil {
 		return err
 	}
 	c.Live.Refresh(FlightBoard, "")
@@ -433,7 +434,7 @@ func (c Controller) CreateDeletion(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	if _, err := c.Delete.Enqueue(ctx, models.DeletionArgs{ID: deletion.ID}); err != nil {
+	if _, err := c.Delete.Enqueue(context.WithoutCancel(ctx), models.DeletionArgs{ID: deletion.ID}); err != nil {
 		return err
 	}
 	c.Live.Refresh(FlightBoard, "")

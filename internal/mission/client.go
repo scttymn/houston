@@ -35,16 +35,31 @@ type BusyError struct {
 
 func (e *BusyError) Error() string { return e.Message }
 
-const ClientTimeout = 30 * time.Second
+type RefusedError struct {
+	Message string
+}
+
+func (e *RefusedError) Error() string { return e.Message }
+
+const (
+	ClientTimeout   = 30 * time.Second
+	HandoverTimeout = 5 * time.Minute
+)
 
 type Client struct {
-	URL   string
-	token string
-	http  *http.Client
+	URL          string
+	token        string
+	http         *http.Client
+	handoverHTTP *http.Client
 }
 
 func New(baseURL, token string) *Client {
-	return &Client{URL: strings.TrimRight(baseURL, "/"), token: token, http: &http.Client{Timeout: ClientTimeout}}
+	return &Client{
+		URL:          strings.TrimRight(baseURL, "/"),
+		token:        token,
+		http:         &http.Client{Timeout: ClientTimeout},
+		handoverHTTP: &http.Client{Timeout: HandoverTimeout},
+	}
 }
 
 func FromEnvironment(getenv func(string) string, home string) (*Client, error) {
@@ -79,6 +94,7 @@ type SyncRequest struct {
 	AppService        string     `json:"app_service"`
 	Services          []string   `json:"services"`
 	Domains           []string   `json:"domains"`
+	DefaultSubdomain  *bool      `json:"default_subdomain,omitempty"`
 	Variables         []Variable `json:"variables"`
 	Health            string     `json:"health"`
 	Port              int        `json:"port"`
@@ -122,8 +138,10 @@ type SyncResult struct {
 	Generation int                    `json:"generation"`
 	Project    string                 `json:"project"`
 	Host       string                 `json:"host"`
+	Hosts      []string               `json:"hosts,omitempty"`
 	DNS        string                 `json:"dns"`
 	Domains    map[string]DomainState `json:"domains"`
+	Warnings   []string               `json:"warnings,omitempty"`
 }
 
 type DomainState struct {
@@ -175,6 +193,8 @@ type Deploy struct {
 	Number              int      `json:"number"`
 	Token               string   `json:"token"`
 	TookOver            int      `json:"took_over"`
+	Host                string   `json:"host,omitempty"`
+	Hosts               []string `json:"hosts,omitempty"`
 	Fresh               bool     `json:"fresh"`
 	Kind                string   `json:"kind"`
 	Generation          int      `json:"generation"`
@@ -235,6 +255,13 @@ func (c *Client) Report(ctx context.Context, d Deploy, p Progress) error {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, headers map[string]string, payload any) (int, []byte, error) {
+	return c.doWith(ctx, c.http, method, path, headers, payload)
+}
+
+func (c *Client) doWith(ctx context.Context, client *http.Client, method, path string, headers map[string]string, payload any) (int, []byte, error) {
+	if client == nil {
+		client = c.http
+	}
 	var reqBody io.Reader
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -252,7 +279,7 @@ func (c *Client) do(ctx context.Context, method, path string, headers map[string
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	res, err := c.http.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("can't reach Mission Control at %s: %w", c.URL, err)
 	}
@@ -309,13 +336,21 @@ func (c *Client) CopyDataStatus(ctx context.Context, d Deploy) (Snapshot, error)
 	return c.deployRun(ctx, http.MethodGet, d, "copy_data")
 }
 
+type HandoverStatus struct {
+	HandedOver   []string   `json:"handed_over"`
+	HandedOverAt *time.Time `json:"handed_over_at"`
+}
+
 func (c *Client) Handover(ctx context.Context, d Deploy) ([]string, error) {
-	status, body, err := c.do(ctx, http.MethodPost, "/api/deploys/"+strconv.Itoa(d.ID)+"/handover", map[string]string{"X-Houston-Deploy-Token": d.Token}, nil)
+	status, body, err := c.doWith(ctx, c.handoverHTTP, http.MethodPost, "/api/deploys/"+strconv.Itoa(d.ID)+"/handover", map[string]string{"X-Houston-Deploy-Token": d.Token}, nil)
 	if err != nil {
 		return nil, err
 	}
 	if status == http.StatusConflict {
 		return nil, fmt.Errorf("%w: %s", ErrTakenOver, message(body))
+	}
+	if status == http.StatusUnprocessableEntity {
+		return nil, &RefusedError{Message: message(body)}
 	}
 	if status != http.StatusOK {
 		return nil, errors.New(message(body))
@@ -324,6 +359,21 @@ func (c *Client) Handover(ctx context.Context, d Deploy) ([]string, error) {
 		HandedOver []string `json:"handed_over"`
 	}
 	return moved.HandedOver, json.Unmarshal(body, &moved)
+}
+
+func (c *Client) HandoverStatus(ctx context.Context, d Deploy) (HandoverStatus, error) {
+	var out HandoverStatus
+	status, body, err := c.doWith(ctx, c.handoverHTTP, http.MethodGet, "/api/deploys/"+strconv.Itoa(d.ID)+"/handover", map[string]string{"X-Houston-Deploy-Token": d.Token}, nil)
+	if err != nil {
+		return out, err
+	}
+	if status == http.StatusConflict {
+		return out, fmt.Errorf("%w: %s", ErrTakenOver, message(body))
+	}
+	if status != http.StatusOK {
+		return out, errors.New(message(body))
+	}
+	return out, json.Unmarshal(body, &out)
 }
 
 func (c *Client) RestoreData(ctx context.Context, d Deploy) (Snapshot, error) {

@@ -27,7 +27,7 @@ func shop(t *testing.T) (*app.App, *browser) {
 		(2, 'b2', 's3', '{"bucket":"b"}', FALSE, CURRENT_TIMESTAMP)`)
 	must(t, a, `INSERT INTO projects (id, name, app_service, services, domains, domain_states, variables, volumes, health, port, deploy_rule, details,
 		repo_url, branch, compose_path, deploy_key_private, webhook_secret) VALUES
-		(1, 'shop', 'web', '["web","db"]', '["shop.svnmns.com","shop.example.com"]', '{"shop.example.com":{"state":"DNS OK","reason":null}}',
+		(1, 'shop', 'web', '["web","db"]', '["shop.example.com"]', '{"shop.example.com":{"state":"DNS OK","reason":null}}',
 			'[{"name":"SECRET_KEY_BASE","required":true},{"name":"DB_PASSWORD","required":true},{"name":"SENTRY_DSN","required":false},{"name":"API_TOKEN","required":false}]',
 			'[{"name":"data","path":"/rails/storage"},{"name":"cache","path":"/cache"}]', '/up', 3000, '{"on":"commit","branch":"main"}',
 			'{"images":{"db":"postgres:17"},"cpus":"2","memory":"2 GB","console":"bin/rails console"}',
@@ -58,7 +58,11 @@ func TestProjectPage(t *testing.T) {
 		`<span class="mono console-box__label">CONSOLE · RUNS <span>bin/rails console</span> FROM COMPOSE.YML</span>`,
 		`<span class="mono facts-strip__sha">2222222</span>`, `<span>Every commit to main</span>`, `<span>2 CPUs · 2 GB</span>`,
 		`<span class="mono facts-strip__label">SERVICES · 1</span>`, `<span class="mono service__image">postgres:17</span>`, `<span>GitHub · scttymn/shop</span>`,
-		`<a data-action="section-nav#choose" href="#webhook">Connect pushes</a>`, `<a data-action="section-nav#choose" href="#danger">Danger zone</a>`,
+		`<a data-action="section-nav#choose" href="#webhook">Connect pushes</a>`, `<a data-action="section-nav#choose" href="#domains">Domains</a>`, `<a data-action="section-nav#choose" href="#danger">Danger zone</a>`,
+		`<section class="panel domains" id="domains">`, `data-domain="shop.svnmns.com"`, `DEFAULT`, `data-domain="shop.example.com"`, `CUSTOM`,
+		`action="/projects/shop/domains/shop.example.com"`, `action="/projects/shop/domains"`, `name="domain"`, `Add domain`,
+		`data-setting="default-subdomain"`, `action="/projects/shop/domains/default_subdomain"`,
+		`data-setting="cloudflare-auto-config"`, `action="/projects/shop/domains/cloudflare"`,
 		`<dd class="mono">https://hooks.svnmns.com/shop</dd>`, "whsec-shown", `value="git@github.com:scttymn/shop.git"`,
 		`<span class="mono eyebrow">12 DEPLOYS</span>`, `data-deploy="12"`, `<span class="mono muted">1m 48s</span>`,
 		`<span class="mono muted pager__range">1–10 of 12</span>`, `<span class="mono">Page 1 of 2</span>`, `href="/projects/shop?page=2">Older →</a>`,
@@ -132,7 +136,13 @@ func TestProjectPageNotices(t *testing.T) {
 	contains(t, b.do("GET", "/projects/store", nil).Body.String(), `store was copied from shop, which is still there`,
 		`<strong>Undo the copy from shop.</strong>`, `action="/projects/store/copy/undo"`)
 
-	must(t, a, `UPDATE project_copies SET status = 'no_go', error = 'kamal deploy failed', log = 'Build ok'||char(10)||'Deploy failed'||char(10)`)
+	must(t, a, `UPDATE project_copies SET status = 'no_go', handed_over_at = CURRENT_TIMESTAMP, error = 'stopped; it serves the hosts it took, so store is kept'`)
+	contains(t, b.do("GET", "/projects/store", nil).Body.String(), `<strong>Undo the copy from shop.</strong>`, `action="/projects/store/copy/undo"`)
+	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "store was removed") {
+		t.Error("handed-over no_go copy shown as removed on source page")
+	}
+
+	must(t, a, `UPDATE project_copies SET status = 'no_go', handed_over_at = NULL, error = 'kamal deploy failed', log = 'Build ok'||char(10)||'Deploy failed'||char(10)`)
 	contains(t, b.do("GET", "/projects/shop", nil).Body.String(), `The copy to store failed: kamal deploy failed.`,
 		`<details class="copy-log"><summary>Its log</summary><pre class="mono log">Build ok
 Deploy failed
@@ -258,7 +268,93 @@ func TestProjectPageDeploys(t *testing.T) {
 func TestProjectPagePerHost(t *testing.T) {
 	a, b := shop(t)
 	must(t, a, `UPDATE installations SET dns_mode = 'per_host'`)
-	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "WILDCARD") || !strings.Contains(page, `class="host-chip host-chip--unknown" href="https://shop.svnmns.com"`) {
-		t.Errorf("per host:\n%s", page)
+	page := b.do("GET", "/projects/shop", nil).Body.String()
+	if strings.Contains(page, "WILDCARD") || strings.Contains(page, "host-chip--unknown") {
+		t.Errorf("disconnected per_host had wildcard or unknown:\n%s", page)
 	}
+	contains(t, page,
+		`class="host-chip host-chip--manual" href="https://shop.svnmns.com"`,
+		`title="Cloudflare isn&#39;t connected">MANUAL</small>`,
+		`data-domain="shop.svnmns.com"`,
+		`<span class="mono domain-state domain-state--manual">MANUAL</span>`,
+		`Cloudflare isn&#39;t connected`)
+
+	must(t, a, `UPDATE installations SET cloudflare_connected_at = CURRENT_TIMESTAMP, cloudflare_zone_id = 'zbase', cloudflare_account_id = 'acct', tunnel_id = 'tun', cloudflare_api_token = ?`, crypt.Of("cf-token"))
+	page = b.do("GET", "/projects/shop", nil).Body.String()
+	if strings.Contains(page, "WILDCARD") || strings.Contains(page, "host-chip--unknown") {
+		t.Errorf("connected per_host had wildcard or unknown:\n%s", page)
+	}
+	contains(t, page,
+		`class="host-chip host-chip--dns-ok" href="https://shop.svnmns.com"`,
+		`class="mono domain-state domain-state--dns-ok" title="">DNS OK</small>`,
+		`data-domain="shop.svnmns.com"`,
+		`<span class="mono domain-state domain-state--dns-ok">DNS OK</span>`)
+}
+
+func TestProjectPageDomains(t *testing.T) {
+	a, b := shop(t)
+	must(t, a, `DELETE FROM deploys WHERE project_id = 1`)
+	must(t, a, `UPDATE projects SET domain_states = '{"shop.example.com":{"state":"AFTER FIRST GO","reason":"pointed here once a deploy of shop is GO"}}' WHERE id = 1`)
+
+	follow := func(path string, form url.Values) string {
+		t.Helper()
+		w := b.do("POST", path, form)
+		if w.Code != 303 && w.Code != 302 {
+			t.Fatalf("POST %s = %d\n%s", path, w.Code, w.Body.String())
+		}
+		if loc := location(w); loc != "/projects/shop#domains" {
+			t.Fatalf("POST %s redirect = %q, want /projects/shop#domains", path, loc)
+		}
+		return b.do("GET", "/projects/shop", nil).Body.String()
+	}
+
+	page := follow("/projects/shop/domains", url.Values{"domain": {"  Extra.Example.COM "}})
+	contains(t, page, `<span class="notice__text">extra.example.com added.</span>`, `data-domain="extra.example.com"`, `href="https://extra.example.com"`)
+
+	page = follow("/projects/shop/domains", url.Values{"domain": {"not a domain"}})
+	contains(t, page, `<div class="notice notice--nogo">`, `isn&#39;t a valid hostname`)
+
+	page = follow("/projects/shop/domains/extra.example.com", url.Values{"_method": {"delete"}})
+	contains(t, page, `<span class="notice__text">extra.example.com removed.</span>`)
+	if strings.Contains(page, `data-domain="extra.example.com"`) {
+		t.Error("removed domain still shown")
+	}
+
+	page = follow("/projects/shop/domains/default_subdomain", url.Values{"_method": {"patch"}, "enabled": {"0"}})
+	contains(t, page, `Default subdomain turned off.`, `data-domain="shop.example.com"`, `disabled`)
+	if strings.Contains(page, `data-domain="shop.svnmns.com"`) {
+		t.Error("disabled default subdomain still listed as active")
+	}
+
+	page = follow("/projects/shop/domains/shop.example.com", url.Values{"_method": {"delete"}})
+	contains(t, page, `<div class="notice notice--nogo">`, `can&#39;t remove last domain while default_subdomain is off`)
+
+	page = follow("/projects/shop/domains/default_subdomain", url.Values{"_method": {"patch"}, "enabled": {"1"}})
+	contains(t, page, `Default subdomain turned on.`, `data-domain="shop.svnmns.com"`)
+
+	page = follow("/projects/shop/domains/shop.example.com", url.Values{"_method": {"delete"}})
+	contains(t, page, `Add a custom domain before turning the default subdomain off.`)
+	page = follow("/projects/shop/domains/default_subdomain", url.Values{"_method": {"patch"}, "enabled": {"0"}})
+	contains(t, page, `<div class="notice notice--nogo">`, `add a custom domain before turning default_subdomain off`)
+
+	page = follow("/projects/shop/domains/cloudflare", url.Values{"_method": {"patch"}, "enabled": {"0"}})
+	contains(t, page, `Cloudflare auto-config turned off`,
+		`class="host-chip host-chip--manual" href="https://shop.svnmns.com"`,
+		`title="Cloudflare auto-config is off; manage DNS yourself">MANUAL</small>`)
+
+	page = follow("/projects/shop/domains/cloudflare", url.Values{"_method": {"patch"}, "enabled": {"1"}})
+	contains(t, page, `Cloudflare auto-config turned on.`, `host-chip--wildcard`)
+
+	must(t, a, `INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (1, 1, 'in_flight', ?, 'refs/heads/main', CURRENT_TIMESTAMP)`, sha)
+	page = follow("/projects/shop/domains", url.Values{"domain": {"busy.example.com"}})
+	contains(t, page, `<div class="notice notice--nogo">`, `deploy #1 is in flight`)
+
+	must(t, a, `UPDATE deploys SET status = 'go' WHERE project_id = 1 AND number = 1`)
+	fake := cloudflaretest.New(t)
+	fake.Zone("zbase", "svnmns.com", "active")
+	a.Cloudflare = fake.URL
+	must(t, a, `UPDATE installations SET cloudflare_connected_at = CURRENT_TIMESTAMP, cloudflare_zone_id = 'zbase', cloudflare_account_id = 'acct', tunnel_id = 'tun', cloudflare_api_token = ?`, crypt.Of("cf-token"))
+	b.h = a.Handler()
+	page = follow("/projects/shop/domains", url.Values{"domain": {"unknown.org"}})
+	contains(t, page, `<div class="notice notice--nogo">`, `ZONE NOT IN CLOUDFLARE YET`)
 }

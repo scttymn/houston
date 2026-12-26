@@ -66,15 +66,25 @@ func NewToken() string {
 }
 
 type Started struct {
-	Deploy   Deploy
-	Token    string
-	TookOver int64
-	CleanUp  []int64
+	Deploy      Deploy
+	Project     Project
+	Token       string
+	TookOver    int64
+	CleanUp     []int64
+	AbandonedGo []int64
 }
 
 func StartDeploy(ctx context.Context, tx *db.Tx, p Project, sha, ref string, now time.Time) (Started, error) {
 	q := New(tx)
+	fresh, err := q.ProjectByID(ctx, p.ID)
+	if err != nil {
+		return Started{}, err
+	}
+	p = fresh
 	if err := refuseWhileDeleting(ctx, q, p); err != nil {
+		return Started{}, err
+	}
+	if err := RefuseIfDomainLeased(ctx, q, p, now); err != nil {
 		return Started{}, err
 	}
 	cleaning, err := q.RegistryCleaning(ctx, sql.NullTime{Time: now.Add(-RegistryCleanupStale), Valid: true})
@@ -85,12 +95,13 @@ func StartDeploy(ctx context.Context, tx *db.Tx, p Project, sha, ref string, now
 		return Started{}, ErrRegistryBusy
 	}
 	var tookOver, cleanUp int64
+	var abandonedGo bool
 	current, err := q.DeployInFlight(ctx, p.ID)
 	switch {
 	case err == nil && current.HeartbeatAt.After(now.Add(-StaleAfter)):
 		return Started{}, Busy{Deploy: current}
 	case err == nil:
-		if cleanUp, err = abandon(ctx, q, current, now); err != nil {
+		if cleanUp, abandonedGo, err = abandon(ctx, q, current, now); err != nil {
 			return Started{}, err
 		}
 		tookOver = current.Number
@@ -110,19 +121,22 @@ func StartDeploy(ctx context.Context, tx *db.Tx, p Project, sha, ref string, now
 	if err != nil {
 		return Started{}, err
 	}
-	started := Started{Deploy: d, Token: token, TookOver: tookOver}
+	started := Started{Deploy: d, Project: p, Token: token, TookOver: tookOver}
 	if cleanUp != 0 {
 		started.CleanUp = []int64{cleanUp}
+	}
+	if abandonedGo {
+		started.AbandonedGo = []int64{p.ID}
 	}
 	return started, nil
 }
 
-func abandon(ctx context.Context, q *Queries, d Deploy, now time.Time) (cleanUp int64, err error) {
+func abandon(ctx context.Context, q *Queries, d Deploy, now time.Time) (cleanUp int64, finishedGo bool, err error) {
 	finishGO := d.SwitchedAt.Valid
 	if finishGO && d.Kind == "copy" {
 		c, err := q.CopyByDeploy(ctx, sql.NullInt64{Int64: d.ID, Valid: true})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
+			return 0, false, err
 		}
 		if err == nil && !c.HandedOverAt.Valid {
 			finishGO = false
@@ -133,13 +147,15 @@ func abandon(ctx context.Context, q *Queries, d Deploy, now time.Time) (cleanUp 
 		d.Status, d.Error = "go", heard+" after traffic had switched; the new version is serving"
 		if _, err := q.SaveProgress(ctx, SaveProgressParams{Step: d.Step, Error: d.Error, ProposedName: d.ProposedName, Status: "go",
 			FinishedAt: sql.NullTime{Time: now, Valid: true}, HeartbeatAt: now, UpdatedAt: now, ID: d.ID}); err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return SettleCopy(ctx, q, d, now)
+		cleanUp, err = SettleCopy(ctx, q, d, now)
+		return cleanUp, true, err
 	}
 	d.Status, d.Error = "no_go", "abandoned: "+heard
 	if err := q.AbandonDeploy(ctx, AbandonDeployParams{ID: d.ID, Now: sql.NullTime{Time: now, Valid: true}, Error: d.Error}); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return SettleCopy(ctx, q, d, now)
+	cleanUp, err = SettleCopy(ctx, q, d, now)
+	return cleanUp, false, err
 }

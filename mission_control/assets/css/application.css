@@ -245,6 +245,7 @@ p.panel__row { display: block; }
 .domain-state--dns-ok, .domain-state--wildcard { color: var(--go-fg); }
 .domain-state--no-go, .domain-state--can-t-check { color: var(--nogo-fg); }
 .domain-state--dns-pending, .domain-state--zone-not-in-cloudflare-yet { color: var(--hold-fg); }
+.domain-state--manual, .domain-state--after-first-go, .domain-state--not-live { color: var(--muted); }
 .token-row { grid-template-columns: 1fr auto auto auto; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -256,6 +257,7 @@ p.panel__row { display: block; }
 .button--primary.button--small { color: var(--on-dark); }
 .link-button { border: 0; padding: 0; background: none; color: var(--link); font: 13px var(--text); text-decoration: underline; cursor: pointer; }
 .link-button--danger { color: #A8291A; }
+.link-button[disabled] { color: var(--faint); cursor: not-allowed; text-decoration: none; }
 .button--danger { background: var(--signal); border-color: var(--signal); color: #fff; }
 a.button--danger { color: #fff; }
 .danger { border-color: var(--signal); }
@@ -305,6 +307,7 @@ a.button--danger { color: #fff; }
 .host-chip--wildcard .host-chip__dot, .host-chip--dns-ok .host-chip__dot { background: #2F7D4A; }
 .host-chip--dns-pending .host-chip__dot, .host-chip--zone-not-in-cloudflare-yet .host-chip__dot { background: #B7791F; }
 .host-chip--no-go .host-chip__dot, .host-chip--can-t-check .host-chip__dot { background: var(--signal); }
+.host-chip--manual .host-chip__dot, .host-chip--after-first-go .host-chip__dot, .host-chip--not-live .host-chip__dot { background: var(--faint); }
 .host-chip .domain-state { font-size: 10px; letter-spacing: 0.1em; }
 .host-chip .domain-state--wildcard { color: var(--muted); }
 .console-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -357,6 +360,26 @@ a.button--danger { color: #fff; }
 .snapshots__when small { font-size: 12px; color: var(--muted); }
 .snapshots__actions { display: flex; gap: 12px; }
 
+.domain-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+.domain-row__main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.domain-row__top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.domain-row__host { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); text-decoration: none; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.domain-row__host:hover { text-decoration: underline; }
+.domain-row__host svg { color: var(--muted); flex-shrink: 0; }
+.domain-row__reason { font-size: 12px; overflow-wrap: anywhere; }
+.domain-row__action { margin: 0; }
+.domain-badge { font-size: 10px; letter-spacing: 0.1em; padding: 2px 6px; border: 1px solid var(--rule); background: var(--paper); color: var(--muted); }
+.domain-badge--default { border-color: var(--ink); background: var(--ink); color: var(--on-dark); }
+.domain-add input[type=text] { min-width: 0; }
+.domain-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+.domain-setting:last-child { border-bottom: 0; }
+.domain-setting__text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.domain-setting__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.domain-setting__head .mono { font-size: 12px; overflow-wrap: anywhere; }
+.domain-setting__head .state { padding: 0; }
+.domain-setting__text small { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.domain-setting__action { margin: 0; }
+
 .project .secrets { width: auto; }
 .project .secrets .notice { padding: 12px 20px; }
 .project .secret { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; gap: 8px 16px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--rule); font-size: 14px; }
@@ -383,6 +406,10 @@ a.button--danger { color: #fff; }
   .history__row > :nth-child(2), .history__row > :nth-child(5) { display: none; }
   .project .secret { grid-template-columns: minmax(0, 1fr); }
   .secret__actions { justify-content: flex-start; }
+  .domain-row, .domain-setting { grid-template-columns: minmax(0, 1fr); padding: 14px 16px; }
+  .domain-add { flex-direction: column; align-items: stretch; padding: 14px 16px; }
+  .domain-add input[type=text] { flex: 1 1 auto; width: 100%; }
+  .domain-add button { justify-content: center; }
   .snapshots__row { grid-template-columns: minmax(0, 1fr) auto; }
   .snapshots__row > .mono { display: none; }
   .plan { grid-template-columns: minmax(0, 1fr); gap: 4px 0; }
@@ -477,7 +504,8 @@ a.button--primary { color: var(--on-dark); }
 .flight__dot { width: 6px; height: 6px; flex-shrink: 0; background: #2F7D4A; }
 .flight__host.host-chip--dns-pending .flight__dot, .flight__host.host-chip--zone-not-in-cloudflare-yet .flight__dot { background: #B7791F; }
 .flight__host.host-chip--no-go .flight__dot, .flight__host.host-chip--can-t-check .flight__dot { background: var(--signal); }
-.flight__host .domain-state { font-size: 11px; }
+.flight__host.host-chip--manual .flight__dot, .flight__host.host-chip--after-first-go .flight__dot, .flight__host.host-chip--not-live .flight__dot { background: var(--faint); }
+.flight__host .domain-state { font-size: 11px; flex-shrink: 0; white-space: nowrap; }
 .flight__deploying { font-weight: 500; }
 .flight__failed { font-weight: 500; color: #A8291A; }
 .flight__plain { color: var(--ink); text-decoration: none; }

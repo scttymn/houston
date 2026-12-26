@@ -18,7 +18,7 @@ UPDATE project_copies SET status = @status, error = @error, log = @log, updated_
 UPDATE project_copies SET snapshot_run_id = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetHandedOver :exec
-UPDATE project_copies SET handed_over = ?, handed_over_at = ?, updated_at = ? WHERE id = ?;
+UPDATE project_copies SET handed_over = ?, handed_over_at = ?, forced_default_subdomain = ?, updated_at = ? WHERE id = ?;
 
 -- name: MarkUndone :exec
 UPDATE project_copies SET undone_at = @now, updated_at = @now WHERE id = @id;
@@ -57,3 +57,9 @@ UPDATE deploys SET source_snapshot_id = ?, source_location_id = ?, updated_at = 
 
 -- name: CopyByID :one
 SELECT * FROM project_copies WHERE id = ?;
+
+-- name: HasPendingCopyHandover :one
+SELECT EXISTS (
+  SELECT 1 FROM project_copies
+  WHERE project_id = ? AND status != 'go' AND handed_over_at IS NULL
+) AS pending;

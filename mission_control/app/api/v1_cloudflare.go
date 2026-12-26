@@ -42,7 +42,7 @@ func (c V1) RepairCloudflare(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	results, err := c.CloudflareSettings.Repair(r.Context(), inst, time.Now())
+	results, err := c.CloudflareSettings.Repair(r.Context(), inst)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,8 @@ import (
 	"github.com/scttymn/gantry/crypt"
 
 	"github.com/scttymn/houston/mission_control/app/models"
+	"github.com/scttymn/houston/mission_control/app/services/cloudflare"
+	"github.com/scttymn/houston/mission_control/app/services/cloudflare/cloudflaretest"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 	"github.com/scttymn/houston/mission_control/app/services/gitremote"
@@ -245,5 +247,171 @@ func TestServerUpdateFollows(t *testing.T) {
 	a.Jobs.Drain(t.Context())
 	if n := follows(); n != 1 {
 		t.Errorf("followed one that's done: %d", n)
+	}
+}
+
+func TestSweepUninitializedDNSInitializesServedProjects(t *testing.T) {
+	a := newApp(t)
+	f := cloudflaretest.New(t)
+	f.Zone("zbase", "svnmns.com", "active")
+	f.Zone("zcom", "example.com", "active")
+	a.Cloudflare = f.URL
+	for _, q := range []string{
+		`INSERT INTO installations (id, base_domain, dns_mode, cloudflare_zone_id, cloudflare_account_id, tunnel_id, cloudflare_api_token, cloudflare_connected_at)
+			VALUES (1, 'svnmns.com', 'per_host', 'zbase', 'acct', 'tun', ?, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := a.DB.Write.Exec(q, crypt.Of("cf-token")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, app_service, services, domains, health, port, dns_initialized) VALUES
+			(1, 'shop', 'web', '["web"]', '["shop.example.com"]', '/up', 3000, 0),
+			(2, 'unserved', 'web', '["web"]', '["unserved.example.com"]', '/up', 3000, 0)`,
+		`INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (1, 1, 'go', 'aaa', 'main', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := a.DB.Write.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := a.SweepDNS.Enqueue(t.Context(), struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	var shopInit, unservedInit bool
+	a.DB.Read.QueryRow(`SELECT dns_initialized FROM projects WHERE id = 1`).Scan(&shopInit)
+	a.DB.Read.QueryRow(`SELECT dns_initialized FROM projects WHERE id = 2`).Scan(&unservedInit)
+	if !shopInit || unservedInit {
+		t.Fatalf("dns_initialized shop=%v unserved=%v, want true/false", shopInit, unservedInit)
+	}
+	if len(f.Records("zbase")) != 1 || f.Records("zbase")[0].Name != "shop.svnmns.com" ||
+		len(f.Records("zcom")) != 1 || f.Records("zcom")[0].Name != "shop.example.com" {
+		t.Errorf("records zbase=%+v zcom=%+v", f.Records("zbase"), f.Records("zcom"))
+	}
+
+	calls := len(f.Calls())
+	if _, err := a.SweepDNS.Enqueue(t.Context(), struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls()) != calls {
+		t.Errorf("second sweep called Cloudflare: %v", f.Calls()[calls:])
+	}
+}
+
+func TestSweepUninitializedDNSSkipsCopyBeforeHandover(t *testing.T) {
+	a := newApp(t)
+	f := cloudflaretest.New(t)
+	f.Zone("zbase", "svnmns.com", "active")
+	f.Zone("zcom", "example.com", "active")
+	f.Record("zcom", cloudflare.Record{
+		Type:    "CNAME",
+		Name:    "shop.example.com",
+		Content: "tun.cfargotunnel.com",
+		Proxied: true,
+		Comment: "managed-by:houston project:shop",
+	})
+	a.Cloudflare = f.URL
+	if _, err := a.DB.Write.Exec(`INSERT INTO installations (id, base_domain, dns_mode, cloudflare_zone_id, cloudflare_account_id, tunnel_id, cloudflare_api_token, cloudflare_connected_at)
+		VALUES (1, 'svnmns.com', 'per_host', 'zbase', 'acct', 'tun', ?, CURRENT_TIMESTAMP)`, crypt.Of("cf-token")); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, app_service, services, domains, health, port, dns_initialized) VALUES
+			(1, 'shop', 'web', '["web"]', '["shop.example.com"]', '/up', 3000, 1),
+			(2, 'store', 'web', '["web"]', '["shop.example.com"]', '/up', 3000, 0)`,
+		`INSERT INTO deploys (id, project_id, number, kind, status, sha, ref, heartbeat_at, switched_at) VALUES
+			(1, 1, 1, 'deploy', 'go', 'aaa', 'main', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+			(2, 2, 1, 'copy', 'in_flight', 'bbb', 'main', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO project_copies (id, project_id, from_project_id, deploy_id, from_name, to_name, sha, requested_by, status)
+			VALUES (1, 2, 1, 2, 'shop', 'store', 'bbb', 'admin', 'running')`,
+	} {
+		if _, err := a.DB.Write.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := a.SweepDNS.Enqueue(t.Context(), struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := models.New(a.DB.Read).ProjectByID(t.Context(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.DnsInitialized {
+		t.Errorf("sweep marked pre-handover copy dns_initialized=true")
+	}
+	if st := store.DomainStates.V["shop.example.com"]; st.State == "NO-GO" {
+		t.Errorf("sweep saved NO-GO on pre-handover copy: %+v", st)
+	}
+	if len(f.Calls()) != 0 {
+		t.Errorf("sweep called Cloudflare for pre-handover copy: %v", f.Calls())
+	}
+}
+
+func TestSweepUninitializedDNSActivatesStaleNotLiveDefault(t *testing.T) {
+	a := newApp(t)
+	f := cloudflaretest.New(t)
+	f.Zone("zbase", "svnmns.com", "active")
+	a.Cloudflare = f.URL
+	docker := &dockercmdtest.Fake{}
+	docker.On(dockercmdtest.OK(`[`+
+		`{"name":"shop-web","options":{"hosts":["shop.svnmns.com"]},"active_targets":["a:80"]},`+
+		`{"name":"blog-web","options":{"hosts":["blog.houston-copy.invalid"]},"active_targets":["b:80"]},`+
+		`{"name":"busy-web","options":{"hosts":["busy.svnmns.com"]},"active_targets":["c:80"]}`+
+		`]`), "exec", "kamal-proxy", "cat")
+	a.DockerCLI = docker
+	if _, err := a.DB.Write.Exec(`INSERT INTO installations (id, base_domain, dns_mode, cloudflare_zone_id, cloudflare_account_id, tunnel_id, cloudflare_api_token, cloudflare_connected_at)
+		VALUES (1, 'svnmns.com', 'per_host', 'zbase', 'acct', 'tun', ?, CURRENT_TIMESTAMP)`, crypt.Of("cf-token")); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, app_service, services, domains, default_subdomain, domain_states, health, port, dns_initialized) VALUES
+			(1, 'shop', 'web', '["web"]', '[]', 1, '{"shop.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}', '/up', 3000, 1),
+			(2, 'blog', 'web', '["web"]', '[]', 1, '{"blog.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}', '/up', 3000, 1),
+			(3, 'busy', 'web', '["web"]', '[]', 1, '{"busy.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}', '/up', 3000, 1)`,
+		`INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES
+			(1, 1, 'go', 'aaa', 'main', CURRENT_TIMESTAMP),
+			(2, 1, 'go', 'bbb', 'main', CURRENT_TIMESTAMP),
+			(3, 1, 'in_flight', 'ccc', 'main', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := a.DB.Write.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := a.SweepDNS.Enqueue(t.Context(), struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Jobs.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	q := models.New(a.DB.Read)
+	shop, _ := q.ProjectByID(t.Context(), 1)
+	blog, _ := q.ProjectByID(t.Context(), 2)
+	busy, _ := q.ProjectByID(t.Context(), 3)
+	if _, has := shop.DomainStates.V["shop.svnmns.com"]; has {
+		t.Errorf("shop NOT LIVE not cleared by sweep: %+v", shop.DomainStates.V)
+	}
+	if blog.DomainStates.V["blog.svnmns.com"].State != models.DomainStateNotLive {
+		t.Errorf("blog NOT LIVE wrongly cleared while still on placeholder: %+v", blog.DomainStates.V)
+	}
+	if busy.DomainStates.V["busy.svnmns.com"].State != models.DomainStateNotLive {
+		t.Errorf("busy NOT LIVE cleared while deploy in flight: %+v", busy.DomainStates.V)
+	}
+	recs := f.Records("zbase")
+	if len(recs) != 1 || recs[0].Name != "shop.svnmns.com" {
+		t.Errorf("zbase records = %+v, want only shop.svnmns.com", recs)
 	}
 }

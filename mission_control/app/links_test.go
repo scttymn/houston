@@ -145,3 +145,40 @@ func TestAddProject(t *testing.T) {
 		t.Errorf("read without a draft = %d %v", w.Code, w.Header())
 	}
 }
+
+func TestAddProjectDomainsPreview(t *testing.T) {
+	a, b := signedIn(t)
+	must(t, a, `INSERT INTO installations (id, base_domain) VALUES (1, 'svnmns.com')`)
+	firstRunDone(t, a)
+
+	customOnlyCompose := `name: custom
+services:
+  web:
+    build: .
+    ports: ["3000:3000"]
+x-houston:
+  health: /up
+  default_subdomain: false
+  domains: [custom.example.com]
+`
+	repo(t, a, customOnlyCompose, true)
+	b.h = a.Handler()
+	b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/custom.git"}})
+	page := b.do("POST", "/link/read", url.Values{"branch": {"main"}, "compose_path": {"compose.yml"}}).Body.String()
+	contains(t, page, `<span class="mono">custom</span> → custom.example.com`, `<span>custom.example.com</span>`)
+	if strings.Contains(page, "custom.svnmns.com") {
+		t.Errorf("preview showed disabled default_subdomain:\n%s", page)
+	}
+
+	must(t, a, `INSERT INTO projects (id, name, app_service, services, domains, default_subdomain, health, port) VALUES
+		(1, 'shop', 'web', '["web"]', '["live.example.com"]', 0, '/up', 3000)`)
+	repo(t, a, shopCompose, true)
+	b.h = a.Handler()
+	b.do("GET", "/link", nil)
+	b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/shop.git"}})
+	page = b.do("POST", "/link/read", url.Values{"branch": {"main"}, "compose_path": {"compose.yml"}}).Body.String()
+	contains(t, page, `<span class="mono">shop</span> → live.example.com`, `<span>live.example.com</span>`)
+	if strings.Contains(page, "shop.svnmns.com") || strings.Contains(page, "shop.example.com") {
+		t.Errorf("re-link preview overwrote existing project's hostnames:\n%s", page)
+	}
+}

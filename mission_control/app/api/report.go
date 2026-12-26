@@ -62,7 +62,7 @@ func (c Controller) Report(w http.ResponseWriter, r *http.Request) error {
 	if progress.Step != nil || progress.Status != nil {
 		c.Live.Refresh(FlightBoard, "")
 	}
-	c.afterReport(ctx, reported, now)
+	c.afterReport(ctx, reported)
 	if reported.CleanUp != 0 {
 		if _, err := c.CopyCleanUp.Enqueue(ctx, models.CopyArgs{ID: reported.CleanUp}); err != nil {
 			return err
@@ -71,25 +71,36 @@ func (c Controller) Report(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"number": d.Number, "status": d.Status})
 }
 
-func (c Controller) afterReport(ctx context.Context, reported models.Reported, now time.Time) {
-	q := models.New(c.DB.Read)
-	inst, err := q.CurrentInstallation(ctx)
-	if err != nil {
-		c.Log.Warn("no installation to point DNS with", "err", err)
-		return
-	}
-	c.pointBestEffort(ctx, inst, reported.Adopted, now)
+func (c Controller) afterReport(ctx context.Context, reported models.Reported) {
 	d := reported.Deploy
 	if d.Status != "go" {
 		return
 	}
-	first, err := q.FirstGo(ctx, models.FirstGoParams{ProjectID: d.ProjectID, ID: d.ID})
-	if err != nil || !first {
+	bg := context.WithoutCancel(ctx)
+	q := models.New(c.DB.Read)
+	project, err := q.ProjectByID(bg, d.ProjectID)
+	if err != nil {
 		return
 	}
-	project, err := q.ProjectByID(ctx, d.ProjectID)
-	if err == nil {
-		c.pointBestEffort(ctx, inst, &models.Adopted{Project: project}, now)
+	inst, err := q.CurrentInstallation(bg)
+	if err != nil {
+		if !project.DnsInitialized {
+			c.Log.Warn("no installation to point DNS with", "err", err)
+		}
+		return
+	}
+	if !project.DnsInitialized {
+		if err := c.Domains().PointFirstServe(bg, inst, project); err != nil {
+			c.Log.Warn("DNS for a project's first GO wasn't pointed", "project", project.Name, "err", err)
+			c.enqueueInitDNS(bg, []int64{project.ID})
+		}
+		return
+	}
+	if project.HasNotLiveDefault(inst.BaseDomain) {
+		if err := c.Domains().ActivateNotLiveDefault(bg, inst, project); err != nil {
+			c.Log.Warn("fallback default subdomain wasn't activated on GO", "project", project.Name, "err", err)
+			c.enqueueInitDNS(bg, []int64{project.ID})
+		}
 	}
 }
 

@@ -630,3 +630,47 @@ x-houston:
 		t.Errorf("proxy hosts = %v, want %v", got, want)
 	}
 }
+
+func TestProxyHostsFromTargetHosts(t *testing.T) {
+	p := parse(t, `name: shop
+services:
+  app:
+    build: .
+    ports: ["80:80"]
+x-houston:
+  health: /up
+  domains: [compose-only.example.com]
+`)
+	tg := Target{Hosts: []string{"mc.example.com", "mc.example.com", "www.mc.example.com"}, Arch: "amd64"}
+	got := dig(config(t, p, tg), "proxy", "hosts")
+	want := []any{"mc.example.com", "www.mc.example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("proxy hosts = %v, want %v", got, want)
+	}
+	tg.ExcludeHosts = []string{"mc.example.com"}
+	tg.ExtraHosts = []string{"shop.houston-copy.invalid"}
+	if got := Hosts(p, tg); !reflect.DeepEqual(got, []string{"www.mc.example.com", "shop.houston-copy.invalid"}) {
+		t.Errorf("copy hosts = %v", got)
+	}
+	if _, err := Config(p, Target{Hosts: []string{"mc.example.com", "BAD.Example.com"}, Arch: "amd64"}); err == nil {
+		t.Error("accepted invalid host in Target.Hosts")
+	}
+}
+
+func TestProxyHostsFallbackDefaultSubdomainFalse(t *testing.T) {
+	p := parse(t, `name: shop
+services:
+  app:
+    build: .
+    ports: ["80:80"]
+x-houston:
+  health: /up
+  default_subdomain: false
+  domains: [only.example.com]
+`)
+	got := dig(config(t, p, target), "proxy", "hosts")
+	want := []any{"only.example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("proxy hosts = %v, want %v", got, want)
+	}
+}

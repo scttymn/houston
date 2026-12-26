@@ -11,7 +11,6 @@ import (
 const defaultXHouston = `x-houston:
   health: /
   # app_port: 8080                # production's port, when the production image listens elsewhere
-  # domains: [example.com]
   # deploy: { on: commit, branch: main }
   # commands:
   #   console: sh

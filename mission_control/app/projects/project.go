@@ -53,6 +53,9 @@ func (c Controller) load(r *http.Request, p models.Project, secretErrors map[str
 	}
 	s := Show{Page: layout.For(r, p.Name+" · Project"), P: p, Inst: inst, Status: "standby", SecretErrors: secretErrors, Now: now.In(web.Zone(r)),
 		Replace: r.URL.Query().Get("replace"), SnapshotsKind: r.URL.Query().Get("snapshots")}
+	if s.Domains, err = c.domains().Summary(ctx, inst, p); err != nil {
+		return s, err
+	}
 	s.PageN, _ = strconv.Atoi(r.URL.Query().Get("page"))
 	s.PageN = max(s.PageN, 1)
 	count, err := q.DeployCount(ctx, p.ID)

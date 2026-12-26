@@ -261,27 +261,32 @@ func (g *fakeGit) Output(dir string, args ...string) (string, error) {
 }
 
 type fakeMission struct {
-	mu              sync.Mutex
-	calls           []string
-	snapshot        mission.Snapshot
-	snapshotErr     error
-	snapshotPoll    []mission.Snapshot
-	onSnapshot      func()
-	restoreData     mission.Snapshot
-	restoreDataErr  error
-	restoreDataPoll []mission.Snapshot
-	copyData        mission.Snapshot
-	copyDataPoll    []mission.Snapshot
-	handoverErr     error
-	generation      int
-	syncs           []mission.SyncRequest
-	syncErr         error
-	secrets         map[string]string
-	startErr        error
-	deploy          mission.Deploy
-	reports         []mission.Progress
-	reportErr       func(p mission.Progress) error
-	domains         map[string]mission.DomainState
+	mu                sync.Mutex
+	calls             []string
+	snapshot          mission.Snapshot
+	snapshotErr       error
+	snapshotPoll      []mission.Snapshot
+	onSnapshot        func()
+	restoreData       mission.Snapshot
+	restoreDataErr    error
+	restoreDataPoll   []mission.Snapshot
+	copyData          mission.Snapshot
+	copyDataPoll      []mission.Snapshot
+	handoverErr       error
+	handoverStatus    mission.HandoverStatus
+	handoverStatusErr error
+	generation        int
+	syncs             []mission.SyncRequest
+	syncErr           error
+	secrets           map[string]string
+	startErr          error
+	deploy            mission.Deploy
+	reports           []mission.Progress
+	reportErr         func(p mission.Progress) error
+	domains           map[string]mission.DomainState
+	host              string
+	hosts             []string
+	warnings          []string
 }
 
 func (m *fakeMission) Sync(ctx context.Context, req mission.SyncRequest) (mission.SyncResult, error) {
@@ -290,7 +295,11 @@ func (m *fakeMission) Sync(ctx context.Context, req mission.SyncRequest) (missio
 	if m.syncErr != nil {
 		return mission.SyncResult{}, m.syncErr
 	}
-	return mission.SyncResult{Generation: m.generation, Project: req.Name, Host: req.Name + ".svnmns.com", DNS: "per_host", Domains: m.domains}, nil
+	host := m.host
+	if host == "" {
+		host = req.Name + ".svnmns.com"
+	}
+	return mission.SyncResult{Generation: m.generation, Project: req.Name, Host: host, Hosts: m.hosts, DNS: "per_host", Domains: m.domains, Warnings: m.warnings}, nil
 }
 
 func (m *fakeMission) Secret(ctx context.Context, project, key string) (string, bool, error) {
@@ -347,6 +356,13 @@ func (m *fakeMission) Handover(ctx context.Context, d mission.Deploy) ([]string,
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, "handover")
 	return []string{"shop.svnmns.com"}, m.handoverErr
+}
+
+func (m *fakeMission) HandoverStatus(ctx context.Context, d mission.Deploy) (mission.HandoverStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "handover?")
+	return m.handoverStatus, m.handoverStatusErr
 }
 
 func (m *fakeMission) RestoreDataStatus(ctx context.Context, d mission.Deploy) (mission.Snapshot, error) {
@@ -1429,6 +1445,56 @@ func TestCopyDeployFailures(t *testing.T) {
 	}
 }
 
+func TestCopyDeployHandoverUnknownOutcomeChecksStatus(t *testing.T) {
+	t.Run("recovers to GO when HandoverStatus confirms handed_over_at", func(t *testing.T) {
+		h := copyHarness(t)
+		now := time.Now().UTC()
+		h.mission.handoverErr = errors.New("can't reach Mission Control: context deadline exceeded")
+		h.mission.handoverStatus = mission.HandoverStatus{
+			HandedOver:   []string{"shop.svnmns.com"},
+			HandedOverAt: &now,
+		}
+		if code := h.run(); code != 0 {
+			t.Fatalf("exit %d, want 0 after HandoverStatus confirmed handover\n%s", code, h.stderr.String())
+		}
+		if f := h.mission.final(); f.Status != "go" {
+			t.Fatalf("final = %+v, want go", f)
+		}
+		if !slices.Contains(h.mission.calls, "handover?") {
+			t.Errorf("calls = %v, want handover? check", h.mission.calls)
+		}
+		if !strings.Contains(h.mission.log(), "ok  handed over: shop.svnmns.com") {
+			t.Errorf("log:\n%s", h.mission.log())
+		}
+	})
+
+	t.Run("skips HandoverStatus on explicit server refusal", func(t *testing.T) {
+		h := copyHarness(t)
+		h.mission.handoverErr = &mission.RefusedError{Message: "kamal-proxy didn't move the hosts: conflict"}
+		if code := h.run(); code == 0 {
+			t.Fatal("refused handover exited 0")
+		}
+		if slices.Contains(h.mission.calls, "handover?") {
+			t.Errorf("called HandoverStatus on explicit refusal: %v", h.mission.calls)
+		}
+		if f := h.mission.final(); f.Status != "no_go" || !strings.Contains(f.Error, "shop-go keeps serving its hosts") {
+			t.Errorf("final = %+v", f)
+		}
+	})
+
+	t.Run("reports unknown status when HandoverStatus also fails", func(t *testing.T) {
+		h := copyHarness(t)
+		h.mission.handoverErr = errors.New("connection reset")
+		h.mission.handoverStatusErr = errors.New("connection refused")
+		if code := h.run(); code == 0 {
+			t.Fatal("failed handover exited 0")
+		}
+		if f := h.mission.final(); f.Status != "no_go" || !strings.Contains(f.Error, "couldn't confirm handover status") || strings.Contains(f.Error, "keeps serving its hosts") {
+			t.Errorf("final = %+v", f)
+		}
+	})
+}
+
 func (m *fakeMission) steps() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1518,5 +1584,49 @@ func TestDeployCapsKamalProxyBestEffort(t *testing.T) {
 		if !strings.Contains(h.mission.log(), "kamal-proxy's share of the cores") {
 			t.Errorf("%s: the log doesn't say the proxy wasn't capped:\n%s", name, h.mission.log())
 		}
+	}
+}
+
+func TestDeployUsesSyncedHostsAndLogsWarnings(t *testing.T) {
+	composeWithDomains := strings.Replace(shopCompose, "health: /up", "health: /up\n  domains: [compose-only.example.com]", 1)
+	h := newHarness(t, composeWithDomains)
+	h.mission.host = "mc.example.com"
+	h.mission.hosts = []string{"mc.example.com", "www.mc.example.com"}
+	h.mission.warnings = []string{"x-houston.domains is ignored"}
+
+	if code := h.run(); code != 0 {
+		t.Fatalf("exit %d\n%s", code, h.stderr.String())
+	}
+	cfg, err := os.ReadFile(filepath.Join(h.dir, ".houston", "kamal", "config", "deploy.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(cfg)
+	if !strings.Contains(text, "mc.example.com") || !strings.Contains(text, "www.mc.example.com") ||
+		strings.Contains(text, "compose-only.example.com") || strings.Contains(text, "shop.svnmns.com") {
+		t.Errorf("deploy.yml did not use synced hosts:\n%s", text)
+	}
+	if !strings.Contains(h.mission.log(), "Note: x-houston.domains is ignored\n") || !strings.Contains(h.stdout.String(), "Note: x-houston.domains is ignored\n") {
+		t.Errorf("warning missing from log/stdout:\nlog=%s\nstdout=%s", h.mission.log(), h.stdout.String())
+	}
+}
+
+func TestUnclaimedDeployUsesHostsReturnedByStartDeploy(t *testing.T) {
+	h := newHarness(t, shopCompose)
+	h.mission.host = "shop.svnmns.com"
+	h.mission.hosts = []string{"shop.svnmns.com"}
+	h.mission.deploy.Host = "shop.svnmns.com"
+	h.mission.deploy.Hosts = []string{"shop.svnmns.com", "added.example.com"}
+
+	if code := h.run(); code != 0 {
+		t.Fatalf("exit %d\n%s", code, h.stderr.String())
+	}
+	cfg, err := os.ReadFile(filepath.Join(h.dir, ".houston", "kamal", "config", "deploy.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(cfg)
+	if !strings.Contains(text, "shop.svnmns.com") || !strings.Contains(text, "added.example.com") {
+		t.Errorf("deploy.yml used stale sync hosts instead of post-StartDeploy hosts:\n%s", text)
 	}
 }

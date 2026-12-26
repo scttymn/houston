@@ -16,6 +16,7 @@ import (
 	"github.com/scttymn/houston/mission_control/app/services/cfsettings"
 	"github.com/scttymn/houston/mission_control/app/services/dns"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
+	"github.com/scttymn/houston/mission_control/app/services/domains"
 	"github.com/scttymn/houston/mission_control/app/services/gitremote"
 	"github.com/scttymn/houston/mission_control/app/services/port"
 	"github.com/scttymn/houston/mission_control/app/services/release"
@@ -47,6 +48,9 @@ type Controller struct {
 	CopyCleanUp interface {
 		Enqueue(ctx context.Context, a models.CopyArgs) (int64, error)
 	}
+	InitDNS interface {
+		Enqueue(ctx context.Context, a models.InitDNSArgs) (int64, error)
+	}
 	Updater      serverupdate.Updater
 	FollowUpdate interface {
 		EnqueueIn(ctx context.Context, a models.UpdateArgs, d time.Duration) (int64, error)
@@ -60,6 +64,27 @@ type Controller struct {
 
 func (c Controller) placement() volumes.Placement {
 	return volumes.Placement{DB: c.DB, Docker: c.DockerCLI, Tools: c.Tools}
+}
+
+func (c Controller) Domains() domains.Manager {
+	return domains.Manager{DB: c.DB, Docker: c.DockerCLI, Cloudflare: c.Cloudflare, Services: c.Services, Live: c.Live, Board: FlightBoard, Log: c.Log}
+}
+
+func (c Controller) enqueueInitDNS(ctx context.Context, projectIDs []int64) {
+	if c.InitDNS == nil {
+		return
+	}
+	bg := context.WithoutCancel(ctx)
+	q := models.New(c.DB.Read)
+	inst, _ := q.CurrentInstallation(bg)
+	for _, id := range projectIDs {
+		if p, err := q.ProjectByID(bg, id); err == nil && p.DnsInitialized && !p.HasNotLiveDefault(inst.BaseDomain) {
+			continue
+		}
+		if _, err := c.InitDNS.Enqueue(bg, models.InitDNSArgs{ProjectID: id}); err != nil {
+			c.Log.Error("initial DNS job wasn't queued", "project", id, "err", err)
+		}
+	}
 }
 
 func sqlNumber(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }

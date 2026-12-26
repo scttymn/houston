@@ -57,6 +57,8 @@ type App struct {
 	Release                        release.Checker
 	Delete, CleanRegistry          *jobs.Job[models.DeletionArgs]
 	CopyCleanUp                    *jobs.Job[models.CopyArgs]
+	InitDNS                        *jobs.Job[models.InitDNSArgs]
+	SweepDNS                       *jobs.Job[struct{}]
 	Updater                        serverupdate.Updater
 	ServerUpdate                   *jobs.Job[models.UpdateArgs]
 	Port                           *port.Port
@@ -83,7 +85,7 @@ func (a *App) Router() *web.Router {
 
 	runner := api.Controller{DB: a.DB, Log: a.Log, Cloudflare: a.Cloudflare, Services: a.Services, Tools: a.Tools, Live: a.Live, KnownHosts: a.KnownHosts, Backup: a.Backup,
 		Snapshot: a.Snapshot, Check: a.Check, Limits: &a.Limits, DockerCLI: a.DockerCLI, SnapshotList: a.Snapshots, Refs: a.Refs, Git: a.Git,
-		Delete: a.Delete, CopyCleanUp: a.CopyCleanUp, Updater: a.Updater, FollowUpdate: a.ServerUpdate, Port: a.Port, Release: a.Release, Stats: a.Stats,
+		Delete: a.Delete, CopyCleanUp: a.CopyCleanUp, InitDNS: a.InitDNS, Updater: a.Updater, FollowUpdate: a.ServerUpdate, Port: a.Port, Release: a.Release, Stats: a.Stats,
 		CloudflareSettings: a.CloudflareSettings, SystemStatus: a.SystemStatus}
 
 	maintenancePages := projects.Controller{DB: a.DB}
@@ -112,6 +114,7 @@ func (a *App) Router() *web.Router {
 		s.Handle("POST /deploys/{id}/copy_data", runner.CreateCopyData)
 		s.Handle("GET /deploys/{id}/copy_data", runner.ShowCopyData)
 		s.Handle("POST /deploys/{id}/handover", runner.Handover)
+		s.Handle("GET /deploys/{id}/handover", runner.ShowHandover)
 	})
 
 	remote := api.V1{Controller: runner, Version: a.Version}
@@ -142,6 +145,9 @@ func (a *App) Router() *web.Router {
 		s.Handle("GET /projects/{name}/volumes", remote.Volumes)
 		s.Handle("GET /projects/{name}/webhook", remote.Webhook)
 		s.Handle("GET /projects/{name}/secrets", remote.Secrets)
+		s.Handle("GET /projects/{name}/domains", remote.Domains)
+		s.Handle("POST /projects/{name}/domains", remote.AddDomain)
+		s.Handle("DELETE /projects/{name}/domains/{domain}", remote.RemoveDomain)
 		for _, method := range []string{"PATCH", "PUT"} {
 			s.Handle(method+" /settings", remote.UpdateSettings)
 			s.Handle(method+" /port", remote.SetPort)
@@ -151,6 +157,7 @@ func (a *App) Router() *web.Router {
 			s.Handle(method+" /projects/{name}/volumes/{volume}", remote.ChooseVolume)
 			s.Handle(method+" /projects/{name}/backup_target", remote.BackupTarget)
 			s.Handle(method+" /projects/{name}/repo", remote.MoveRepo)
+			s.Handle(method+" /projects/{name}/domains", remote.UpdateDomains)
 		}
 		s.Handle("POST /projects/{name}/secrets/{key}/generate", remote.GenerateSecret)
 		s.Handle("DELETE /projects/{name}/secrets/{key}", remote.RemoveSecret)
@@ -188,7 +195,7 @@ func (a *App) Router() *web.Router {
 	pages := projects.Controller{DB: a.DB, Live: a.Live, Signer: a.Signer, Stats: a.Stats, Status: a.SystemStatus, Version: a.Version,
 		Refs: a.Refs, Git: a.Git, Backup: a.Backup,
 		Maintenance: maintenance.Switch{DB: a.DB, Services: a.Services, Cloudflare: a.Cloudflare},
-		Snapshots:   a.Snapshots, Docker: a.DockerCLI, Cloudflare: a.Cloudflare, Delete: a.Delete, CopyCleanUp: a.CopyCleanUp, Log: a.Log}
+		Snapshots:   a.Snapshots, Docker: a.DockerCLI, Cloudflare: a.Cloudflare, Services: a.Services, Delete: a.Delete, CopyCleanUp: a.CopyCleanUp, Log: a.Log}
 	settingsPages := settings.Controller{DB: a.DB, Signer: a.Signer, Live: a.Live, Board: projects.FlightBoard, Version: a.Version, Docker: a.DockerCLI,
 		Status: a.SystemStatus, Cloudflare: a.CloudflareSettings, Port: a.Port, Release: a.Release, Updater: a.Updater, Follow: a.ServerUpdate,
 		MissionControl: a.Services.MissionControl}
@@ -205,6 +212,10 @@ func (a *App) Router() *web.Router {
 		s.Handle("PATCH /projects/{name}/volumes/{volume}", pages.ChooseVolume)
 		s.Handle("PATCH /projects/{name}/backup_target", pages.BackupTarget)
 		s.Handle("PATCH /projects/{name}/repo", pages.MoveRepo)
+		s.Handle("POST /projects/{name}/domains", pages.AddDomain)
+		s.Handle("DELETE /projects/{name}/domains/{domain}", pages.RemoveDomain)
+		s.Handle("PATCH /projects/{name}/domains/default_subdomain", pages.SetDefaultSubdomain)
+		s.Handle("PATCH /projects/{name}/domains/cloudflare", pages.SetCloudflareAutoConfig)
 		s.Handle("PATCH /projects/{name}/maintenance", pages.ToggleMaintenance)
 		s.Handle("GET /projects/{name}/maintenance/preview", pages.PreviewMaintenance)
 		s.Handle("PUT /projects/{name}/secrets/{key}", pages.SetSecret)

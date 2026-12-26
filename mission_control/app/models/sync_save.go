@@ -15,38 +15,81 @@ type Refused struct{ Msg string }
 
 func (e Refused) Error() string { return e.Msg }
 
-func (s Sync) Save(ctx context.Context, tx *db.Tx, now time.Time) (Project, []string, error) {
+type SaveResult struct {
+	Project               Project
+	Created               bool
+	IgnoredComposeDomains bool
+}
+
+func (s Sync) Save(ctx context.Context, tx *db.Tx, base string, now time.Time) (SaveResult, error) {
+	return s.save(ctx, tx, base, now, nil)
+}
+
+func (s Sync) saveForCopy(ctx context.Context, tx *db.Tx, from Project, base string, now time.Time) (SaveResult, error) {
+	return s.save(ctx, tx, base, now, &from)
+}
+
+func (s Sync) save(ctx context.Context, tx *db.Tx, base string, now time.Time, copyFrom *Project) (SaveResult, error) {
 	q := New(tx)
-	var dropped []string
 	existing, err := q.ProjectByName(ctx, s.Name)
+	created := false
+	var domains []string
+	defaultSubdomain := true
+	cloudflareAutoConfig := true
 	switch {
 	case err == nil:
 		if err := refuseWhileDeleting(ctx, q, existing); err != nil {
-			return Project{}, nil, err
+			return SaveResult{}, err
 		}
-		for _, d := range existing.Domains.V {
-			if !contains(s.Domains, d) {
-				dropped = append(dropped, d)
+		domains = existing.Domains.V
+		defaultSubdomain = existing.DefaultSubdomain
+		cloudflareAutoConfig = existing.CloudflareAutoConfig
+	case errors.Is(err, sql.ErrNoRows):
+		created = true
+		if copyFrom != nil {
+			var raw []string
+			raw, defaultSubdomain = InheritedDomains(*copyFrom, s.Name, base)
+			cloudflareAutoConfig = copyFrom.CloudflareAutoConfig
+			domains, err = validateSeedDomains(ctx, q, s.Name, base, raw, defaultSubdomain, copyFrom.ID)
+			if err != nil {
+				return SaveResult{}, err
+			}
+		} else {
+			if s.DefaultSubdomain != nil {
+				defaultSubdomain = *s.DefaultSubdomain
+			}
+			domains, err = validateSeedDomains(ctx, q, s.Name, base, s.Domains, defaultSubdomain, 0)
+			if err != nil {
+				return SaveResult{}, err
 			}
 		}
-	case !errors.Is(err, sql.ErrNoRows):
-		return Project{}, nil, err
+	default:
+		return SaveResult{}, err
 	}
 	p, err := q.SaveSynced(ctx, SaveSyncedParams{Name: s.Name, AppService: s.AppService, Services: Names{V: s.Services},
-		Domains: Names{V: s.Domains}, Variables: Variables{V: s.Variables}, Health: s.Health, Port: int64(s.Port),
+		Domains: Names{V: domains}, DefaultSubdomain: defaultSubdomain, CloudflareAutoConfig: cloudflareAutoConfig,
+		Variables: Variables{V: s.Variables}, Health: s.Health, Port: int64(s.Port),
 		DeployRule: Object{V: s.DeployRule}, Volumes: Volumes{V: s.Volumes}, Databases: Databases{V: s.Databases},
 		KeepAuto: int64(s.KeepAuto), KeepDeploy: int64(s.KeepDeploy), BackupSchedule: s.BackupSchedule,
 		MaintenancePage: s.MaintenancePage, Details: ProjectDetails{V: s.Details}, Now: sql.NullTime{Time: now, Valid: true}})
 	if err != nil {
-		return Project{}, nil, err
+		return SaveResult{}, err
+	}
+	if created {
+		if states := InitialDomainStates(p, base); len(states) > 0 {
+			if err := q.SetDomainStates(ctx, SetDomainStatesParams{DomainStates: DomainStates{V: states}, UpdatedAt: now, ID: p.ID}); err != nil {
+				return SaveResult{}, err
+			}
+			p.DomainStates = DomainStates{V: states}
+		}
 	}
 	names := p.HostNames(p.DataGeneration)
 	if err := q.ReleaseProjectHosts(ctx, ReleaseProjectHostsParams{ProjectID: p.ID, Keep: names}); err != nil {
-		return Project{}, nil, err
+		return SaveResult{}, err
 	}
 	have, err := q.ProjectHostNames(ctx, p.ID)
 	if err != nil {
-		return Project{}, nil, err
+		return SaveResult{}, err
 	}
 	for _, name := range names {
 		if contains(have, name) {
@@ -56,20 +99,70 @@ func (s Sync) Save(ctx context.Context, tx *db.Tx, now time.Time) (Project, []st
 		if db.IsUnique(err) {
 			owner, ownerErr := q.ProjectHostOwner(ctx, ProjectHostOwnerParams{Names: names, Project: s.Name})
 			if ownerErr != nil {
-				return Project{}, nil, Refused{fmt.Sprintf("another project claimed one of %s's container names; try again", s.Name)}
+				return SaveResult{}, Refused{fmt.Sprintf("another project claimed one of %s's container names; try again", s.Name)}
 			}
-			return Project{}, nil, Refused{fmt.Sprintf("the container name %s belongs to project %s; rename a service or the project", owner.Name, owner.Project)}
+			return SaveResult{}, Refused{fmt.Sprintf("the container name %s belongs to project %s; rename a service or the project", owner.Name, owner.Project)}
 		}
 		if err != nil {
-			return Project{}, nil, err
+			return SaveResult{}, err
 		}
 	}
-	return p, dropped, nil
+	return SaveResult{
+		Project:               p,
+		Created:               created,
+		IgnoredComposeDomains: !created && (len(s.Domains) > 0 || s.DefaultSubdomain != nil),
+	}, nil
+}
+
+func validateSeedDomains(ctx context.Context, q *Queries, name, base string, raw []string, defaultSubdomain bool, ignoreProjectID int64) ([]string, error) {
+	seed := []string{}
+	for _, d := range raw {
+		if contains(seed, d) {
+			continue
+		}
+		if base != "" && d == name+"."+base {
+			if defaultSubdomain {
+				continue
+			}
+			return nil, Refused{fmt.Sprintf("%s is %s's default subdomain; omit it from domains and use default_subdomain instead", d, name)}
+		}
+		if base != "" {
+			for _, r := range Reserved {
+				if d == r+"."+base {
+					return nil, Refused{fmt.Sprintf("%s is reserved for Houston", d)}
+				}
+			}
+		}
+		seed = append(seed, d)
+	}
+	if !defaultSubdomain && len(seed) == 0 {
+		return nil, Refused{"default_subdomain requires at least one custom domain when false"}
+	}
+	wanted := []string{}
+	if defaultSubdomain && base != "" {
+		wanted = append(wanted, name+"."+base)
+	}
+	wanted = append(wanted, seed...)
+	if len(wanted) > 0 {
+		var exclude []int64
+		if ignoreProjectID != 0 {
+			exclude = []int64{ignoreProjectID}
+		}
+		owners, err := HostOwners(ctx, q, base, exclude...)
+		if err != nil {
+			return nil, err
+		}
+		for _, host := range wanted {
+			if owner, ok := owners[host]; ok {
+				return nil, Refused{fmt.Sprintf("%s already belongs to project %s", host, owner)}
+			}
+		}
+	}
+	return seed, nil
 }
 
 type Adopted struct {
 	Project Project
-	Dropped []string
 }
 
 func Adopt(ctx context.Context, tx *db.Tx, d Deploy, now time.Time) (*Adopted, error) {
@@ -87,7 +180,7 @@ func Adopt(ctx context.Context, tx *db.Tx, d Deploy, now time.Time) (*Adopted, e
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT adopt"); err != nil {
 		return nil, err
 	}
-	p, dropped, err := s.Save(ctx, tx, now)
+	res, err := s.Save(ctx, tx, "", now)
 	if err != nil {
 		if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO adopt"); rollbackErr != nil {
 			return nil, rollbackErr
@@ -95,7 +188,7 @@ func Adopt(ctx context.Context, tx *db.Tx, d Deploy, now time.Time) (*Adopted, e
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, "RELEASE adopt")
-	return &Adopted{Project: p, Dropped: dropped}, err
+	return &Adopted{Project: res.Project}, err
 }
 
 func CatchUp(ctx context.Context, d *db.DB, p Project, observed int, sha string, now time.Time) (adopted *Adopted, adoptErr error, err error) {

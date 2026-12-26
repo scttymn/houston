@@ -1,11 +1,13 @@
 package projects
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/scttymn/houston/mission_control/app/models"
+	"github.com/scttymn/houston/mission_control/app/services/domains"
 	"github.com/scttymn/houston/mission_control/app/services/systemstatus"
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
@@ -24,6 +26,7 @@ type Show struct {
 	Page          layout.Page
 	P             models.Project
 	Inst          models.Installation
+	Domains       domains.Summary
 	Status        string
 	Running       *models.Deploy
 	Deploys       []models.Deploy
@@ -88,12 +91,11 @@ templ ShowPage(s Show) {
 						@StatePill(s.Status)
 					</div>
 					<div class="host-chips">
-						for _, host := range p.Hostnames(s.Inst.BaseDomain) {
-							{{ state := hostState(s, host) }}
-							<a target="_blank" rel="noopener noreferrer" class={ "host-chip host-chip--" + orUnknown(Parameterize(state)) } href={ templ.SafeURL("https://" + host) }>
-								<span class="host-chip__dot"></span>{ host }
-								if state != "" {
-									<small class={ "mono domain-state domain-state--" + Parameterize(state) } title={ p.DomainStates.V[host].Reason }>{ state }</small>
+						for _, entry := range s.Domains.Domains {
+							<a target="_blank" rel="noopener noreferrer" class={ "host-chip host-chip--" + orUnknown(Parameterize(entry.State)) } href={ templ.SafeURL("https://" + entry.Host) }>
+								<span class="host-chip__dot"></span>{ entry.Host }
+								if entry.State != "" {
+									<small class={ "mono domain-state domain-state--" + Parameterize(entry.State) } title={ entryReason(entry) }>{ entry.State }</small>
 								}
 								<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4.5 2H10v5.5M10 2L2.5 9.5" stroke="currentColor" stroke-width="1.4"></path></svg>
 								<span class="visually-hidden">(opens in a new window)</span>
@@ -156,6 +158,7 @@ templ ShowPage(s Show) {
 						@webhookPanel(s, path)
 					}
 					@historyPanel(s, path)
+					@domainsPanel(s, path)
 					if !p.MaintenanceSince.Valid {
 						@maintenancePanel(s, path)
 					}
@@ -387,6 +390,122 @@ templ historyPanel(s Show, path string) {
 				}
 			</nav>
 		}
+	</section>
+}
+
+templ domainsPanel(s Show, path string) {
+	{{ p := s.P }}
+	{{ customCount := len(p.CustomDomains(s.Inst.BaseDomain)) }}
+	<section class="panel domains" id="domains">
+		<div class="panel__head">
+			<h2 class="disp panel__title">Domains</h2>
+			<span class="panel__meta">
+				<span class="mono eyebrow">{ strings.ToUpper(countWords(len(s.Domains.Domains), "hostname")) }</span>
+			</span>
+		</div>
+		for _, entry := range s.Domains.Domains {
+			{{ lastDomain := !entry.Default && !s.Domains.DefaultSubdomain && customCount <= 1 }}
+			<div class="domain-row" data-domain={ entry.Host }>
+				<div class="domain-row__main">
+					<div class="domain-row__top">
+						<a class="mono domain-row__host" target="_blank" rel="noopener noreferrer" href={ templ.SafeURL("https://" + entry.Host) }>
+							{ entry.Host }
+							<svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4.5 2H10v5.5M10 2L2.5 9.5" stroke="currentColor" stroke-width="1.4"></path></svg>
+							<span class="visually-hidden">(opens in a new window)</span>
+						</a>
+						if entry.Default {
+							<span class="mono domain-badge domain-badge--default">DEFAULT</span>
+						} else {
+							<span class="mono domain-badge domain-badge--custom">CUSTOM</span>
+						}
+						if entry.State != "" {
+							<span class={ "mono domain-state domain-state--" + Parameterize(entry.State) }>{ entry.State }</span>
+						}
+					</div>
+					if entry.Reason != nil && *entry.Reason != "" {
+						<small class="domain-row__reason muted">{ *entry.Reason }</small>
+					}
+				</div>
+				if !entry.Default {
+					<form class="button_to domain-row__action" method="post" action={ templ.SafeURL(path + "/domains/" + url.PathEscape(entry.Host)) }>
+						<input type="hidden" name="_method" value="delete" autocomplete="off"/>
+						<button class="link-button link-button--danger" type="submit" disabled?={ lastDomain } title={ domainRemoveTitle(lastDomain) } data-turbo-confirm={ "Remove " + entry.Host + " from " + p.Name + "? Traffic to it will stop reaching this app." }>Remove</button>
+					</form>
+				}
+			</div>
+		}
+		<form class="panel__row inline-form domain-add" action={ templ.SafeURL(path + "/domains") } method="post">
+			<label class="visually-hidden" for="domain-add-input">Custom domain</label>
+			<input type="text" name="domain" id="domain-add-input" class="mono" placeholder="app.example.com" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" required/>
+			<button type="submit" class="button button--primary button--small">Add domain</button>
+		</form>
+		<div class="domain-setting" data-setting="default-subdomain">
+			<div class="domain-setting__text">
+				<div class="domain-setting__head">
+					<strong>Default subdomain</strong>
+					if s.Domains.DefaultHost != "" {
+						<span class="mono muted">{ s.Domains.DefaultHost }</span>
+					}
+					<span class={ "mono state", templ.KV("state--go", s.Domains.DefaultSubdomain), templ.KV("state--standby", !s.Domains.DefaultSubdomain) }>
+						if s.Domains.DefaultSubdomain {
+							ON
+						} else {
+							OFF
+						}
+					</span>
+				</div>
+				<small class="muted">
+					if s.Domains.DefaultSubdomain && customCount == 0 {
+						Add a custom domain before turning the default subdomain off.
+					} else if s.Domains.DefaultSubdomain {
+						{ p.Name + " answers on " + s.Domains.DefaultHost + " alongside its custom domains." }
+					} else {
+						{ s.Domains.DefaultHost + " is off; " + p.Name + " answers only on its custom domains." }
+					}
+				</small>
+			</div>
+			<form class="button_to domain-setting__action" method="post" action={ templ.SafeURL(path + "/domains/default_subdomain") }>
+				<input type="hidden" name="_method" value="patch" autocomplete="off"/>
+				if s.Domains.DefaultSubdomain {
+					<input type="hidden" name="enabled" value="0" autocomplete="off"/>
+					<button class="button button--small" type="submit" disabled?={ customCount == 0 }>Turn off</button>
+				} else {
+					<input type="hidden" name="enabled" value="1" autocomplete="off"/>
+					<button class="button button--small" type="submit">Turn on</button>
+				}
+			</form>
+		</div>
+		<div class="domain-setting" data-setting="cloudflare-auto-config">
+			<div class="domain-setting__text">
+				<div class="domain-setting__head">
+					<strong>Cloudflare auto-config</strong>
+					<span class={ "mono state", templ.KV("state--go", s.Domains.CloudflareAutoConfig), templ.KV("state--standby", !s.Domains.CloudflareAutoConfig) }>
+						if s.Domains.CloudflareAutoConfig {
+							ON
+						} else {
+							OFF
+						}
+					</span>
+				</div>
+				<small class="muted">
+					if s.Domains.CloudflareAutoConfig {
+						Houston creates and removes Cloudflare DNS records for this project. Turning this off leaves existing DNS records untouched.
+					} else {
+						Existing DNS records are left untouched; manage DNS for this project yourself. Turning this on points active hostnames in Cloudflare.
+					}
+				</small>
+			</div>
+			<form class="button_to domain-setting__action" method="post" action={ templ.SafeURL(path + "/domains/cloudflare") }>
+				<input type="hidden" name="_method" value="patch" autocomplete="off"/>
+				if s.Domains.CloudflareAutoConfig {
+					<input type="hidden" name="enabled" value="0" autocomplete="off"/>
+					<button class="button button--small" type="submit">Turn off</button>
+				} else {
+					<input type="hidden" name="enabled" value="1" autocomplete="off"/>
+					<button class="button button--small" type="submit">Turn on</button>
+				}
+			</form>
+		</div>
 	</section>
 }
 

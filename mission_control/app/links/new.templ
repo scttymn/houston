@@ -145,13 +145,14 @@ templ NewPage(pg Page) {
 
 templ found(pg Page, f mission.Inspection) {
 	{{ sync, pv := f.Sync, f.Preview }}
+	{{ hosts := previewHostnames(pg, sync) }}
 	<section class="panel found">
 		<div class="panel__head"><h2 class="disp panel__title"><span class="mono step-number">02</span> What Houston found</h2><span class="mono panel__meta muted">{ pg.Link.Branch + " @ " + pg.Link.PreviewSha[:min(7, len(pg.Link.PreviewSha))] }</span></div>
 		<dl class="plan">
-			<dt class="mono">NAME</dt><dd><span class="mono">{ sync.Name }</span>{ " → " + sync.Name + "." + pg.Base }</dd>
+			<dt class="mono">NAME</dt><dd><span class="mono">{ sync.Name }</span>{ previewArrow(hosts) }</dd>
 			<dt class="mono">DOMAINS</dt>
 			<dd class="plan__list">
-				for _, domain := range append([]string{sync.Name + "." + pg.Base}, sync.Domains...) {
+				for _, domain := range hosts {
 					<span>{ domain }</span>
 				}
 			</dd>
@@ -204,6 +205,21 @@ func repoURL(pg Page) string {
 		return pg.EnteredURL
 	}
 	return pg.Link.RepoUrl
+}
+
+func previewHostnames(pg Page, sync mission.SyncRequest) []string {
+	if pg.Existing != nil {
+		return pg.Existing.Hostnames(pg.Base)
+	}
+	defaultSubdomain := sync.DefaultSubdomain == nil || *sync.DefaultSubdomain
+	return models.Project{Name: sync.Name, DefaultSubdomain: defaultSubdomain, Domains: models.Names{V: sync.Domains}}.Hostnames(pg.Base)
+}
+
+func previewArrow(hosts []string) string {
+	if len(hosts) == 0 {
+		return ""
+	}
+	return " → " + hosts[0]
 }
 
 func appWords(pv mission.Preview) string {

@@ -206,7 +206,7 @@ func (c Controller) RepairCloudflare(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	results, err := c.Cloudflare.Repair(r.Context(), inst, time.Now())
+	results, err := c.Cloudflare.Repair(r.Context(), inst)
 	if err != nil {
 		return err
 	}

@@ -338,3 +338,32 @@ func TestSettleOnce(t *testing.T) {
 		t.Errorf("update %+v", update)
 	}
 }
+
+func TestStartRefusedDuringActiveDomainLease(t *testing.T) {
+	u, fake, _ := updater(t)
+	fake.On(dockercmdtest.OK(labels), labelArgs...)
+	u.DB.Write.Exec(`INSERT INTO projects (id, name, app_service, services, health, port) VALUES (1, 'equip', 'web', '["web"]', '/', 80)`)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := u.DB.Tx(context.Background(), func(tx *db.Tx) error {
+		_, ok, err := models.AcquireDomainLease(context.Background(), models.New(tx), 1, now)
+		if err != nil || !ok {
+			t.Fatalf("acquire = %v, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := u.Start(context.Background(), "", now.Add(time.Second))
+	if err == nil || err.Error() != "equip's domains are being updated; update when it's done" {
+		t.Fatalf("Start during active domain lease = %v, want Refused", err)
+	}
+	if n := count(t, u.DB); n != 0 || len(helperRuns(fake)) != 0 {
+		t.Errorf("started update during active domain lease: %d rows, runs %q", n, helperRuns(fake))
+	}
+
+	if _, err := u.Start(context.Background(), "", now.Add(models.DomainLeaseTTL+time.Second)); err != nil {
+		t.Fatalf("Start after domain lease expired = %v", err)
+	}
+}

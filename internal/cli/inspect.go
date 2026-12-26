@@ -58,11 +58,25 @@ func printInspection(w io.Writer, p *project.Project, in mission.Inspection) {
 	if len(pv.Backups.Volumes) > 0 {
 		backups += " · volumes " + strings.Join(pv.Backups.Volumes, ", ")
 	}
-	for _, row := range [][2]string{
-		{"name", p.Name}, {"app", app}, {"services", orDash(strings.Join(services, ", "))},
-		{"domains", orDash(strings.Join(in.Sync.Domains, ", "))}, {"deploys", deploys},
-		{"secrets", orDash(strings.Join(secrets, ", "))}, {"backups", backups},
-	} {
+	rows := [][2]string{
+		{"name", p.Name},
+		{"app", app},
+		{"services", orDash(strings.Join(services, ", "))},
+		{"domains", orDash(strings.Join(in.Sync.Domains, ", "))},
+	}
+	if p.Houston.DefaultSubdomain != nil {
+		state := "on"
+		if !*p.Houston.DefaultSubdomain {
+			state = "off"
+		}
+		rows = append(rows, [2]string{"default", state + " (initial seed)"})
+	}
+	rows = append(rows,
+		[2]string{"deploys", deploys},
+		[2]string{"secrets", orDash(strings.Join(secrets, ", "))},
+		[2]string{"backups", backups},
+	)
+	for _, row := range rows {
 		fmt.Fprintf(w, "%-10s %s\n", row[0], row[1])
 	}
 }

@@ -2,6 +2,7 @@ package cfsettings
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
@@ -30,9 +31,25 @@ type Settings struct {
 	DB       *db.DB
 	API      string
 	Services dns.Services
+	Provider func(models.Installation) dns.Provider
+	Now      func() time.Time
 
 	mu   sync.Mutex
 	kept map[string]View
+}
+
+func (s *Settings) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Settings) provider(inst models.Installation) dns.Provider {
+	if s.Provider != nil {
+		return s.Provider(inst)
+	}
+	return dns.DNS{Installation: inst, API: s.API}
 }
 
 type View struct {
@@ -318,7 +335,10 @@ func (s *Settings) ReplaceToken(ctx context.Context, inst models.Installation, t
 		return false, checks
 	}
 	for _, p := range projects {
-		for _, d := range p.Domains.V {
+		if !p.CloudflareAutoConfig {
+			continue
+		}
+		for _, d := range p.CustomDomains(inst.BaseDomain) {
 			if d != inst.BaseDomain && !strings.HasSuffix(d, "."+inst.BaseDomain) && !slices.Contains(domains, d) {
 				domains = append(domains, d)
 			}
@@ -372,11 +392,11 @@ func result(item, state, reason string) Result {
 	return r
 }
 
-func (s *Settings) Repair(ctx context.Context, inst models.Installation, now time.Time) ([]Result, error) {
+func (s *Settings) Repair(ctx context.Context, inst models.Installation) ([]Result, error) {
 	q := models.New(s.DB.Read)
-	d := dns.DNS{Installation: inst, API: s.API}
+	prov := s.provider(inst)
 	var results []Result
-	if err := d.PushRoutes(ctx, q, s.Services); err != nil {
+	if err := prov.PushRoutes(ctx, q, s.Services); err != nil {
 		var cf *cloudflare.Error
 		if !errors.As(err, &cf) {
 			return nil, err
@@ -387,65 +407,123 @@ func (s *Settings) Repair(ctx context.Context, inst models.Installation, now tim
 	}
 	perHost := inst.DnsMode == "per_host"
 	if perHost {
-		results = append(results, s.houstonNames(ctx, inst)...)
+		for _, label := range []string{"admin", "hooks"} {
+			state := prov.PointServiceHost(ctx, label)
+			results = append(results, result(label+"."+inst.BaseDomain, state.State, state.Reason))
+		}
 	}
 	projects, err := q.Projects(ctx)
 	if err != nil {
 		return nil, err
 	}
 	slices.SortFunc(projects, func(a, b models.Project) int { return strings.Compare(a.Name, b.Name) })
-	for _, p := range projects {
-		served, err := q.ProjectHasServed(ctx, p.ID)
+	for _, listed := range projects {
+		itemResults, err := s.repairProject(ctx, inst, prov, listed.ID, listed.Name, perHost)
 		if err != nil {
 			return nil, err
 		}
-		if !served {
-			continue
-		}
-		host := p.Host(inst.BaseDomain)
-		if perHost {
-			state := d.PointDomain(ctx, p, host)
-			results = append(results, result(host, state.State, state.Reason))
-		}
-		states := map[string]models.DomainState{}
-		for _, domain := range p.Domains.V {
-			if domain == host {
-				continue
-			}
-			states[domain] = d.PointDomain(ctx, p, domain)
-			results = append(results, result(domain, states[domain].State, states[domain].Reason))
-		}
-		if err := models.New(s.DB.Write).SetDomainStates(ctx, models.SetDomainStatesParams{DomainStates: models.DomainStates{V: states}, UpdatedAt: now, ID: p.ID}); err != nil {
-			return nil, err
-		}
+		results = append(results, itemResults...)
 	}
 	return results, nil
 }
 
-func (s *Settings) houstonNames(ctx context.Context, inst models.Installation) []Result {
-	records := cloudflare.Records{Client: cloudflare.Client{Token: inst.CloudflareApiToken.Reveal(), Base: s.API}, Zone: inst.CloudflareZoneID}
-	var results []Result
-	for _, label := range []string{"admin", "hooks"} {
-		name := label + "." + inst.BaseDomain
-		existing, err := records.Find(ctx, name)
-		switch {
-		case err != nil:
-		case existing != nil && !existing.IsManaged():
-			results = append(results, result(name, "NO-GO", name+" has a record Houston didn't create; remove it in Cloudflare, then repair again"))
-			continue
-		default:
-			err = records.Point(ctx, name, inst.TunnelID, existing, cloudflare.Managed)
+func (s *Settings) repairProject(ctx context.Context, inst models.Installation, prov dns.Provider, projectID int64, listedName string, perHost bool) ([]Result, error) {
+	var (
+		p      models.Project
+		lease  models.DomainLease
+		skip   bool
+		leased bool
+	)
+	err := s.DB.Tx(ctx, func(tx *db.Tx) error {
+		tq := models.New(tx)
+		fresh, err := tq.ProjectByID(ctx, projectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			skip = true
+			return nil
 		}
 		if err != nil {
-			var cf *cloudflare.Error
-			msg := err.Error()
-			if errors.As(err, &cf) {
-				msg = cf.Msg
-			}
-			results = append(results, result(name, "CAN'T CHECK", "Cloudflare: "+msg))
-			continue
+			return err
 		}
-		results = append(results, result(name, "DNS OK", ""))
+		if deleting, err := models.Deleting(ctx, tq, fresh.ID); err != nil {
+			return err
+		} else if deleting {
+			skip = true
+			return nil
+		}
+		if pending, err := tq.HasPendingCopyHandover(ctx, sql.NullInt64{Int64: fresh.ID, Valid: true}); err != nil {
+			return err
+		} else if pending {
+			skip = true
+			return nil
+		}
+		if !fresh.CloudflareAutoConfig {
+			skip = true
+			return nil
+		}
+		served, err := tq.ProjectHasServed(ctx, fresh.ID)
+		if err != nil {
+			return err
+		}
+		if !served {
+			skip = true
+			return nil
+		}
+		l, ok, err := models.AcquireDomainLease(ctx, tq, fresh.ID, s.now())
+		if err != nil {
+			return err
+		}
+		if !ok {
+			leased = true
+			return nil
+		}
+		p, lease = fresh, l
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return results
+	if skip {
+		return nil, nil
+	}
+	if leased {
+		return []Result{result(listedName, "BUSY", "domains are being updated; run repair again")}, nil
+	}
+	defer func() { _ = models.ReleaseDomainLease(s.DB, lease) }()
+
+	var results []Result
+	states := map[string]models.DomainState{}
+	transient := false
+	host := p.Host(inst.BaseDomain)
+	if p.DefaultSubdomain && inst.BaseDomain != "" {
+		if st := p.DomainStates.V[host]; st.State == models.DomainStateNotLive {
+			states[host] = st
+		} else if perHost {
+			state := prov.PointDomain(ctx, p, host)
+			results = append(results, result(host, state.State, state.Reason))
+			if state.State == "CAN'T CHECK" {
+				transient = true
+			}
+			if state.State != "DNS OK" && state.State != "DNS PENDING" && state.State != "WILDCARD" {
+				states[host] = state
+			}
+		}
+	}
+	for _, domain := range p.CustomDomains(inst.BaseDomain) {
+		state := prov.PointDomain(ctx, p, domain)
+		states[domain] = state
+		results = append(results, result(domain, state.State, state.Reason))
+		if state.State == "CAN'T CHECK" {
+			transient = true
+		}
+	}
+	initialized := p.DnsInitialized || !transient
+	if err := models.New(s.DB.Write).SetDomainStatesAndInitialized(ctx, models.SetDomainStatesAndInitializedParams{
+		DomainStates:   models.DomainStates{V: states},
+		DnsInitialized: initialized,
+		UpdatedAt:      s.now(),
+		ID:             p.ID,
+	}); err != nil {
+		return nil, err
+	}
+	return results, nil
 }

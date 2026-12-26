@@ -28,6 +28,9 @@ func RequestRestore(ctx context.Context, d *db.DB, snapshots *Snapshots, commit 
 	} else if deleting {
 		return refuse("%s is being deleted", p.Name)
 	}
+	if err := models.RefuseIfDomainLeased(ctx, q, p, now); err != nil {
+		return models.Deploy{}, err
+	}
 	if p.RepoUrl == "" {
 		return refuse("link the repo first (houston link): a restore fetches the snapshot's commit from it")
 	}
@@ -93,7 +96,28 @@ func RequestRestore(ctx context.Context, d *db.DB, snapshots *Snapshots, commit 
 	var restore models.Deploy
 	err = d.Tx(ctx, func(tx *db.Tx) error {
 		q := models.New(tx)
-		have, err := q.ProjectHostNames(ctx, p.ID)
+		fresh, err := q.ProjectByID(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if deleting, err := models.Deleting(ctx, q, fresh.ID); err != nil {
+			return err
+		} else if deleting {
+			return models.Refused{Msg: fresh.Name + " is being deleted"}
+		}
+		if err := models.RefuseIfDomainLeased(ctx, q, fresh, now); err != nil {
+			return err
+		}
+		if busy, err := q.BusyDeploy(ctx, fresh.ID); err == nil {
+			what := "deploy"
+			if busy.Restore() {
+				what = "restore"
+			}
+			return models.Refused{Msg: fmt.Sprintf("%s #%d is %s; wait for #%d", what, busy.Number, busy.StatusWords(), busy.Number)}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		have, err := q.ProjectHostNames(ctx, fresh.ID)
 		if err != nil {
 			return err
 		}

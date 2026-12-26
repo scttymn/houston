@@ -85,7 +85,7 @@ func (u Updater) Start(ctx context.Context, version string, now time.Time) (mode
 	if err != nil {
 		return update, err
 	}
-	if err := u.run(ctx, to, from, dir); err != nil {
+	if err := u.run(ctx, to, from, dir, now); err != nil {
 		if deleteErr := models.New(u.DB.Write).DeleteUpdate(context.WithoutCancel(ctx), update.ID); deleteErr != nil {
 			return update, deleteErr
 		}
@@ -95,7 +95,7 @@ func (u Updater) Start(ctx context.Context, version string, now time.Time) (mode
 	return update, nil
 }
 
-func (u Updater) run(ctx context.Context, to, from, dir string) error {
+func (u Updater) run(ctx context.Context, to, from, dir string, now time.Time) error {
 	q := models.New(u.DB.Read)
 	if d, err := q.FirstBusyDeploy(ctx); err == nil {
 		what := "deploy"
@@ -112,6 +112,11 @@ func (u Updater) run(ctx context.Context, to, from, dir string) error {
 			what = "a restore"
 		}
 		return Refused(fmt.Sprintf("%s of %s is %s; update when it's done", what, r.Project, r.Status))
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if project, err := q.FirstActiveDomainLease(ctx, sql.NullTime{Time: now.UTC(), Valid: true}); err == nil {
+		return Refused(fmt.Sprintf("%s's domains are being updated; update when it's done", project))
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

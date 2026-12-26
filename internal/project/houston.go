@@ -12,13 +12,14 @@ import (
 )
 
 type Houston struct {
-	Health          string
-	Domains         []string
-	Deploy          Deploy
-	Commands        Commands
-	Hooks           Hooks
-	Backups         Backups
-	MaintenancePage string
+	Health           string
+	Domains          []string
+	DefaultSubdomain *bool
+	Deploy           Deploy
+	Commands         Commands
+	Hooks            Hooks
+	Backups          Backups
+	MaintenancePage  string
 }
 
 type Deploy struct {
@@ -83,6 +84,13 @@ func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port
 			ps.add(path, "`port` is now `app_port`: the port the app listens on inside its container")
 		case "domains":
 			h.Domains = parseDomains(path, x[k], ps)
+		case "default_subdomain":
+			b, ok := x[k].(bool)
+			if !ok {
+				ps.add(path, "must be true or false")
+			} else {
+				h.DefaultSubdomain = &b
+			}
 		case "deploy":
 			parseDeploy(path, x[k], &h.Deploy, ps)
 		case "commands":
@@ -94,8 +102,11 @@ func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port
 		case "maintenance":
 			h.MaintenancePage = parseMaintenancePage(path, x[k], dir, ps)
 		default:
-			ps.add(path, "unknown key; x-houston takes health, app_port, domains, deploy, commands, hooks, backups, maintenance")
+			ps.add(path, "unknown key; x-houston takes health, app_port, domains, default_subdomain, deploy, commands, hooks, backups, maintenance")
 		}
+	}
+	if h.DefaultSubdomain != nil && !*h.DefaultSubdomain && len(h.Domains) == 0 {
+		ps.add("x-houston.default_subdomain", "requires at least one custom domain in x-houston.domains when false")
 	}
 	return h, port, hasPort
 }
