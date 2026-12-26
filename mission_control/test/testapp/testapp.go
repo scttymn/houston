@@ -11,6 +11,7 @@ import (
 	"github.com/scttymn/gantry/sign"
 
 	"github.com/scttymn/houston/mission_control/app"
+	"github.com/scttymn/houston/mission_control/app/projects"
 	"github.com/scttymn/houston/mission_control/app/services/appstats"
 	"github.com/scttymn/houston/mission_control/app/services/backup"
 	"github.com/scttymn/houston/mission_control/app/services/cfsettings"
@@ -50,6 +51,8 @@ func New(t testing.TB) *app.App {
 	a.SystemStatus = &systemstatus.Status{Registry: "http://registry.invalid", Identity: a.Identity,
 		PingURL: func(host string) string { return "http://" + host + ".invalid/ping" }}
 	a.Stats = &appstats.Stats{Docker: fake, Log: a.Log, DiskSize: func() int64 { return 100 << 30 }}
+	a.Resources = projects.NewResourceStream(d, a.Stats, a.Log)
+	t.Cleanup(a.Resources.Close)
 	if err := a.DefineJobs(); err != nil {
 		t.Fatal(err)
 	}

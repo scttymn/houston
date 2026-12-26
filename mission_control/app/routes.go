@@ -61,6 +61,7 @@ type App struct {
 	ServerUpdate                   *jobs.Job[models.UpdateArgs]
 	Port                           *port.Port
 	Stats                          *appstats.Stats
+	Resources                      *projects.ResourceStream
 	CloudflareSettings             *cfsettings.Settings
 	SystemStatus                   *systemstatus.Status
 	Runners                        int
@@ -195,7 +196,6 @@ func (a *App) Router() *web.Router {
 	deployPages := deploys.Controller{DB: a.DB, Live: a.Live, Signer: a.Signer}
 	rt.Scope("", web.Pipeline{a.firstRun, signIn.Required, a.nextStep, a.page}, func(s *web.Scope) {
 		s.Handle("GET /{$}", pages.Index)
-		s.Handle("GET /resources", pages.Resources)
 		s.Handle("GET /projects/{name}", pages.ShowProject)
 		s.Handle("GET /projects/{name}/deploys/{number}", deployPages.Show)
 		s.Handle("POST /projects/{name}/check", pages.Check)
@@ -251,6 +251,9 @@ func (a *App) Router() *web.Router {
 
 	rt.Scope("", web.Pipeline{signIn.Required}, func(s *web.Scope) {
 		s.Handle("GET /live", a.Live.Serve)
+	})
+	rt.Handle("GET "+projects.ResourcesPath, func(w http.ResponseWriter, r *http.Request) error {
+		return a.Resources.Serve(w, r, a.sessionValidator)
 	})
 
 	assets.Routes(rt.Mount)

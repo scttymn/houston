@@ -13,6 +13,7 @@ import (
 type Board struct {
 	Page       layout.Page
 	Live       templ.Component
+	Resources  string
 	Base       string
 	Version    string
 	Rows       []Row
@@ -78,8 +79,7 @@ templ stat(label, value string, none bool) {
 templ BoardPage(b Board) {
 	@layout.Layout(b.Page) {
 		@b.Live
-		<div hidden data-controller="stats" data-stats-url-value="/resources" data-stats-every-value="30000"></div>
-		<main class="page board">
+		<main class="page board" data-controller="resources" data-resources-url-value={ templ.SafeURL(b.Resources) }>
 			<div class="board__top">
 				<div class="board__title">
 					<div class="board__version">

@@ -18,13 +18,13 @@
     },
     {
       "rule": "js-timer",
-      "file": "assets/js/controllers/stats_controller.js",
-      "reason": "Polls /resources only while the flight board tab is visible so Mission Control avoids running docker stats when no browser is viewing the board (https://github.com/scttymn/houston/blob/main/docs/plans/app-stats.md)."
+      "file": "assets/js/controllers/toast_controller.js",
+      "reason": "Auto-dismisses transient flash toasts after afterValue ms with matching clearTimeout in disconnect() (https://github.com/scttymn/houston/blob/main/docs/plans/update-from-mission-control.md)."
     },
     {
       "rule": "js-timer",
-      "file": "assets/js/controllers/toast_controller.js",
-      "reason": "Auto-dismisses transient flash toasts after afterValue ms with matching clearTimeout in disconnect() (https://github.com/scttymn/houston/blob/main/docs/plans/update-from-mission-control.md)."
+      "file": "assets/js/controllers/resources_controller.js",
+      "reason": "Backs off WebSocket reconnects after drops with matching clearTimeout in disconnect(), since WebSockets do not auto-reconnect like EventSource (https://github.com/scttymn/houston/blob/main/docs/plans/app-stats.md)."
     }
   ]
 }

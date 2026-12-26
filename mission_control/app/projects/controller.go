@@ -8,11 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/a-h/templ"
 	"github.com/scttymn/gantry/db"
 	"github.com/scttymn/gantry/live"
 	"github.com/scttymn/gantry/sign"
-	"github.com/scttymn/gantry/turbo"
 	"github.com/scttymn/gantry/web"
 
 	"github.com/scttymn/houston/mission_control/app/models"
@@ -119,7 +117,7 @@ func (c Controller) Index(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	zone := web.Zone(r)
-	b := Board{Page: layout.For(r, "Projects · Mission Control"), Live: c.Live.Source(FlightBoard), Base: inst.BaseDomain, Version: c.Version,
+	b := Board{Page: layout.For(r, "Projects · Mission Control"), Live: c.Live.Source(FlightBoard), Resources: resourceSocketURL(r), Base: inst.BaseDomain, Version: c.Version,
 		Rows: rows, Proposals: proposals, Now: now, Zone: zone, PerHost: inst.DnsMode == "per_host",
 		Newer: models.NewerRelease(c.Version, inst.LatestRelease), Tunnel: c.Status.Tunnel(ctx, inst, now)}
 	b.Page.Head = layout.MorphRefreshes()
@@ -171,18 +169,4 @@ func (c Controller) nextBackup(ctx context.Context, row Row, inst models.Install
 	}
 	next, err := s.NextAt(ctx, q, p.ID, now)
 	return &next, err
-}
-
-func (c Controller) Resources(w http.ResponseWriter, r *http.Request) error {
-	ctx, now := r.Context(), time.Now()
-	projects, err := models.New(c.DB.Read).Projects(ctx)
-	if err != nil {
-		return err
-	}
-	c.Stats.Fresh(ctx, projects, now)
-	var actions []templ.Component
-	for _, p := range projects {
-		actions = append(actions, turbo.Action{Name: "update", Targets: "[data-resources='" + p.Name + "']", Content: Resources(c.Stats.For(p.Name), now)})
-	}
-	return turbo.Stream(w, r, actions...)
 }

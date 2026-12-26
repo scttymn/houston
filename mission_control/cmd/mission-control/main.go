@@ -24,6 +24,7 @@ import (
 	"github.com/scttymn/gantry/sign"
 
 	"github.com/scttymn/houston/mission_control/app"
+	"github.com/scttymn/houston/mission_control/app/projects"
 	"github.com/scttymn/houston/mission_control/app/services/appstats"
 	"github.com/scttymn/houston/mission_control/app/services/backup"
 	"github.com/scttymn/houston/mission_control/app/services/cfsettings"
@@ -150,6 +151,13 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (a *app.
 	hostname, _ := os.Hostname()
 	runners, _ := strconv.Atoi(cfg.Runners)
 	own := owncontainer.Own{Docker: dockercmd.Docker, Hostname: hostname}
+	stats := &appstats.Stats{Docker: dockercmd.Docker, Log: logger}
+	resources := projects.NewResourceStream(database, stats, logger)
+	defer func() {
+		if err != nil {
+			resources.Close()
+		}
+	}()
 	a = &app.App{DB: database, Log: logger, Signer: signer, Jobs: queue, Live: live.New(signer, live.Options{Log: logger}),
 		Identity: app.Identity(identity), RunnerToken: cfg.RunnerToken, TunnelHost: cfg.TunnelHost, TunnelTokenPath: cfg.TunnelTokenPath,
 		Services: dns.Services{MissionControl: cfg.MissionControlURL, Apps: cfg.AppsURL}, DockerCLI: dockercmd.Docker, Snapshots: &backup.Snapshots{Docker: dockercmd.Docker}, Tools: cfg.ToolsImage, ToolsBin: "/app", KnownHosts: cfg.KnownHosts, Git: gitremote.Git{Run: gitremote.Exec, KnownHosts: cfg.KnownHosts},
@@ -157,13 +165,16 @@ func build(ctx context.Context, cfg config.Config, logger *slog.Logger) (a *app.
 		KamalHome: cfg.KamalHome, Registry: registry.Registry{URL: cfg.RegistryURL, ComposeProject: cfg.ComposeProject, Docker: dockercmd.Docker},
 		Updater: serverupdate.Updater{DB: database, Docker: dockercmd.Docker, Own: own, Version: version, Repo: cfg.Repo, RunnerImage: cfg.RunnerImage,
 			Runners: cfg.Runners, Log: logger},
-		Port: &port.Port{DB: database, Own: own, RunnerImage: cfg.RunnerImage}, Stats: &appstats.Stats{Docker: dockercmd.Docker, Log: logger},
+		Port: &port.Port{DB: database, Own: own, RunnerImage: cfg.RunnerImage}, Stats: stats, Resources: resources,
 		SystemStatus: &systemstatus.Status{Registry: cfg.RegistryURL, Identity: app.Identity(identity)}, Runners: runners,
 		CloudflareSettings: &cfsettings.Settings{DB: database, Services: dns.Services{MissionControl: cfg.MissionControlURL, Apps: cfg.AppsURL}}}
 	if err := a.DefineJobs(); err != nil {
 		return nil, nil, err
 	}
-	return a, func() { database.Close() }, nil
+	return a, func() {
+		a.Resources.Close()
+		database.Close()
+	}, nil
 }
 
 func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listening chan<- string) error {
@@ -174,6 +185,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listenin
 	defer closeDB()
 	server := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	server.RegisterOnShutdown(a.Live.Close)
+	server.RegisterOnShutdown(a.Resources.Close)
 
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -191,6 +203,13 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, listenin
 		jobsDone <- nil
 	}
 	defer func() { stopJobs(); <-jobsDone }()
+	resCtx, stopResources := context.WithCancel(ctx)
+	resDone := make(chan struct{})
+	go func() {
+		defer close(resDone)
+		a.Resources.Run(resCtx)
+	}()
+	defer func() { stopResources(); <-resDone }()
 	errs := make(chan error, 1)
 	go func() { errs <- server.Serve(ln) }()
 	select {
