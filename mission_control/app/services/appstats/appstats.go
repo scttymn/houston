@@ -97,8 +97,9 @@ type Stats struct {
 	DiskSize func() int64
 	Log      *slog.Logger
 
-	sampling sync.Mutex
 	mu       sync.Mutex
+	inFlight chan struct{}
+	gen      uint64
 	kept     *kept
 }
 
@@ -115,18 +116,69 @@ func (s *Stats) For(name string) *Reading {
 	return &r
 }
 
+func (s *Stats) isFreshLocked(now time.Time, maxAge time.Duration) bool {
+	return maxAge > 0 && s.kept != nil && s.kept.sampledAt.After(now.Add(-maxAge))
+}
+
 func (s *Stats) Fresh(ctx context.Context, projects []models.Project, now time.Time) {
 	s.mu.Lock()
-	fresh := s.kept != nil && s.kept.sampledAt.After(now.Add(-FreshFor))
-	s.mu.Unlock()
-	if fresh || !s.sampling.TryLock() {
+	if s.isFreshLocked(now, FreshFor) || s.inFlight != nil {
+		s.mu.Unlock()
 		return
 	}
-	defer s.sampling.Unlock()
+	done := make(chan struct{})
+	s.inFlight = done
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inFlight = nil
+		close(done)
+		s.mu.Unlock()
+	}()
 	s.Sample(ctx, projects, now)
 }
 
-func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.Time) {
+func (s *Stats) Refresh(ctx context.Context, projects []models.Project, now time.Time, maxAge time.Duration) bool {
+	waited := false
+	var before uint64
+	for {
+		s.mu.Lock()
+		if s.isFreshLocked(now, maxAge) {
+			s.mu.Unlock()
+			return waited
+		}
+		if waited && s.gen != before {
+			s.mu.Unlock()
+			return true
+		}
+		if s.inFlight != nil {
+			if !waited {
+				before = s.gen
+			}
+			wait := s.inFlight
+			s.mu.Unlock()
+			select {
+			case <-wait:
+				waited = true
+				continue
+			case <-ctx.Done():
+				return false
+			}
+		}
+		done := make(chan struct{})
+		s.inFlight = done
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.inFlight = nil
+			close(done)
+			s.mu.Unlock()
+		}()
+		return s.Sample(ctx, projects, now)
+	}
+}
+
+func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.Time) bool {
 	s.mu.Lock()
 	last := s.kept
 	s.mu.Unlock()
@@ -134,8 +186,8 @@ func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.
 		last = &kept{}
 	}
 	running, ok := s.readContainers(ctx)
-	if !ok {
-		return
+	if !ok || ctx.Err() != nil {
+		return false
 	}
 	disk, diskAt, host := last.disk, last.diskAt, map[string]int64{}
 	for k, v := range last.host {
@@ -143,6 +195,9 @@ func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.
 	}
 	if machine, ok := s.readMachine(ctx); ok {
 		host["cpus"], host["memory"] = machine[0], machine[1]
+	}
+	if ctx.Err() != nil {
+		return false
 	}
 	if disk == nil || diskAt.Before(now.Add(-diskEvery)) {
 		if fresh, ok := s.readVolumes(ctx); ok {
@@ -195,9 +250,14 @@ func (s *Stats) Sample(ctx context.Context, projects []models.Project, now time.
 		}
 		rows[p.Name] = r
 	}
+	if ctx.Err() != nil {
+		return false
+	}
 	s.mu.Lock()
 	s.kept = &kept{sampledAt: now, projects: rows, disk: disk, diskAt: diskAt, host: host}
+	s.gen++
 	s.mu.Unlock()
+	return true
 }
 
 func (s *Stats) diskSize() int64 {
@@ -233,7 +293,7 @@ type container struct {
 func (s *Stats) readContainers(ctx context.Context) ([]container, bool) {
 	stats := s.Docker.Run(ctx, []string{"stats", "--no-stream", "--format", "{{json .}}"}, dockercmd.Opts{Timeout: timeout})
 	if !stats.OK {
-		s.warn("docker stats", stats)
+		s.warn(ctx, "docker stats", stats)
 		return nil, false
 	}
 	type row struct{ ID, Name, CPUPerc, MemUsage string }
@@ -253,7 +313,7 @@ func (s *Stats) readContainers(ctx context.Context) ([]container, bool) {
 	}
 	inspected := s.Docker.Run(ctx, args, dockercmd.Opts{Timeout: timeout})
 	if !inspected.OK {
-		s.warn("docker inspect", inspected)
+		s.warn(ctx, "docker inspect", inspected)
 		return nil, false
 	}
 	limits := map[string][2]int64{}
@@ -278,12 +338,12 @@ func (s *Stats) readContainers(ctx context.Context) ([]container, bool) {
 func (s *Stats) readVolumes(ctx context.Context) (map[string]int64, bool) {
 	df := s.Docker.Run(ctx, []string{"system", "df", "-v", "--format", "{{json .Volumes}}"}, dockercmd.Opts{Timeout: timeout})
 	if !df.OK {
-		s.warn("docker system df", df)
+		s.warn(ctx, "docker system df", df)
 		return nil, false
 	}
 	var volumes []struct{ Name, Size string }
 	if err := json.Unmarshal([]byte(df.Output), &volumes); err != nil {
-		s.warn("docker system df", dockercmd.Result{Output: err.Error()})
+		s.warn(ctx, "docker system df", dockercmd.Result{Output: err.Error()})
 		return nil, false
 	}
 	out := map[string]int64{}
@@ -296,7 +356,7 @@ func (s *Stats) readVolumes(ctx context.Context) (map[string]int64, bool) {
 func (s *Stats) readMachine(ctx context.Context) ([2]int64, bool) {
 	info := s.Docker.Run(ctx, []string{"info", "--format", "{{.NCPU}} {{.MemTotal}}"}, dockercmd.Opts{Timeout: timeout})
 	if !info.OK {
-		s.warn("docker info", info)
+		s.warn(ctx, "docker info", info)
 		return [2]int64{}, false
 	}
 	var out [2]int64
@@ -308,7 +368,10 @@ func (s *Stats) readMachine(ctx context.Context) ([2]int64, bool) {
 	return out, true
 }
 
-func (s *Stats) warn(what string, r dockercmd.Result) {
+func (s *Stats) warn(ctx context.Context, what string, r dockercmd.Result) {
+	if ctx.Err() != nil || s.Log == nil {
+		return
+	}
 	lines := strings.Split(strings.TrimSpace(r.Output), "\n")
 	s.Log.Warn("couldn't read the apps' stats ("+what+")", "err", lines[len(lines)-1])
 }

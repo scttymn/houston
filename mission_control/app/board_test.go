@@ -11,7 +11,6 @@ import (
 	"github.com/scttymn/gantry/crypt"
 
 	"github.com/scttymn/houston/mission_control/app"
-	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 	"github.com/scttymn/houston/mission_control/app/services/systemstatus"
 )
 
@@ -51,12 +50,17 @@ func TestFlightBoardEmpty(t *testing.T) {
 	must(t, a, `INSERT INTO storage_locations (name, kind, is_default, acknowledged_at) VALUES ('nas', 'nfs', TRUE, CURRENT_TIMESTAMP)`)
 	page := b.do("GET", "/", nil).Body.String()
 	contains(t, page, "<title>Projects · Mission Control</title>", `<meta name="turbo-refresh-method" content="morph">`,
-		`<turbo-stream-source src="/live?s=`, `data-controller="stats" data-stats-url-value="/resources" data-stats-every-value="30000"`,
+		`<turbo-stream-source src="/live?s=`, `<main class="page board" data-controller="resources" data-resources-url-value="ws://mc.local/ws/resources">`,
 		"FLIGHT BOARD · SVNMNS.COM · DEV", "Nothing on the pad yet",
 		`<span><span>Tunnel houston-svnmns</span><small>Can&#39;t check: not connected to Cloudflare</small></span>`, `<span class="mono state state--unknown">?</span>`,
 		`<span>*.svnmns.com</span><small>New apps get a subdomain automatically</small>`,
 		`<span>Backup storage nas</span><small>Default · password saved</small>`,
 		`<span class="disp stat__value stat__value--none">—</span>`)
+	for _, unwanted := range []string{`data-controller="stats"`, `data-stats-url-value`, `data-stats-every-value`, `"/resources"`, `<turbo-stream-source src="ws`} {
+		if strings.Contains(page, unwanted) {
+			t.Errorf("unexpected %s in\n%s", unwanted, page)
+		}
+	}
 	if strings.Contains(page, `class="panel flight"`) {
 		t.Errorf("a board:\n%s", page)
 	}
@@ -93,9 +97,6 @@ func TestFlightBoard(t *testing.T) {
 		time.Date(2026, 9, 30, 9, 0, 0, 0, time.UTC))
 	must(t, a, `INSERT INTO project_deletions (project_id, name, requested_by, heartbeat_at) VALUES (2, 'blog', 'admin', CURRENT_TIMESTAMP), (3, 'wiki', 'admin', CURRENT_TIMESTAMP)`)
 	must(t, a, `INSERT INTO backup_runs (project_id, location_id, kind, reason, status, heartbeat_at) VALUES (4, 1, 'auto', 'manual', 'no_go', CURRENT_TIMESTAMP), (4, 1, 'auto', 'manual', 'go', CURRENT_TIMESTAMP)`)
-	fake := a.DockerCLI.(*dockercmdtest.Fake)
-	fake.On(dockercmdtest.OK(`{"ID":"w1","Name":"shop-web-`+strings.Repeat("a", 12)+`","CPUPerc":"12.50%","MemUsage":"300MiB / 1GiB"}`), "stats")
-	fake.On(dockercmdtest.OK("w1 0 0"), "inspect")
 	page := b.do("GET", "/", nil).Body.String()
 
 	nextBackup := time.Date(now.In(denver).Year(), now.In(denver).Month(), now.In(denver).Day(), 2, 0, 0, 0, denver)
@@ -111,6 +112,7 @@ func TestFlightBoard(t *testing.T) {
 		t.Errorf("a flag that isn't:\n%s\n%s", cartRow, estherRow)
 	}
 	contains(t, page,
+		`<main class="page board" data-controller="resources" data-resources-url-value="ws://mc.local/ws/resources">`,
 		`<span class="mono eyebrow">NEXT BACKUP</span> <span class="disp stat__value">`+nextBackup.In(denver).Format("15:04 MST")+`</span>`,
 		`<a class="mono board__pill" href="/settings#releases">v9.9.9 available</a>`,
 		`<span class="mono eyebrow">IN FLIGHT</span> <span class="disp stat__value">1</span>`,
@@ -130,12 +132,58 @@ func TestFlightBoard(t *testing.T) {
 		`<span>Never deployed</span>`, `<small class="">main</small>`,
 		`<article class="flight-card flight-card--in-flight" data-card="shop">`)
 
-	w := b.do("GET", "/resources", nil)
-	body := w.Body.String()
-	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/vnd.turbo-stream.html") || !strings.Contains(body, `<turbo-stream action="update" targets="[data-resources=&#39;shop&#39;]"><template>`) ||
-		!strings.Contains(body, `<span class="usage__amount">0.12 cores</span>`) || !strings.Contains(body, `<turbo-stream action="update" targets="[data-resources=&#39;blog&#39;]"><template><span class="muted">—</span></template>`) {
-		t.Errorf("resources = %v\n%s", w.Header(), body)
+	for _, unwanted := range []string{`data-controller="stats"`, `data-stats-url-value`, `data-stats-every-value`, `"/resources"`, `<turbo-stream-source src="ws`} {
+		if strings.Contains(page, unwanted) {
+			t.Errorf("unexpected %s in\n%s", unwanted, page)
+		}
 	}
+	if w := b.do("GET", "/resources", nil); w.Code != http.StatusNotFound {
+		t.Errorf("GET /resources = %d, want 404", w.Code)
+	}
+}
+
+func TestFlightBoardResourceSocketURL(t *testing.T) {
+	a, b := signedIn(t)
+	a.TunnelHost = "172.18.0.3"
+	firstRunDone(t, a)
+	must(t, a, `UPDATE installations SET base_domain = 'svnmns.com' WHERE id = 1`)
+	b.h = a.Handler()
+
+	b.host = "192.168.0.56:3000"
+	page := b.do("GET", "/", nil).Body.String()
+	contains(t, page, `data-controller="resources" data-resources-url-value="ws://192.168.0.56:3000/ws/resources"`)
+
+	untrusted := http.Header{"Accept": {"text/html"}, "X-Forwarded-Proto": {"https"}}
+	for _, c := range b.jar {
+		untrusted.Add("Cookie", c.Name+"="+c.Value)
+	}
+	w := request(b.h, "GET", "192.168.0.56:3000", "/", "192.168.0.20", untrusted)
+	if w.Code != http.StatusOK {
+		t.Fatalf("untrusted GET / = %d", w.Code)
+	}
+	contains(t, w.Body.String(), `data-controller="resources" data-resources-url-value="ws://192.168.0.56:3000/ws/resources"`)
+	if strings.Contains(w.Body.String(), `wss://192.168.0.56:3000/ws/resources`) {
+		t.Errorf("untrusted X-Forwarded-Proto promoted socket scheme:\n%s", w.Body.String())
+	}
+
+	tb := &browser{t: t, h: a.Handler(), addr: "172.18.0.3", host: "admin.svnmns.com", tunnel: true}
+	if sw := tb.signIn("one@example.com", password); sw.Code != http.StatusFound {
+		t.Fatalf("tunnel sign-in = %d", sw.Code)
+	}
+	trusted := http.Header{
+		"Accept":            {"text/html"},
+		"Cf-Ray":            {"8f-MCI"},
+		"Cf-Connecting-Ip":  {"203.0.113.1"},
+		"X-Forwarded-Proto": {"https"},
+	}
+	for _, c := range tb.jar {
+		trusted.Add("Cookie", c.Name+"="+c.Value)
+	}
+	tw := request(tb.h, "GET", "admin.svnmns.com", "/", "172.18.0.3", trusted)
+	if tw.Code != http.StatusOK {
+		t.Fatalf("trusted tunnel GET / = %d", tw.Code)
+	}
+	contains(t, tw.Body.String(), `data-controller="resources" data-resources-url-value="wss://admin.svnmns.com/ws/resources"`)
 }
 
 func TestFlightBoardRoutes(t *testing.T) {
