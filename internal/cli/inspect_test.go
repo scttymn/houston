@@ -97,4 +97,15 @@ func TestInspect(t *testing.T) {
 	if d.calls() != 0 {
 		t.Errorf("inspect ran docker %d times", d.calls())
 	}
+
+	optOut := strings.Replace(inspectable, "domains: [phoenixapp.com]", "default_subdomain: false\n  domains: [phoenixapp.com]", 1)
+	_, optOutPath := newProject(t, optOut, nil)
+	code, stdout, stderr = run(d, "-f", optOutPath, "inspect")
+	if code != 0 || !strings.Contains(stdout, "domains    phoenixapp.com (default subdomain off)\n") {
+		t.Errorf("inspect opt-out: exit %d\n%s%s", code, stdout, stderr)
+	}
+	code, stdout, stderr = run(d, "-f", optOutPath, "inspect", "--json")
+	if code != 0 || !strings.Contains(stdout, `"default_subdomain": false`) {
+		t.Errorf("inspect --json opt-out: exit %d\n%s%s", code, stdout, stderr)
+	}
 }

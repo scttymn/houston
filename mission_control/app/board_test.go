@@ -147,6 +147,20 @@ func TestFlightBoard(t *testing.T) {
 		!strings.Contains(body, `<span class="usage__amount">0.12 cores</span>`) || !strings.Contains(body, `<turbo-stream action="update" targets="[data-resources=&#39;blog&#39;]"><template><span class="muted">—</span></template>`) {
 		t.Errorf("resources = %v\n%s", w.Header(), body)
 	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 2 WHERE id = 1`)
+	page = b.do("GET", "/", nil).Body.String()
+	shopRow := page[strings.Index(page, `data-project="shop"`):strings.Index(page, `class="flight-cards"`)]
+	if !strings.Contains(shopRow, "shop.svnmns.com") || !strings.Contains(shopRow, "shop.example.com") {
+		t.Errorf("board row with retiring default_subdomain:\n%s", shopRow)
+	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0 WHERE id = 1`)
+	page = b.do("GET", "/", nil).Body.String()
+	shopRow = page[strings.Index(page, `data-project="shop"`):strings.Index(page, `class="flight-cards"`)]
+	if strings.Contains(shopRow, "shop.svnmns.com") || !strings.Contains(shopRow, "shop.example.com") {
+		t.Errorf("board row with default_subdomain off:\n%s", shopRow)
+	}
 }
 
 // On the LAN address once setup's done: whether admin.<base> reaches here.

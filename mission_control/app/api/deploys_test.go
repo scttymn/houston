@@ -37,6 +37,31 @@ func start(t *testing.T, h http.Handler, project string) started {
 	return s
 }
 
+func startWithHosts(t *testing.T, h http.Handler, project string, defaultSubdomain bool, domains []string) started {
+	t.Helper()
+	if domains == nil {
+		domains = []string{}
+	}
+	body, _ := json.Marshal(map[string]any{"sha": sha1, "ref": "refs/heads/main", "default_subdomain": defaultSubdomain, "domains": domains})
+	w := post(h, "POST", "/api/projects/"+project+"/deploys", string(body), nil)
+	var s started
+	if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil || w.Code != 201 {
+		t.Fatalf("startWithHosts = %d %s", w.Code, w.Body.String())
+	}
+	return s
+}
+
+func startWithDefault(t *testing.T, h http.Handler, project string, defaultSubdomain bool) started {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"sha": sha1, "ref": "refs/heads/main", "default_subdomain": defaultSubdomain})
+	w := post(h, "POST", "/api/projects/"+project+"/deploys", string(body), nil)
+	var s started
+	if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil || w.Code != 201 {
+		t.Fatalf("startWithDefault = %d %s", w.Code, w.Body.String())
+	}
+	return s
+}
+
 func deployRow(t *testing.T, a *app.App, id int64) models.Deploy {
 	t.Helper()
 	d, err := models.New(a.DB.Read).DeployByID(t.Context(), id)
@@ -55,7 +80,7 @@ func TestStartDeploy(t *testing.T) {
 		t.Errorf("first %+v", first)
 	}
 	d := deployRow(t, a, first.ID)
-	if d.Status != "in_flight" || d.Sha != sha1 || d.Ref != "refs/heads/main" || !d.OwnedBy(first.Token) || d.Generation != 1 || d.Runner != "" {
+	if d.Status != "in_flight" || d.Sha != sha1 || d.Ref != "refs/heads/main" || !d.OwnedBy(first.Token) || d.Generation != 1 || d.Runner != "" || d.DefaultSubdomain.Valid {
 		t.Errorf("row %+v", d)
 	}
 
@@ -65,16 +90,19 @@ func TestStartDeploy(t *testing.T) {
 
 	exec(t, a, `UPDATE deploys SET heartbeat_at = ? WHERE id = ?`, time.Now().Add(-3*time.Minute), first.ID)
 	stale := deployRow(t, a, first.ID).HeartbeatAt.UTC().Format(time.RFC3339)
-	second := start(t, h, "shop")
+	second := startWithDefault(t, h, "shop", false)
 	if second.Number != 2 || second.TookOver == nil || *second.TookOver != 1 {
 		t.Errorf("second %+v", second)
+	}
+	if d2 := deployRow(t, a, second.ID); !d2.DefaultSubdomainOff() {
+		t.Errorf("second default_subdomain = %+v, want 0 (off)", d2.DefaultSubdomain)
 	}
 
 	// A deploy builds the generation that serves.
 	exec(t, a, `UPDATE deploys SET status = 'go' WHERE id = ?`, second.ID)
 	exec(t, a, `UPDATE projects SET data_generation = 3`)
-	if d := deployRow(t, a, start(t, h, "shop").ID); d.Generation != 3 {
-		t.Errorf("generation %d", d.Generation)
+	if d := deployRow(t, a, startWithDefault(t, h, "shop", true).ID); d.Generation != 3 || !d.DefaultSubdomainOn() {
+		t.Errorf("generation %d, default_subdomain %+v", d.Generation, d.DefaultSubdomain)
 	}
 	if old := deployRow(t, a, first.ID); old.Status != "no_go" || !old.FinishedAt.Valid || old.Error != "abandoned: no word from houston deploy since "+stale {
 		t.Errorf("the abandoned one %+v", old)
@@ -123,11 +151,14 @@ func TestStartDeployRefuses(t *testing.T) {
 	a, h := synced(t)
 	is(t, post(h, "POST", "/api/projects/nope/deploys", `{"sha":"`+sha1+`","ref":"main"}`, nil), 404, `{"error":"no project nope; houston deploy syncs it first"}`)
 	for body, msg := range map[string]string{
-		`{"sha":"abc","ref":"main"}`:                             "Sha must be a full commit SHA (40 lowercase hex characters)",
-		`{"sha":"` + sha1 + `"}`:                                 "Ref can't be blank",
-		`{"sha":"` + strings.Repeat("A", 40) + `","ref":"main"}`: "Sha must be a full commit SHA (40 lowercase hex characters)",
-		`{"ref":"` + strings.Repeat("r", 256) + `"}`:             "Sha must be a full commit SHA (40 lowercase hex characters) and Ref is too long (maximum is 255 characters)",
-		`{"sha":7,"ref":["main"]}`:                               "Sha must be a full commit SHA (40 lowercase hex characters) and Ref can't be blank",
+		`{"sha":"abc","ref":"main"}`:                                   "Sha must be a full commit SHA (40 lowercase hex characters)",
+		`{"sha":"` + sha1 + `"}`:                                       "Ref can't be blank",
+		`{"sha":"` + strings.Repeat("A", 40) + `","ref":"main"}`:       "Sha must be a full commit SHA (40 lowercase hex characters)",
+		`{"ref":"` + strings.Repeat("r", 256) + `"}`:                   "Sha must be a full commit SHA (40 lowercase hex characters) and Ref is too long (maximum is 255 characters)",
+		`{"sha":7,"ref":["main"]}`:                                     "Sha must be a full commit SHA (40 lowercase hex characters) and Ref can't be blank",
+		`{"sha":"` + sha1 + `","ref":"main","default_subdomain":"no"}`: "default_subdomain must be true or false",
+		`{"sha":"` + sha1 + `","ref":"main","domains":["BAD"]}`:        "domains must be a list of lowercase hostnames",
+		`{"sha":"` + sha1 + `","ref":"main","domains":"shop.com"}`:     "domains must be a list of lowercase hostnames",
 	} {
 		is(t, post(h, "POST", "/api/projects/shop/deploys", body, nil), 422, `{"error":`+jsonString(msg)+`}`)
 	}

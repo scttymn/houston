@@ -51,4 +51,33 @@ func TestMaintenancePage(t *testing.T) {
 	if page := b.do("GET", "/projects/shop/maintenance/preview", nil).Body.String(); !strings.Contains(page, `<p class="message">(your message)</p>`) {
 		t.Errorf("default preview:\n%s", page)
 	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 2, domains = '["shop.example.com"]', maintenance_since = ?`, time.Now())
+	if w := request(h, "GET", "shop.svnmns.com", "/", "172.18.0.5", nil); w.Code != 503 {
+		t.Errorf("retiring default subdomain in maintenance = %d, want 503", w.Code)
+	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["shop.example.com"]', maintenance_since = ?`, time.Now())
+	if w := request(h, "GET", "shop.example.com", "/", "172.18.0.5", nil); w.Code != 503 {
+		t.Errorf("custom domain in maintenance = %d, want 503", w.Code)
+	}
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/"},
+		{"GET", "/sign-in"},
+		{"POST", "/api/projects/sync"},
+	} {
+		w := request(h, c.method, "shop.svnmns.com", c.path, "172.18.0.5", nil)
+		if w.Code != 404 || w.Body.Len() != 0 {
+			t.Errorf("disabled default subdomain %s %s (in maintenance) = %d %q, want empty 404", c.method, c.path, w.Code, w.Body.String())
+		}
+	}
+	must(t, a, `UPDATE projects SET maintenance_since = NULL`)
+	if w := request(h, "GET", "shop.svnmns.com", "/sign-in", "172.18.0.5", nil); w.Code != 404 || w.Body.Len() != 0 {
+		t.Errorf("disabled default subdomain /sign-in (not in maintenance) = %d %q, want empty 404", w.Code, w.Body.String())
+	}
+	must(t, a, `INSERT INTO projects (name, app_service, services, default_subdomain, domains, health, port, maintenance_since)
+		VALUES ('other', 'web', '["web"]', 1, '["shop.svnmns.com"]', '/up', 3000, ?)`, time.Now())
+	if w := request(h, "GET", "shop.svnmns.com", "/", "172.18.0.5", nil); w.Code != 503 || !strings.Contains(w.Body.String(), "<title>other · down for maintenance</title>") {
+		t.Errorf("active custom domain on another project = %d %q, want 503 for other", w.Code, w.Body.String())
+	}
 }

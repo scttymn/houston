@@ -44,6 +44,24 @@ func TestDeployPage(t *testing.T) {
 	must(t, a, `UPDATE deploys SET kind = 'restore' WHERE project_id = 2`)
 	contains(t, b.do("GET", "/projects/store/deploys/1", nil).Body.String(), `<h1 class="disp">Restore #1</h1>`)
 
+	must(t, a, `UPDATE projects SET default_subdomain = 2, domains = '["shop.example.com"]' WHERE id = 1`)
+	must(t, a, `UPDATE deploys SET status = 'in_flight', finished_at = NULL WHERE id = ?`, id)
+	page = b.do("GET", "/projects/shop/deploys/13", nil).Body.String()
+	contains(t, page, `<span class="mono">2222222</span> is still serving shop.svnmns.com.`)
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["shop.example.com"]' WHERE id = 1`)
+	page = b.do("GET", "/projects/shop/deploys/13", nil).Body.String()
+	contains(t, page, `<span class="mono">2222222</span> is still serving shop.example.com.`)
+	if strings.Contains(page, "shop.svnmns.com") {
+		t.Error("deploy page showed disabled default subdomain")
+	}
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["store.example.com"]' WHERE id = 2`)
+	page = b.do("GET", "/projects/store/deploys/1", nil).Body.String()
+	contains(t, page, `Nothing is serving store.example.com yet.`)
+	if strings.Contains(page, "store.svnmns.com") {
+		t.Error("queued deploy page showed disabled default subdomain")
+	}
+
 	for _, path := range []string{"/projects/nope/deploys/1", "/projects/shop/deploys/99", "/projects/shop/deploys/x"} {
 		if w := b.do("GET", path, nil); w.Code != 404 {
 			t.Errorf("%s = %d", path, w.Code)

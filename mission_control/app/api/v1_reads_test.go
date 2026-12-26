@@ -36,13 +36,13 @@ func TestV1Projects(t *testing.T) {
 		t.Fatalf("= %d %s", w.Code, w.Body.String())
 	}
 	blog, _ := json.Marshal(list.Projects[0])
-	if !jsonEqual(string(blog), `{"name":"blog","status":"standby","running_sha":null,"host":"blog.svnmns.com","domains":{},"last_deploy":null,
+	if !jsonEqual(string(blog), `{"name":"blog","status":"standby","running_sha":null,"host":"blog.svnmns.com","hostnames":["blog.svnmns.com"],"domains":{},"last_deploy":null,
 		"maintenance":{"on":false},"deleting":null,"copy_proposal":null,"stats":null}`) {
 		t.Errorf("blog %s", blog)
 	}
 
 	w = v1(h, "GET", "/projects/shop", personal, "", nil)
-	want := `{"name":"shop","status":"hold","running_sha":"` + sha1 + `","host":"shop.svnmns.com",
+	want := `{"name":"shop","status":"hold","running_sha":"` + sha1 + `","host":"shop.svnmns.com","hostnames":["shop.svnmns.com","shop.example.com"],
 		"domains":{"shop.example.com":{"state":"DNS OK","reason":null}},
 		"last_deploy":{"number":2,"kind":"deploy","fresh":false,"status":"hold","sha":"` + strings.Repeat("2", 40) + `","ref":"refs/heads/main","step":null,
 			"error":null,"runner":null,"started_at":"2026-09-30T11:00:00Z","finished_at":"2026-09-30T11:00:05Z","duration":5},
@@ -78,6 +78,36 @@ func TestV1Projects(t *testing.T) {
 	exec(t, a, `UPDATE secrets SET value = ''`)
 	if got := answer(t, v1(h, "GET", "/projects/shop", personal, "", nil)); fmt.Sprint(got["secrets"]) != "[map[name:SECRET_KEY_BASE required:true set:false]]" {
 		t.Errorf("secrets %v", got["secrets"])
+	}
+
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{
+		"name": "custom", "services": []string{"web"}, "variables": []any{},
+		"default_subdomain": false, "domains": []string{"custom.example.com", "www.custom.example.com"},
+	}), nil)
+	got := answer(t, v1(h, "GET", "/projects/custom", personal, "", nil))
+	hostsJSON, _ := json.Marshal(got["hostnames"])
+	if got["host"] != nil || string(hostsJSON) != `["custom.example.com","www.custom.example.com"]` {
+		t.Errorf("custom project host=%v hostnames=%s", got["host"], hostsJSON)
+	}
+
+	exec(t, a, `UPDATE projects SET default_subdomain = 2, domains = '["shop.example.com"]' WHERE name = 'shop'`)
+	got = answer(t, v1(h, "GET", "/projects/shop", personal, "", nil))
+	hostsJSON, _ = json.Marshal(got["hostnames"])
+	if got["host"] != "shop.svnmns.com" || string(hostsJSON) != `["shop.svnmns.com","shop.example.com"]` {
+		t.Errorf("retiring shop detail host=%v hostnames=%s", got["host"], hostsJSON)
+	}
+	w = v1(h, "GET", "/projects", personal, "", nil)
+	var list2 struct{ Projects []map[string]any }
+	json.Unmarshal(w.Body.Bytes(), &list2)
+	var shopItem map[string]any
+	for _, p := range list2.Projects {
+		if p["name"] == "shop" {
+			shopItem = p
+		}
+	}
+	hostsJSON, _ = json.Marshal(shopItem["hostnames"])
+	if shopItem["host"] != "shop.svnmns.com" || string(hostsJSON) != `["shop.svnmns.com","shop.example.com"]` {
+		t.Errorf("retiring shop list host=%v hostnames=%s", shopItem["host"], hostsJSON)
 	}
 }
 

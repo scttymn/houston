@@ -209,4 +209,16 @@ func TestReportFirstGoPointsDNS(t *testing.T) {
 	if len(f.Calls()) != calls {
 		t.Errorf("a second GO asked Cloudflare: %v", f.Calls()[calls:])
 	}
+
+	t.Run("default_subdomain off points only custom domains on first GO", func(t *testing.T) {
+		_, h2, f2 := throughCloudflare(t)
+		post(h2, "POST", "/api/projects/sync", payload(map[string]any{
+			"variables": []any{}, "default_subdomain": false, "domains": []string{"shop.example.com"},
+		}), nil)
+		s2 := start(t, h2, "shop")
+		report(h2, s2.ID, s2.Token, `{"status":"go"}`)
+		if got := names(f2.Records("zbase")) + " | " + names(f2.Records("zcom")); got != " | shop.example.com" {
+			t.Errorf("records = %q, want \" | shop.example.com\"", got)
+		}
+	})
 }

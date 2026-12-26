@@ -61,7 +61,7 @@ CREATE TABLE deploys (
   -- A restore's check sync, applied at its switch; NULL without one.
   sync_payload TEXT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, default_subdomain INTEGER, domains TEXT,
   UNIQUE (project_id, number)
 );
 CREATE TABLE installations (
@@ -180,7 +180,7 @@ CREATE TABLE projects (
   synced_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+, default_subdomain INTEGER NOT NULL DEFAULT 1, retiring_domains TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE repo_links (
   id INTEGER PRIMARY KEY,
   repo_url TEXT NOT NULL,

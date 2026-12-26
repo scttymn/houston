@@ -68,7 +68,7 @@ type Exec interface {
 type Mission interface {
 	Sync(ctx context.Context, req mission.SyncRequest) (mission.SyncResult, error)
 	Secret(ctx context.Context, project, key string) (string, bool, error)
-	StartDeploy(ctx context.Context, project, sha, ref string) (mission.Deploy, error)
+	StartDeploy(ctx context.Context, project, sha, ref string, defaultSubdomain bool, domains []string) (mission.Deploy, error)
 	Report(ctx context.Context, d mission.Deploy, p mission.Progress) error
 	Snapshot(ctx context.Context, d mission.Deploy) (mission.Snapshot, error)
 	SnapshotStatus(ctx context.Context, d mission.Deploy) (mission.Snapshot, error)
@@ -208,7 +208,7 @@ func Run(ctx context.Context, o Options, d Deps) int {
 	var dep mission.Deploy
 	if o.Claimed != nil {
 		dep = *o.Claimed
-	} else if dep, err = d.Mission.StartDeploy(ctx, p.Name, sha, ref); err != nil {
+	} else if dep, err = d.Mission.StartDeploy(ctx, p.Name, sha, ref, p.Houston.DefaultSubdomain, p.Houston.Domains); err != nil {
 		fmt.Fprintf(o.Stderr, "houston deploy: %v\n", err)
 		return exitFailure
 	}

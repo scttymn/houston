@@ -3,6 +3,9 @@ package models
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,9 +34,12 @@ type Progress struct {
 // to its log (what's past the cap isn't), and a restore's kept compose.yml
 // if its switch applied it.
 type Reported struct {
-	Deploy   Deploy
-	Appended string
-	Adopted  *Adopted
+	Deploy         Deploy
+	Appended       string
+	Adopted        *Adopted
+	Switched       bool
+	DefaultRetired bool
+	HostsChanged   bool
 	// CleanUp is a copy whose new project goes: its deploy failed before
 	// it took any host over.
 	CleanUp int64
@@ -69,6 +75,7 @@ func Report(ctx context.Context, tx *db.Tx, d Deploy, p Progress, now time.Time)
 		}
 	}
 	if (p.Step != nil && *p.Step == Switched) || (p.Status != nil && *p.Status == "go") {
+		out.Switched = true
 		if err := q.MarkSwitched(ctx, MarkSwitchedParams{SwitchedAt: sql.NullTime{Time: now, Valid: true}, ID: d.ID}); err != nil {
 			return Reported{}, err
 		}
@@ -83,6 +90,28 @@ func Report(ctx context.Context, tx *db.Tx, d Deploy, p Progress, now time.Time)
 				// failed: it's past the switch, and the next deploy's sync
 				// applies its own.
 				out.Adopted, _ = Adopt(ctx, tx, d, now)
+			}
+		} else {
+			if d.DefaultSubdomainOff() {
+				retired, err := q.RetireDefaultSubdomain(ctx, RetireDefaultSubdomainParams{UpdatedAt: now, ID: d.ProjectID})
+				if err != nil {
+					return Reported{}, err
+				}
+				out.DefaultRetired = retired == 1
+				out.HostsChanged = out.DefaultRetired
+			} else if d.DefaultSubdomainOn() {
+				kept, err := q.KeepDefaultSubdomainRetiring(ctx, KeepDefaultSubdomainRetiringParams{UpdatedAt: now, ID: d.ProjectID})
+				if err != nil {
+					return Reported{}, err
+				}
+				out.HostsChanged = kept == 1
+			}
+			if deployedDomains, ok := d.DeployedDomains(); ok {
+				reconciled, err := reconcileRetiringDomains(ctx, q, d.ProjectID, deployedDomains, now)
+				if err != nil {
+					return Reported{}, err
+				}
+				out.HostsChanged = out.HostsChanged || reconciled
 			}
 		}
 	}
@@ -103,4 +132,43 @@ func Report(ctx context.Context, tx *db.Tx, d Deploy, p Progress, now time.Time)
 		}
 	}
 	return out, nil
+}
+
+func reconcileRetiringDomains(ctx context.Context, q *Queries, projectID int64, deployedDomains []string, now time.Time) (bool, error) {
+	project, err := q.ProjectByID(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	base, err := q.InstallationBaseDomain(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	defaultHost := ""
+	if base != "" {
+		defaultHost = project.Host(base)
+	}
+	next := map[string]RetiringDomainState{}
+	for d := range project.RetiringDomains.V {
+		if d == defaultHost || contains(project.Domains.V, d) {
+			continue
+		}
+		next[d] = DomainRemoving
+	}
+	for _, d := range deployedDomains {
+		if d == defaultHost || contains(project.Domains.V, d) {
+			continue
+		}
+		next[d] = DomainRetiring
+	}
+	if maps.Equal(project.RetiringDomains.V, next) {
+		return false, nil
+	}
+	after := project
+	after.RetiringDomains = RetiringDomains{V: next}
+	liveChanged := !slices.Equal(project.RetiringDomainNames(base), after.RetiringDomainNames(base))
+	return liveChanged, q.SetRetiringDomains(ctx, SetRetiringDomainsParams{
+		RetiringDomains: RetiringDomains{V: next},
+		UpdatedAt:       now,
+		ID:              project.ID,
+	})
 }

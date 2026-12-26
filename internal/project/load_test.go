@@ -107,9 +107,10 @@ func TestLoad_PhoenixScenario(t *testing.T) {
 		t.Errorf("name/app/port = %q/%q/%d", p.Name, p.AppService, p.AppPort)
 	}
 	want := Houston{
-		Health:  "/health",
-		Domains: []string{"phoenixapp.com", "www.phoenixapp.com"},
-		Deploy:  Deploy{On: "commit", Branch: "main", Tags: "v*"},
+		Health:           "/health",
+		DefaultSubdomain: true,
+		Domains:          []string{"phoenixapp.com", "www.phoenixapp.com"},
+		Deploy:           Deploy{On: "commit", Branch: "main", Tags: "v*"},
 		Commands: Commands{
 			Console: &Console{Dev: "iex -S mix", Server: "bin/phoenixapp remote"},
 			Test:    "mix test",
@@ -409,6 +410,54 @@ func TestLoad_XHoustonRules(t *testing.T) {
 		}
 		if want := (Backups{Schedule: "daily 23:59", KeepAuto: 1, KeepDeploy: 1000}); p.Houston.Backups != want {
 			t.Errorf("Backups = %+v, want %+v", p.Houston.Backups, want)
+		}
+	})
+}
+
+func TestLoad_DefaultSubdomain(t *testing.T) {
+	t.Run("defaults to true", func(t *testing.T) {
+		p := mustLoad(t, writeCompose(t, doc{}.String()))
+		if !p.Houston.DefaultSubdomain {
+			t.Errorf("DefaultSubdomain = false, want true")
+		}
+	})
+	t.Run("false with custom domain", func(t *testing.T) {
+		xh := "  health: /up\n  default_subdomain: false\n  domains: [shop.example.com]\n"
+		p := mustLoad(t, writeCompose(t, doc{xh: xh}.String()))
+		if p.Houston.DefaultSubdomain {
+			t.Errorf("DefaultSubdomain = true, want false")
+		}
+		if !reflect.DeepEqual(p.Houston.Domains, []string{"shop.example.com"}) {
+			t.Errorf("Domains = %v, want [shop.example.com]", p.Houston.Domains)
+		}
+	})
+	t.Run("true explicitly", func(t *testing.T) {
+		xh := "  health: /up\n  default_subdomain: true\n"
+		p := mustLoad(t, writeCompose(t, doc{xh: xh}.String()))
+		if !p.Houston.DefaultSubdomain {
+			t.Errorf("DefaultSubdomain = false, want true")
+		}
+	})
+	invalid := []struct {
+		name string
+		xh   string
+		msg  string
+	}{
+		{"non-bool string", "  health: /up\n  default_subdomain: \"false\"\n  domains: [shop.example.com]\n", "must be true or false"},
+		{"non-bool int", "  health: /up\n  default_subdomain: 0\n  domains: [shop.example.com]\n", "must be true or false"},
+		{"false with omitted domains", "  health: /up\n  default_subdomain: false\n", "can't be false without at least one hostname in x-houston.domains"},
+		{"false with empty domains", "  health: /up\n  default_subdomain: false\n  domains: []\n", "can't be false without at least one hostname in x-houston.domains"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			assertProblem(t, loadProblems(t, writeCompose(t, doc{xh: tc.xh}.String())), "x-houston.default_subdomain", tc.msg)
+		})
+	}
+	t.Run("false with invalid domain reports only domain problem", func(t *testing.T) {
+		xh := "  health: /up\n  default_subdomain: false\n  domains: [localhost]\n"
+		probs := loadProblems(t, writeCompose(t, doc{xh: xh}.String()))
+		if len(probs) != 1 || probs[0].Path != "x-houston.domains[0]" {
+			t.Errorf("got problems %+v, want only x-houston.domains[0]", probs)
 		}
 	})
 }

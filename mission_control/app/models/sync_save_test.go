@@ -3,6 +3,7 @@ package models_test
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,18 +15,22 @@ import (
 )
 
 func save(t *testing.T, d *db.DB, fields string) models.Project {
+	return saveWithBase(t, d, "svnmns.com", fields)
+}
+
+func saveWithBase(t *testing.T, d *db.DB, base, fields string) models.Project {
 	t.Helper()
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(fields), &raw); err != nil {
 		t.Fatal(err)
 	}
-	s, errs := models.ParseSync(raw)
+	s, errs := models.ParseSync(raw, base)
 	if errs != nil {
 		t.Fatal(errs)
 	}
 	var p models.Project
 	err := d.Tx(context.Background(), func(tx *db.Tx) (err error) {
-		p, _, err = s.Save(context.Background(), tx, time.Now())
+		p, err = s.Save(context.Background(), tx, base, time.Now())
 		return err
 	})
 	if err != nil {
@@ -78,5 +83,48 @@ func TestCatchUp(t *testing.T) {
 	d.Read.QueryRow(`SELECT group_concat(name, ' ') FROM (SELECT name FROM project_hosts WHERE project_id = ? ORDER BY name)`, p.ID).Scan(&names)
 	if names != "shop shop-cache-g2 shop-db-g2" {
 		t.Errorf("the failed adopt left names %q", names)
+	}
+}
+
+func TestSaveRetiringAndAdoptDefaultSubdomain(t *testing.T) {
+	ctx := context.Background()
+	d := test.DB(t)
+	d.Write.Exec(`INSERT INTO installations (id, base_domain) VALUES (1, 'svnmns.com')`)
+
+	withBoth := `{"name":"shop","app_service":"web","services":["web"],"domains":["shop.svnmns.com","shop.example.com"],"variables":[],"health":"/up","port":3000}`
+	onlyCustom := `{"name":"shop","app_service":"web","services":["web"],"domains":["shop.example.com"],"variables":[],"health":"/up","port":3000}`
+	otherCustom := `{"name":"shop","app_service":"web","services":["web"],"domains":["other.example.com"],"variables":[],"health":"/up","port":3000}`
+	optedOut := `{"name":"shop","app_service":"web","services":["web"],"default_subdomain":false,"domains":["shop.example.com"],"variables":[],"health":"/up","port":3000}`
+
+	p := saveWithBase(t, d, "svnmns.com", withBoth)
+	d.Write.Exec(`INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (?, 1, 'go', 'aaa', 'main', ?)`, p.ID, time.Now())
+
+	p = saveWithBase(t, d, "svnmns.com", onlyCustom)
+	if !p.HasDefaultSubdomain() || len(p.RetiringDomains.V) != 0 {
+		t.Errorf("removing default host from domains retired %v, want none", p.RetiringDomains.V)
+	}
+	p = saveWithBase(t, d, "svnmns.com", otherCustom)
+	if !reflect.DeepEqual(p.RetiringDomains.V, map[string]models.RetiringDomainState{"shop.example.com": models.DomainRetiring}) {
+		t.Errorf("dropping custom domain retiring = %v", p.RetiringDomains.V)
+	}
+	p = saveWithBase(t, d, "svnmns.com", onlyCustom)
+	if !reflect.DeepEqual(p.RetiringDomains.V, map[string]models.RetiringDomainState{"other.example.com": models.DomainRetiring}) {
+		t.Errorf("re-adding custom domain retiring = %v", p.RetiringDomains.V)
+	}
+	p = saveWithBase(t, d, "svnmns.com", optedOut)
+	if p.HasDefaultSubdomain() || !p.DefaultSubdomainRetiring() {
+		t.Errorf("opt-out after served: default_subdomain = %d, want retiring", p.DefaultSubdomain)
+	}
+	p = saveWithBase(t, d, "svnmns.com", onlyCustom)
+	if !p.HasDefaultSubdomain() {
+		t.Errorf("re-enable: default=%v", p.HasDefaultSubdomain())
+	}
+
+	d.Write.Exec(`INSERT INTO deploys (project_id, number, kind, status, generation, sha, ref, heartbeat_at, sync_payload)
+		VALUES (?, 2, 'restore', 'no_go', 2, 'abc', 'refs/restore/x', ?, ?)`, p.ID, time.Now(), optedOut)
+	adopted, adoptErr, err := models.CatchUp(ctx, d, p, 2, "abc", time.Now())
+	if err != nil || adoptErr != nil || adopted == nil || adopted.Project.DefaultSubdomainLive() ||
+		!reflect.DeepEqual(adopted.Project.RetiringDomains.V, map[string]models.RetiringDomainState{"other.example.com": models.DomainRemoving}) {
+		t.Fatalf("adopt off = %+v, %v, %v", adopted, adoptErr, err)
 	}
 }

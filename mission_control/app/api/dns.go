@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/scttymn/gantry/db"
 	"github.com/scttymn/gantry/web"
 
 	"github.com/scttymn/houston/mission_control/app/models"
@@ -24,6 +25,9 @@ func (c Controller) dns(inst models.Installation) dns.DNS {
 // NO-GO, left its name at 502 while the old copy ran): its first GO points
 // them. Cloudflare saying no is a 502.
 func (c Controller) pointDNS(ctx context.Context, inst models.Installation, p models.Project) (string, error) {
+	if !p.HasDefaultSubdomain() {
+		return "disabled", nil
+	}
 	if inst.DnsMode != "per_host" {
 		return "wildcard", nil
 	}
@@ -58,24 +62,18 @@ func answerBadGateway(w http.ResponseWriter, err error) (bool, error) {
 	return true, web.JSON(w, http.StatusBadGateway, map[string]string{"error": string(bg)})
 }
 
-// pointDomains points each custom domain, removes the records of dropped
-// ones, and stores and is their states. Before its first GO, each waits.
-func (c Controller) pointDomains(ctx context.Context, inst models.Installation, p models.Project, dropped []string, now time.Time) (map[string]models.DomainState, error) {
+func (c Controller) pointDomains(ctx context.Context, inst models.Installation, p models.Project, now time.Time) (map[string]models.DomainState, error) {
 	served, err := models.New(c.DB.Read).ProjectHasServed(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	d := c.dns(inst)
 	if served {
-		for _, domain := range dropped {
-			if err := d.RemoveDomain(ctx, p, domain); err != nil {
-				c.Log.Warn("a dropped domain's record wasn't removed", "domain", domain, "err", err)
-			}
-		}
+		c.removeRetiredDomains(ctx, inst, p, now)
 	}
 	out := map[string]models.DomainState{}
 	for _, domain := range p.Domains.V {
-		if domain == p.Host(inst.BaseDomain) {
+		if inst.BaseDomain != "" && domain == p.Host(inst.BaseDomain) {
 			continue
 		}
 		if served {
@@ -88,11 +86,88 @@ func (c Controller) pointDomains(ctx context.Context, inst models.Installation, 
 	return out, err
 }
 
+func (c Controller) removeRetiredDomains(ctx context.Context, inst models.Installation, p models.Project, now time.Time) {
+	if !inst.CloudflareConnectedAt.Valid || inst.TunnelID == "" {
+		return
+	}
+	removing := p.RemovingDomainNames(inst.BaseDomain)
+	if len(removing) == 0 {
+		return
+	}
+	d := c.dns(inst)
+	var removed []string
+	for _, domain := range removing {
+		if err := d.RemoveDomain(ctx, p, domain); err != nil {
+			c.Log.Warn("a dropped domain's record wasn't removed", "project", p.Name, "domain", domain, "err", err)
+			continue
+		}
+		removed = append(removed, domain)
+	}
+	if len(removed) == 0 {
+		return
+	}
+	err := c.DB.Tx(ctx, func(tx *db.Tx) error {
+		q := models.New(tx)
+		current, err := q.ProjectByID(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		next := map[string]models.RetiringDomainState{}
+		for dom, state := range current.RetiringDomains.V {
+			next[dom] = state
+		}
+		changed := false
+		for _, dom := range removed {
+			if next[dom] == models.DomainRemoving {
+				delete(next, dom)
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		return q.SetRetiringDomains(ctx, models.SetRetiringDomainsParams{
+			RetiringDomains: models.RetiringDomains{V: next},
+			UpdatedAt:       now,
+			ID:              p.ID,
+		})
+	})
+	if err != nil {
+		c.Log.Warn("removed domains weren't cleared from project state", "project", p.Name, "err", err)
+	}
+}
+
+func hasPointedDomain(p models.Project, base string) bool {
+	defaultHost := p.Host(base)
+	for _, domain := range p.Domains.V {
+		if base != "" && domain == defaultHost {
+			continue
+		}
+		if state := p.DomainStates.V[domain].State; state == "DNS OK" || state == "WILDCARD" {
+			return true
+		}
+	}
+	return false
+}
+
+func (c Controller) removeDisabledDefaultHost(ctx context.Context, inst models.Installation, p models.Project) {
+	if p.DefaultSubdomainLive() || inst.DnsMode != "per_host" || inst.BaseDomain == "" || !inst.CloudflareConnectedAt.Valid || inst.TunnelID == "" {
+		return
+	}
+	host := p.Host(inst.BaseDomain)
+	if !hasPointedDomain(p, inst.BaseDomain) {
+		c.Log.Warn("default subdomain is off while no custom domain is pointed in Cloudflare", "project", p.Name, "host", host)
+	}
+	if err := c.dns(inst).RemoveDomain(ctx, p, host); err != nil {
+		c.Log.Warn("disabled default subdomain record wasn't removed", "project", p.Name, "host", host, "err", err)
+	}
+}
+
 // pushMaintenanceRoutes keeps every hostname of a project in maintenance
 // on the page, custom domains a sync added or dropped included. Best
 // effort: the deploy goes on, and the admin's next toggle pushes again.
 func (c Controller) pushMaintenanceRoutes(ctx context.Context, inst models.Installation, p models.Project) {
-	if !p.MaintenanceSince.Valid {
+	if !p.MaintenanceSince.Valid || !inst.CloudflareConnectedAt.Valid || inst.TunnelID == "" {
 		return
 	}
 	if err := c.dns(inst).PushRoutes(ctx, models.New(c.DB.Read), c.Services); err != nil {
@@ -100,17 +175,30 @@ func (c Controller) pushMaintenanceRoutes(ctx context.Context, inst models.Insta
 	}
 }
 
-// pointBestEffort points what a restore's kept compose.yml names, once
-// it's applied: the next deploy points them again should this fail.
-func (c Controller) pointBestEffort(ctx context.Context, inst models.Installation, a *models.Adopted, now time.Time) {
-	if a == nil {
-		return
-	}
-	_, err := c.pointDNS(ctx, inst, a.Project)
+func (c Controller) pointBestEffort(ctx context.Context, inst models.Installation, p models.Project, canRemoveDefault bool, now time.Time) {
+	_, err := c.pointDNS(ctx, inst, p)
 	if err == nil {
-		_, err = c.pointDomains(ctx, inst, a.Project, a.Dropped, now)
+		var domains map[string]models.DomainState
+		if domains, err = c.pointDomains(ctx, inst, p, now); err == nil {
+			p.DomainStates = models.DomainStates{V: domains}
+		}
 	}
 	if err != nil {
-		c.Log.Warn("DNS for a restored compose.yml wasn't pointed; the next deploy points it", "project", a.Project.Name, "err", err)
+		c.Log.Warn("DNS wasn't pointed; the next deploy points it", "project", p.Name, "err", err)
 	}
+	if inst.CloudflareConnectedAt.Valid && inst.TunnelID != "" {
+		d := c.dns(inst)
+		for _, domain := range p.RetiringDomainNames(inst.BaseDomain) {
+			if st := d.PointDomain(ctx, p, domain); st.State != "DNS OK" && st.State != "WILDCARD" {
+				c.Log.Warn("retiring custom domain wasn't pointed", "project", p.Name, "domain", domain, "state", st.State, "reason", st.Reason)
+			}
+		}
+	}
+	if canRemoveDefault {
+		if current, err := models.New(c.DB.Read).ProjectByID(ctx, p.ID); err == nil {
+			p.DefaultSubdomain = current.DefaultSubdomain
+		}
+		c.removeDisabledDefaultHost(ctx, inst, p)
+	}
+	c.pushMaintenanceRoutes(ctx, inst, p)
 }

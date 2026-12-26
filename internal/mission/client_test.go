@@ -59,7 +59,7 @@ func TestClientTalksToMissionControl(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"error":"no value for SENTRY_DSN"}`)
 		case "POST /api/projects/equip/deploys":
-			if body["sha"] != strings.Repeat("a", 40) || body["ref"] != "refs/heads/main" {
+			if body["sha"] != strings.Repeat("a", 40) || body["ref"] != "refs/heads/main" || body["default_subdomain"] != true || !reflect.DeepEqual(body["domains"], []any{"equip.example.com"}) {
 				t.Errorf("start body = %v", body)
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -90,7 +90,7 @@ func TestClientTalksToMissionControl(t *testing.T) {
 	if v, ok, err := c.Secret(ctx, "equip", "SENTRY_DSN"); v != "" || ok || err != nil {
 		t.Errorf("unset Secret = %q, %v, %v", v, ok, err)
 	}
-	d, err := c.StartDeploy(ctx, "equip", strings.Repeat("a", 40), "refs/heads/main")
+	d, err := c.StartDeploy(ctx, "equip", strings.Repeat("a", 40), "refs/heads/main", true, []string{"equip.example.com"})
 	if err != nil || d.ID != 7 || d.Number != 3 || d.Token != "deploy-token" || d.TookOver != 2 {
 		t.Errorf("StartDeploy = %+v, %v", d, err)
 	}
@@ -125,7 +125,7 @@ func TestClientErrors(t *testing.T) {
 	if !errors.As(err, &hold) || !reflect.DeepEqual(hold.Missing, []string{"RAILS_MASTER_KEY", "SECRET"}) {
 		t.Errorf("Sync HOLD: err = %v", err)
 	}
-	_, err = c.StartDeploy(ctx, "equip", strings.Repeat("a", 40), "refs/heads/main")
+	_, err = c.StartDeploy(ctx, "equip", strings.Repeat("a", 40), "refs/heads/main", false, []string{"equip.example.com"})
 	var busy *BusyError
 	if !errors.As(err, &busy) || busy.Number != 4 {
 		t.Errorf("StartDeploy busy: err = %v", err)

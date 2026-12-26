@@ -9,7 +9,10 @@ SELECT * FROM deploys WHERE project_id = @project_id AND kind = 'restore'
 
 -- name: KeepRestoreSync :execrows
 -- A restore's check sync, kept while it's in flight, applied at its switch.
-UPDATE deploys SET sync_payload = ? WHERE id = ? AND status = 'in_flight';
+UPDATE deploys SET sync_payload = ?, default_subdomain = ?, domains = ? WHERE id = ? AND status = 'in_flight';
+
+-- name: SetDeployHosts :exec
+UPDATE deploys SET default_subdomain = ?, domains = ?, updated_at = ? WHERE id = ?;
 
 -- name: RestoreServing :one
 -- The restore that built what kamal-proxy serves: of two of one commit, the
@@ -25,8 +28,8 @@ UPDATE deploys SET switched_at = ? WHERE id = ? AND switched_at IS NULL;
 SELECT EXISTS (SELECT 1 FROM deploys WHERE project_id = ? AND (status = 'go' OR switched_at IS NOT NULL)) AS served;
 
 -- name: CreateDeploy :one
-INSERT INTO deploys (project_id, number, kind, status, sha, ref, generation, token_digest, heartbeat_at, sync_payload)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *;
+INSERT INTO deploys (project_id, number, kind, status, sha, ref, generation, token_digest, heartbeat_at, sync_payload, default_subdomain, domains)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *;
 
 -- name: DeployInFlight :one
 SELECT * FROM deploys WHERE project_id = ? AND status = 'in_flight';
@@ -89,14 +92,14 @@ ON CONFLICT (name) DO UPDATE SET last_seen_at = excluded.last_seen_at, updated_a
 
 -- name: DeploySummaries :many
 SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, CAST('' AS TEXT) AS log, runner, proposed_name,
-  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 FROM deploys WHERE project_id = ? ORDER BY number DESC LIMIT ? OFFSET ?;
 
 -- name: RunningDeploySummary :one
 -- The latest GO, or a restore that switched without getting to GO,
 -- whichever is newer.
 SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, CAST('' AS TEXT) AS log, runner, proposed_name,
-  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 FROM deploys WHERE project_id = ? AND (status = 'go' OR switched_at IS NOT NULL) ORDER BY number DESC LIMIT 1;
 
 -- name: DeployByNumber :one

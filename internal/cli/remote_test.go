@@ -170,3 +170,61 @@ func TestStatusPrintsStats(t *testing.T) {
 		t.Errorf("nothing sampled:\n%s", out)
 	}
 }
+
+func TestStatusDefaultSubdomainOff(t *testing.T) {
+	customJSON := `{"name":"custom","status":"go","running_sha":"4be21c0aa11b2c3d4e5f60718293a4b5c6d7e8f9","host":null,
+		"hostnames":["www.custom.example.com","custom.example.com"],
+		"domains":{"custom.example.com":{"state":"DNS OK","reason":null}},
+		"deploy_rule":{"on":"commit","branch":"main"}}`
+	fallbackJSON := `{"name":"legacy","status":"standby","host":null,"domains":{"z.example.com":{"state":"AFTER FIRST GO"},"a.example.com":{"state":"AFTER FIRST GO"}}}`
+	emptyJSON := `{"name":"bare","status":"standby","host":null,"domains":{}}`
+	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
+		"/api/v1/me":              respond(`{"token":"laptop","server":"svnmns.com","version":"v0.1.0"}`),
+		"/api/v1/projects":        respond(`{"projects":[` + customJSON + `,` + fallbackJSON + `,` + emptyJSON + `]}`),
+		"/api/v1/projects/custom": respond(customJSON),
+	})
+	t.Chdir(t.TempDir())
+
+	code, out, errOut := run(&fakeDocker{}, "status")
+	if code != 0 {
+		t.Fatalf("status exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"www.custom.example.com", "a.example.com", "bare"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status list missing %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "—") {
+		t.Errorf("status list missing em-dash fallback for bare:\n%s", out)
+	}
+
+	code, out, errOut = run(&fakeDocker{}, "status", "--project", "custom")
+	if code != 0 {
+		t.Fatalf("status --project exit %d: %s", code, errOut)
+	}
+	if strings.Contains(out, "host      ") {
+		t.Errorf("status --project printed host line when host is null:\n%s", out)
+	}
+	wantDomains := "domain    custom.example.com: DNS OK\ndomain    www.custom.example.com\n"
+	if !strings.Contains(out, wantDomains) {
+		t.Errorf("status --project domains not sorted/formatted:\n%s\nwant substring:\n%s", out, wantDomains)
+	}
+
+	retiringJSON := `{"name":"shop","status":"hold","running_sha":"4be21c0aa11b2c3d4e5f60718293a4b5c6d7e8f9","host":"shop.svnmns.com",
+		"hostnames":["shop.svnmns.com","shop.example.com"],
+		"domains":{"shop.example.com":{"state":"DNS OK","reason":null}},
+		"deploy_rule":{"on":"commit","branch":"main"}}`
+	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
+		"/api/v1/me":            respond(`{"token":"laptop","server":"svnmns.com","version":"v0.1.0"}`),
+		"/api/v1/projects":      respond(`{"projects":[` + retiringJSON + `]}`),
+		"/api/v1/projects/shop": respond(retiringJSON),
+	})
+	code, out, errOut = run(&fakeDocker{}, "status")
+	if code != 0 || !strings.Contains(out, "shop.svnmns.com") {
+		t.Errorf("status list with retiring host: exit %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = run(&fakeDocker{}, "status", "--project", "shop")
+	if code != 0 || !strings.Contains(out, "host      shop.svnmns.com\n") || !strings.Contains(out, "domain    shop.example.com: DNS OK\n") {
+		t.Errorf("status --project with retiring host: exit %d\n%s%s", code, out, errOut)
+	}
+}

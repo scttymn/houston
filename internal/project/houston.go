@@ -13,12 +13,13 @@ import (
 
 // Houston is the parsed x-houston block, with defaults applied.
 type Houston struct {
-	Health   string
-	Domains  []string
-	Deploy   Deploy
-	Commands Commands
-	Hooks    Hooks
-	Backups  Backups
+	Health           string
+	DefaultSubdomain bool
+	Domains          []string
+	Deploy           Deploy
+	Commands         Commands
+	Hooks            Hooks
+	Backups          Backups
 	// MaintenancePage is the project's own maintenance page (the file
 	// x-houston.maintenance names), or "" for Houston's default.
 	MaintenancePage string
@@ -62,8 +63,9 @@ var (
 // dir is compose.yml's directory: x-houston.maintenance is relative to it.
 func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port int, hasPort bool) {
 	h = Houston{
-		Deploy:  Deploy{On: "commit", Branch: "main", Tags: "v*"},
-		Backups: Backups{Schedule: "daily 03:00", KeepAuto: 14, KeepDeploy: 10},
+		DefaultSubdomain: true,
+		Deploy:           Deploy{On: "commit", Branch: "main", Tags: "v*"},
+		Backups:          Backups{Schedule: "daily 03:00", KeepAuto: 14, KeepDeploy: 10},
 	}
 	v, present := raw["x-houston"]
 	if !present {
@@ -79,6 +81,7 @@ func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port
 	if _, ok := x["health"]; !ok {
 		ps.add("x-houston.health", "is required: the path that returns 200 when the app is ready (e.g. /up)")
 	}
+	domainsOK := true
 	for _, k := range sortedKeys(x) {
 		path := "x-houston." + k
 		switch k {
@@ -88,8 +91,15 @@ func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port
 			port, hasPort = parsePort(path, x[k], ps)
 		case "port":
 			ps.add(path, "`port` is now `app_port`: the port the app listens on inside its container")
+		case "default_subdomain":
+			b, ok := x[k].(bool)
+			if !ok {
+				ps.add(path, "must be true or false")
+			} else {
+				h.DefaultSubdomain = b
+			}
 		case "domains":
-			h.Domains = parseDomains(path, x[k], ps)
+			h.Domains, domainsOK = parseDomains(path, x[k], ps)
 		case "deploy":
 			parseDeploy(path, x[k], &h.Deploy, ps)
 		case "commands":
@@ -101,8 +111,11 @@ func parseHouston(raw map[string]any, dir string, ps *problems) (h Houston, port
 		case "maintenance":
 			h.MaintenancePage = parseMaintenancePage(path, x[k], dir, ps)
 		default:
-			ps.add(path, "unknown key; x-houston takes health, app_port, domains, deploy, commands, hooks, backups, maintenance")
+			ps.add(path, "unknown key; x-houston takes health, app_port, default_subdomain, domains, deploy, commands, hooks, backups, maintenance")
 		}
+	}
+	if !h.DefaultSubdomain && domainsOK && len(h.Domains) == 0 {
+		ps.add("x-houston.default_subdomain", "can't be false without at least one hostname in x-houston.domains")
 	}
 	return h, port, hasPort
 }
@@ -135,11 +148,12 @@ func parsePort(path string, v any, ps *problems) (int, bool) {
 	return n, true
 }
 
-func parseDomains(path string, v any, ps *problems) []string {
+func parseDomains(path string, v any, ps *problems) ([]string, bool) {
+	before := len(*ps)
 	list, ok := v.([]any)
 	if !ok {
 		ps.add(path, "must be a list of hostnames")
-		return nil
+		return nil, false
 	}
 	var out []string
 	seen := map[string]bool{}
@@ -156,7 +170,7 @@ func parseDomains(path string, v any, ps *problems) []string {
 			out = append(out, s)
 		}
 	}
-	return out
+	return out, len(*ps) == before
 }
 
 func validHostname(s string) bool {

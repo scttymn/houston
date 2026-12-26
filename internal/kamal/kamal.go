@@ -338,8 +338,13 @@ func copyHosts(hosts []string, t Target) []string {
 func Hosts(p *project.Project, t Target) []string { return copyHosts(proxyHosts(p, t.BaseDomain), t) }
 
 func proxyHosts(p *project.Project, base string) []string {
-	hosts := []string{p.Name + "." + base}
-	seen := map[string]bool{hosts[0]: true}
+	var hosts []string
+	seen := map[string]bool{}
+	if p.Houston.DefaultSubdomain {
+		h := p.Name + "." + base
+		hosts = append(hosts, h)
+		seen[h] = true
+	}
 	for _, d := range p.Houston.Domains {
 		if !seen[d] {
 			seen[d] = true

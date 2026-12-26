@@ -152,10 +152,10 @@ templ found(pg Page, f mission.Inspection) {
 	<section class="panel found">
 		<div class="panel__head"><h2 class="disp panel__title"><span class="mono step-number">02</span> What Houston found</h2><span class="mono panel__meta muted">{ pg.Link.Branch + " @ " + pg.Link.PreviewSha[:min(7, len(pg.Link.PreviewSha))] }</span></div>
 		<dl class="plan">
-			<dt class="mono">NAME</dt><dd><span class="mono">{ sync.Name }</span>{ " → " + sync.Name + "." + pg.Base }</dd>
+			<dt class="mono">NAME</dt><dd><span class="mono">{ sync.Name }</span>{ defaultHostArrow(sync, pg.Base) }</dd>
 			<dt class="mono">DOMAINS</dt>
 			<dd class="plan__list">
-				for _, domain := range append([]string{sync.Name + "." + pg.Base}, sync.Domains...) {
+				for _, domain := range sync.Hostnames(pg.Base) {
 					<span>{ domain }</span>
 				}
 			</dd>
@@ -208,6 +208,13 @@ func repoURL(pg Page) string {
 		return pg.EnteredURL
 	}
 	return pg.Link.RepoUrl
+}
+
+func defaultHostArrow(sync mission.SyncRequest, base string) string {
+	if !sync.HasDefaultSubdomain() || base == "" {
+		return ""
+	}
+	return " → " + sync.Name + "." + base
 }
 
 func appWords(pv mission.Preview) string {

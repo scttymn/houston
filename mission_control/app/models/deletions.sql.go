@@ -311,7 +311,7 @@ func (q *Queries) KeepFinalSnapshot(ctx context.Context, arg KeepFinalSnapshotPa
 }
 
 const liveDeployInFlight = `-- name: LiveDeployInFlight :one
-SELECT deploys.id, deploys.project_id, deploys.number, deploys.kind, deploys.status, deploys.sha, deploys.ref, deploys.fresh, deploys.generation, deploys.step, deploys.error, deploys.log, deploys.runner, deploys.proposed_name, deploys.token_digest, deploys.heartbeat_at, deploys.finished_at, deploys.switched_at, deploys.source_location_id, deploys.source_snapshot_id, deploys.sync_payload, deploys.created_at, deploys.updated_at, projects.name AS project FROM deploys JOIN projects ON projects.id = deploys.project_id
+SELECT deploys.id, deploys.project_id, deploys.number, deploys.kind, deploys.status, deploys.sha, deploys.ref, deploys.fresh, deploys.generation, deploys.step, deploys.error, deploys.log, deploys.runner, deploys.proposed_name, deploys.token_digest, deploys.heartbeat_at, deploys.finished_at, deploys.switched_at, deploys.source_location_id, deploys.source_snapshot_id, deploys.sync_payload, deploys.created_at, deploys.updated_at, deploys.default_subdomain, deploys.domains, projects.name AS project FROM deploys JOIN projects ON projects.id = deploys.project_id
 WHERE deploys.status = 'in_flight' AND deploys.heartbeat_at >= ? ORDER BY deploys.id LIMIT 1
 `
 
@@ -339,6 +339,8 @@ type LiveDeployInFlightRow struct {
 	SyncPayload      sql.NullString
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
 	Project          string
 }
 
@@ -369,6 +371,8 @@ func (q *Queries) LiveDeployInFlight(ctx context.Context, heartbeatAt time.Time)
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 		&i.Project,
 	)
 	return i, err

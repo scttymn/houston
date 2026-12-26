@@ -157,6 +157,9 @@ func TestV1CopyRefused(t *testing.T) {
 	if w.Code != 422 || count() != before {
 		t.Errorf("an invalid compose.yml = %d %s", w.Code, w.Body.String())
 	}
+	repo(t, a, strings.Replace(storeCompose, "domains: [shop.example.com]", "default_subdomain: false\n  domains: [store.svnmns.com, shop.example.com]", 1), true)
+	h = a.Handler()
+	refused(`{"error":"default_subdomain: can't be false while domains lists store.svnmns.com"}`)
 	a.Git.Run = func(ctx context.Context, argv []string, env map[string]string) dockercmd.Result {
 		if slices.Contains(argv, "clone") {
 			return dockercmd.Result{Output: "fatal: Could not read from remote repository.\n", Code: 128}
@@ -526,4 +529,77 @@ func TestWebhookRingsTheCopy(t *testing.T) {
 	}
 	exec(t, a, `UPDATE project_copies SET status = 'no_go'`)
 	empty(t, ring(h, "shop", "140.82.112.1", "{}", hook), 404, "a copy that didn't go")
+}
+
+func TestCopyDefaultSubdomainOff(t *testing.T) {
+	a, h, fake := copyable(t)
+	optOut := strings.Replace(storeCompose, "domains: [shop.example.com]", "default_subdomain: false\n  domains: [shop.example.com]", 1)
+	repo(t, a, optOut, true)
+	h = a.Handler()
+	exec(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["shop.example.com"]' WHERE name = 'shop'`)
+
+	if w := v1(h, "POST", "/projects/shop/copy", personal, `{"confirm":"shop"}`, nil); w.Code != 202 {
+		t.Fatalf("copy = %d %s", w.Code, w.Body.String())
+	}
+	j := claimed(t, claim(h, `{"runner":"houston-runner-1","wait":0}`))
+	if b, _ := json.Marshal(j.Deploy["copy"]); string(b) != `{"exclude_hosts":["shop.example.com"],"from":"shop","placeholder":"store.houston-copy.invalid"}` {
+		t.Fatalf("job %v", j.Deploy)
+	}
+	id, token := int64(j.Deploy["id"].(float64)), j.Deploy["token"].(string)
+	if d := deployRow(t, a, id); !d.DefaultSubdomainOff() {
+		t.Errorf("copy deploy default_subdomain = %+v, want 0 (off)", d.DefaultSubdomain)
+	}
+	kamalProxy(fake, []string{"shop.example.com"}, []string{"store.houston-copy.invalid"})
+	is(t, ask(h, "POST", id, "handover", token), 200, `{"handed_over":["shop.example.com"]}`)
+	var script string
+	for _, c := range fake.Calls() {
+		if len(c.Args) > 2 && c.Args[2] == "sh" {
+			script = c.Args[len(c.Args)-1]
+		}
+	}
+	if strings.Contains(script, "store.svnmns.com") || !strings.Contains(script, "kamal-proxy deploy store-web --target bbb:80 --host shop.example.com ") {
+		t.Errorf("handover script %s", script)
+	}
+}
+
+func TestCopyFromRetiringDefaultSubdomainExcludesDefaultHost(t *testing.T) {
+	a, h, fake := copyable(t)
+	withOldDefault := strings.Replace(storeCompose, "domains: [shop.example.com]", "domains: [shop.svnmns.com, shop.example.com]", 1)
+	repo(t, a, withOldDefault, true)
+	h = a.Handler()
+
+	off := payload(map[string]any{
+		"name":              "shop",
+		"services":          []string{"web", "db"},
+		"default_subdomain": false,
+		"domains":           []string{"shop.example.com"},
+		"variables":         []map[string]any{{"name": "MISSING_SECRET", "required": true}},
+		"volumes":           []map[string]string{{"name": "data", "path": "/rails/storage"}},
+	})
+	if w := post(h, "POST", "/api/projects/sync", off, nil); w.Code != 422 || !strings.Contains(w.Body.String(), "HOLD:") {
+		t.Fatalf("opt-out sync = %d %s, want 422 HOLD", w.Code, w.Body.String())
+	}
+	held := deploy(t, a, "shop", 3, "deploy", "in_flight", 1, sha1, "tok-hold", 0)
+	if w := report(h, held, "tok-hold", `{"status":"hold","proposed_name":"store"}`); w.Code != 200 {
+		t.Fatalf("hold report = %d %s", w.Code, w.Body.String())
+	}
+	shopRow, err := models.New(a.DB.Read).ProjectByName(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !shopRow.DefaultSubdomainRetiring() {
+		t.Fatalf("shop default_subdomain = %d, want %d (retiring)", shopRow.DefaultSubdomain, models.DefaultSubdomainRetiring)
+	}
+
+	if w := v1(h, "POST", "/projects/shop/copy", personal, `{"confirm":"shop"}`, nil); w.Code != 202 {
+		t.Fatalf("copy = %d %s", w.Code, w.Body.String())
+	}
+	j := claimed(t, claim(h, `{"runner":"houston-runner-1","wait":0}`))
+	if b, _ := json.Marshal(j.Deploy["copy"]); string(b) != `{"exclude_hosts":["shop.svnmns.com","shop.example.com"],"from":"shop","placeholder":"store.houston-copy.invalid"}` {
+		t.Fatalf("copy job = %s, want shop.svnmns.com and shop.example.com excluded", b)
+	}
+
+	id, token := int64(j.Deploy["id"].(float64)), j.Deploy["token"].(string)
+	kamalProxy(fake, []string{"shop.svnmns.com", "shop.example.com"}, []string{"store.svnmns.com", "store.houston-copy.invalid"})
+	is(t, ask(h, "POST", id, "handover", token), 200, `{"handed_over":["shop.svnmns.com","shop.example.com"]}`)
 }

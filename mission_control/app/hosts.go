@@ -38,8 +38,8 @@ func (a *App) hooksHost(r *http.Request) bool {
 
 // appHost is a request for one of a project's hostnames.
 func (a *App) appHost(r *http.Request) bool {
-	p, err := projects.ForHost(r.Context(), models.New(a.DB.Read), strings.ToLower(web.RequestHost(r)))
-	return err == nil && p != nil
+	matched, err := projects.IsAppHost(r.Context(), models.New(a.DB.Read), strings.ToLower(web.RequestHost(r)))
+	return err == nil && matched
 }
 
 // Identity names this installation on /ping, so Mission Control can tell

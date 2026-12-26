@@ -74,10 +74,6 @@ func (c Controller) Report(w http.ResponseWriter, r *http.Request) error {
 	return web.JSON(w, http.StatusOK, map[string]any{"number": d.Number, "status": d.Status})
 }
 
-// afterReport points names once the report is committed: a restore's
-// adopted compose.yml's, and a project's at its first GO (the new version
-// passed its health check, so it can take the traffic). Best effort: the
-// next deploy's sync points them.
 func (c Controller) afterReport(ctx context.Context, reported models.Reported, now time.Time) {
 	q := models.New(c.DB.Read)
 	inst, err := q.CurrentInstallation(ctx)
@@ -85,19 +81,54 @@ func (c Controller) afterReport(ctx context.Context, reported models.Reported, n
 		c.Log.Warn("no installation to point DNS with", "err", err)
 		return
 	}
-	c.pointBestEffort(ctx, inst, reported.Adopted, now)
+	if reported.Adopted != nil {
+		c.pointBestEffort(ctx, inst, reported.Adopted.Project, !reported.Adopted.Project.DefaultSubdomainLive(), now)
+		return
+	}
 	d := reported.Deploy
+	_, domainsKnown := d.DeployedDomains()
 	if d.Status != "go" {
+		if !reported.Switched {
+			return
+		}
+		project, err := q.ProjectByID(ctx, d.ProjectID)
+		if err != nil {
+			return
+		}
+		if reported.DefaultRetired && d.DefaultSubdomainOff() {
+			c.removeDisabledDefaultHost(ctx, inst, project)
+		}
+		if domainsKnown {
+			c.removeRetiredDomains(ctx, inst, project, now)
+		}
+		if reported.HostsChanged {
+			c.pushMaintenanceRoutes(ctx, inst, project)
+		}
 		return
 	}
 	first, err := q.FirstGo(ctx, models.FirstGoParams{ProjectID: d.ProjectID, ID: d.ID})
-	if err != nil || !first {
+	if err != nil {
 		return
 	}
 	project, err := q.ProjectByID(ctx, d.ProjectID)
-	if err == nil {
-		c.pointBestEffort(ctx, inst, &models.Adopted{Project: project}, now)
+	if err != nil {
+		return
 	}
+	if first {
+		point := project
+		if d.DefaultSubdomainOn() && project.DefaultSubdomainRetiring() {
+			point.DefaultSubdomain = models.DefaultSubdomainOn
+		}
+		c.pointBestEffort(ctx, inst, point, d.DefaultSubdomainOff(), now)
+		return
+	}
+	if d.DefaultSubdomainOff() {
+		c.removeDisabledDefaultHost(ctx, inst, project)
+	}
+	if domainsKnown {
+		c.removeRetiredDomains(ctx, inst, project, now)
+	}
+	c.pushMaintenanceRoutes(ctx, inst, project)
 }
 
 // parseProgress is a report's fields, or why they're refused, in words.

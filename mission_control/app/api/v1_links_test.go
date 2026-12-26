@@ -76,12 +76,14 @@ func TestV1AddProject(t *testing.T) {
 		OK    bool
 		Found struct {
 			Name, Sha, Branch string
+			DefaultSubdomain  *bool `json:"default_subdomain"`
 			Domains           []string
 			Variables         []struct{ Name string }
 		}
 	}
 	json.Unmarshal(w.Body.Bytes(), &read)
-	if !read.OK || read.Found.Name != "shop" || read.Found.Sha != sha1 || read.Found.Branch != "main" || len(read.Found.Variables) != 1 {
+	if !read.OK || read.Found.Name != "shop" || read.Found.Sha != sha1 || read.Found.Branch != "main" ||
+		read.Found.DefaultSubdomain == nil || !*read.Found.DefaultSubdomain || len(read.Found.Variables) != 1 {
 		t.Fatalf("read %s", w.Body.String())
 	}
 
@@ -112,6 +114,39 @@ func TestV1AddProject(t *testing.T) {
 	h = a.Handler()
 	v1(h, "POST", "/links/"+strconv.Itoa(other)+"/read", personal, "", nil)
 	is(t, v1(h, "POST", "/links/"+strconv.Itoa(other)+"/save", personal, "", nil), 422, `{"error":"shop is already linked to git@github.com:scttymn/shop.git"}`)
+
+	badOptOut := strings.Replace(shopCompose, "name: shop", "name: custom", 1)
+	badOptOut = strings.Replace(badOptOut, "domains: [shop.example.com]", "default_subdomain: false\n  domains: [custom.svnmns.com, custom.example.com]", 1)
+	repo(t, a, badOptOut, true)
+	h = a.Handler()
+	v1(h, "POST", "/links/"+strconv.Itoa(other)+"/read", personal, "", nil)
+	is(t, v1(h, "POST", "/links/"+strconv.Itoa(other)+"/save", personal, "", nil), 422,
+		`{"error":"default_subdomain can't be false while domains lists custom.svnmns.com"}`)
+
+	goodOptOut := strings.Replace(badOptOut, "domains: [custom.svnmns.com, custom.example.com]", "domains: [custom.example.com]", 1)
+	repo(t, a, goodOptOut, true)
+	h = a.Handler()
+	w = v1(h, "POST", "/links/"+strconv.Itoa(other)+"/read", personal, "", nil)
+	var optOutRead struct {
+		OK    bool
+		Found struct {
+			Name             string
+			DefaultSubdomain *bool `json:"default_subdomain"`
+			Domains          []string
+		}
+	}
+	json.Unmarshal(w.Body.Bytes(), &optOutRead)
+	if !optOutRead.OK || optOutRead.Found.Name != "custom" || optOutRead.Found.DefaultSubdomain == nil || *optOutRead.Found.DefaultSubdomain {
+		t.Fatalf("opt-out read %s", w.Body.String())
+	}
+	if w := v1(h, "POST", "/links/"+strconv.Itoa(other)+"/save", personal, "", nil); w.Code != 200 {
+		t.Fatalf("save opt-out = %d %s", w.Code, w.Body.String())
+	}
+	var ds int
+	a.DB.Read.QueryRow(`SELECT default_subdomain FROM projects WHERE name = 'custom'`).Scan(&ds)
+	if ds != 0 {
+		t.Errorf("default_subdomain = %d, want 0", ds)
+	}
 }
 
 // Relink: the repo's new address, read with the same key, naming the

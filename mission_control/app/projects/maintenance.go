@@ -11,27 +11,44 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-// ForHost is the project host is one of the hostnames of, if any: a
-// request for it reaches Mission Control only while the tunnel routes it
-// here (the project's maintenance page). admin. and hooks. are Houston's
-// own.
-func ForHost(ctx context.Context, q *models.Queries, host string) (*models.Project, error) {
+func matchHost(ctx context.Context, q *models.Queries, host string) (active *models.Project, matched bool, err error) {
 	base, err := q.InstallationBaseDomain(ctx)
+	base = strings.ToLower(base)
+	host = strings.ToLower(host)
 	if err != nil || base == "" || host == "admin."+base || host == "hooks."+base {
-		return nil, nil
+		return nil, false, nil
 	}
 	projects, err := q.Projects(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	var disabled bool
 	for _, p := range projects {
-		for _, h := range p.Hostnames(base) {
-			if h == host {
-				return &p, nil
+		for _, h := range p.LiveHostnames(base) {
+			if strings.ToLower(h) == host {
+				return &p, true, nil
 			}
 		}
+		if !p.DefaultSubdomainLive() && strings.ToLower(p.Host(base)) == host {
+			disabled = true
+		}
 	}
-	return nil, nil
+	return nil, disabled, nil
+}
+
+// ForHost is the project host is a live hostname of, if any: a request
+// for it reaches Mission Control only while the tunnel routes it here (the
+// project's maintenance page). admin. and hooks. are Houston's own.
+func ForHost(ctx context.Context, q *models.Queries, host string) (*models.Project, error) {
+	active, _, err := matchHost(ctx, q, host)
+	return active, err
+}
+
+// IsAppHost reports whether host belongs to any project, including a
+// disabled default subdomain so it is never served as Mission Control.
+func IsAppHost(ctx context.Context, q *models.Queries, host string) (bool, error) {
+	_, matched, err := matchHost(ctx, q, host)
+	return matched, err
 }
 
 // writeMaintenance writes p's maintenance page: its own, or Houston's.

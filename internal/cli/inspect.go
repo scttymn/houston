@@ -58,9 +58,13 @@ func printInspection(w io.Writer, p *project.Project, in mission.Inspection) {
 	if len(pv.Backups.Volumes) > 0 {
 		backups += " · volumes " + strings.Join(pv.Backups.Volumes, ", ")
 	}
+	domains := orDash(strings.Join(in.Sync.Domains, ", "))
+	if !in.Sync.HasDefaultSubdomain() {
+		domains += " (default subdomain off)"
+	}
 	for _, row := range [][2]string{
 		{"name", p.Name}, {"app", app}, {"services", orDash(strings.Join(services, ", "))},
-		{"domains", orDash(strings.Join(in.Sync.Domains, ", "))}, {"deploys", deploys},
+		{"domains", domains}, {"deploys", deploys},
 		{"secrets", orDash(strings.Join(secrets, ", "))}, {"backups", backups},
 	} {
 		fmt.Fprintf(w, "%-10s %s\n", row[0], row[1])

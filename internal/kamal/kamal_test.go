@@ -169,6 +169,33 @@ x-houston:
 	}
 }
 
+func TestProxyHostsDefaultSubdomainOff(t *testing.T) {
+	p := parse(t, `name: shop
+services:
+  app:
+    build: .
+    ports: ["80:80"]
+x-houston:
+  health: /up
+  default_subdomain: false
+  domains: [shop.example.com, www.shop.example.com]
+`)
+	got := dig(config(t, p, target), "proxy", "hosts")
+	want := []any{"shop.example.com", "www.shop.example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("proxy hosts = %v, want %v", got, want)
+	}
+	if gotHosts := Hosts(p, target); !reflect.DeepEqual(gotHosts, []string{"shop.example.com", "www.shop.example.com"}) {
+		t.Errorf("Hosts = %v, want [shop.example.com www.shop.example.com]", gotHosts)
+	}
+	copyTarget := target
+	copyTarget.ExcludeHosts = []string{"shop.example.com"}
+	copyTarget.ExtraHosts = []string{"shop.houston-copy.invalid"}
+	if gotCopy := Hosts(p, copyTarget); !reflect.DeepEqual(gotCopy, []string{"www.shop.example.com", "shop.houston-copy.invalid"}) {
+		t.Errorf("copy Hosts = %v, want [www.shop.example.com shop.houston-copy.invalid]", gotCopy)
+	}
+}
+
 func TestResourceLimits(t *testing.T) {
 	for _, tc := range []struct {
 		limits string

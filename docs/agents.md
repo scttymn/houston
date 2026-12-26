@@ -52,7 +52,7 @@ houston init
 ```
 `init` adds only what's missing: Dockerfile stages `dev`, `test` and `production`, a `compose.yml` with an `x-houston` block, `.dockerignore` entries, and a `.env` for local secrets. Then **edit its defaults**. Houston knows no frameworks, so this is where the app's own knowledge goes:
 
-- **The project's name:** `compose.yml`'s top-level `name:`. `init` takes it from the folder name, so fix it. It becomes `<name>.<domain>`, and can't be `admin` or `hooks`.
+- **The project's name:** `compose.yml`'s top-level `name:`. `init` takes it from the folder name, so fix it. It becomes `<name>.<domain>` by default, and can't be `admin` or `hooks`.
 - **The Dockerfile:**
   - `dev` gets the dev toolchain and a command serving the mounted code, bound to `0.0.0.0` (a server bound to 127.0.0.1 is unreachable from outside its container).
   - `test` copies the code and has what the tests need.
@@ -110,10 +110,10 @@ houston exec --server --project <name> <command> [args]   # in the running app o
 - `houston rebuild --server --follow --project <name>` deploys the head again without Docker's layer cache: for a change to the server the files don't show (an unchanged commit reuses every cached build step).
 - **A deploy:** a snapshot of the running version, the image built, the release hook, then the switch, only once the new version answers its health check. So a NO-GO leaves the old version serving.
 - **After a NO-GO:** `houston deploys show --project <name>` prints the steps and the log. Fix it, push, and it deploys again.
-- **Check:** `https://<name>.<domain><health path>` answers 200.
+- **Check:** `https://<name>.<domain><health path>` answers 200, or a custom domain from `x-houston.domains` does when `default_subdomain` is `false`.
 
 ## 6. A custom domain (optional)
-1. Add it to `x-houston.domains`, for example `[example.com, www.example.com]`. The app should redirect www to the apex itself, if that's what they want.
+1. Add it to `x-houston.domains`, for example `[example.com, www.example.com]`. The app should redirect www to the apex itself, if that's what they want. To serve only those domains and omit `<name>.<domain>`, set `default_subdomain: false`. At least one custom domain is required, and `<name>.<domain>` can't be in `domains`.
 2. **HUMAN, before deploying:**
    - The domain's zone must be in the same Cloudflare account.
    - Houston's Cloudflare token needs Zone › DNS › Edit on that zone. A token scoped to the base domain only can see the zone but not change it. The human widens it in Cloudflare, or makes a new one and sets it with `houston cloudflare token` (stdin), which checks every zone before replacing the old token.

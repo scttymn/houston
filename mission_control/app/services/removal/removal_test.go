@@ -61,10 +61,13 @@ func setUp(t *testing.T, deleteBackups bool) *world {
 
 	w.cf.Zone("zbase", "svnmns.com", "active")
 	w.cf.Zone("zcom", "example.com", "active")
+	w.cf.Zone("zorg", "old.org", "active")
+	must(`UPDATE projects SET retiring_domains = '{"retiring.old.org":"retiring"}' WHERE id = 1`)
 	w.cf.Record("zbase", cloudflare.Record{Name: "shop.svnmns.com", Comment: "managed-by:houston project:shop", Content: "tun.cfargotunnel.com"})
 	w.cf.Record("zbase", cloudflare.Record{Name: "blog.svnmns.com", Comment: "managed-by:houston project:blog", Content: "tun.cfargotunnel.com"})
 	w.cf.Record("zcom", cloudflare.Record{Name: "shop.example.com", Comment: "managed-by:houston project:shop", Content: "tun.cfargotunnel.com"})
 	w.cf.Record("zcom", cloudflare.Record{Name: "shop2.example.com", Comment: "managed-by:houston project:shop2", Content: "tun.cfargotunnel.com"})
+	w.cf.Record("zorg", cloudflare.Record{Name: "retiring.old.org", Comment: "managed-by:houston project:shop", Content: "tun.cfargotunnel.com"})
 	// Another server's shop in the same zone: its record stays.
 	w.cf.Record("zcom", cloudflare.Record{Name: "www.example.com", Comment: "managed-by:houston project:shop", Content: "other.cfargotunnel.com"})
 
@@ -128,7 +131,7 @@ func TestRemoval(t *testing.T) {
 		t.Errorf("left: projects %q, runs %q", projects, runs)
 	}
 	var names []string
-	for _, zone := range []string{"zbase", "zcom"} {
+	for _, zone := range []string{"zbase", "zcom", "zorg"} {
 		for _, r := range w.cf.Records(zone) {
 			names = append(names, r.Name)
 		}

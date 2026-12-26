@@ -36,6 +36,8 @@ sql:
             go_type: { type: Names }
           - column: projects.domains
             go_type: { type: Names }
+          - column: projects.retiring_domains
+            go_type: { type: RetiringDomains }
           - column: projects.domain_states
             go_type: { type: DomainStates }
           - column: projects.variables

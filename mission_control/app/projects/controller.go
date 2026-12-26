@@ -87,7 +87,7 @@ func (c Controller) rows(ctx context.Context, inst models.Installation) ([]Row, 
 	proposals := map[string]string{}
 	var rows []Row
 	for _, p := range projects {
-		row := Row{Project: p, Status: "standby", Hostnames: p.Hostnames(inst.BaseDomain), Stats: c.Stats.For(p.Name)}
+		row := Row{Project: p, Status: "standby", Hostnames: p.LiveHostnames(inst.BaseDomain), Stats: c.Stats.For(p.Name)}
 		latest, err := q.DeploySummaries(ctx, models.DeploySummariesParams{ProjectID: p.ID, Limit: 1})
 		if err != nil {
 			return nil, nil, err

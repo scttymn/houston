@@ -467,9 +467,9 @@ func found(pg Page, f mission.Inspection) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var18 string
-		templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(" → " + sync.Name + "." + pg.Base)
+		templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(defaultHostArrow(sync, pg.Base))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `app/links/new.templ`, Line: 155, Col: 109}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `app/links/new.templ`, Line: 155, Col: 105}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var18))
 		if templ_7745c5c3_Err != nil {
@@ -479,7 +479,7 @@ func found(pg Page, f mission.Inspection) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		for _, domain := range append([]string{sync.Name + "." + pg.Base}, sync.Domains...) {
+		for _, domain := range sync.Hostnames(pg.Base) {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<span>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -779,6 +779,13 @@ func repoURL(pg Page) string {
 		return pg.EnteredURL
 	}
 	return pg.Link.RepoUrl
+}
+
+func defaultHostArrow(sync mission.SyncRequest, base string) string {
+	if !sync.HasDefaultSubdomain() || base == "" {
+		return ""
+	}
+	return " → " + sync.Name + "." + base
 }
 
 func appWords(pv mission.Preview) string {

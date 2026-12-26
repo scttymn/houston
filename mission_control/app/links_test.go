@@ -150,4 +150,15 @@ func TestAddProject(t *testing.T) {
 	if w := b.do("POST", "/link/read", url.Values{"branch": {"main"}, "compose_path": {"compose.yml"}}); w.Code != 303 || location(w) != "/link" {
 		t.Errorf("read without a draft = %d %v", w.Code, w.Header())
 	}
+
+	optOutCompose := strings.Replace(shopCompose, "name: shop", "name: custom", 1)
+	optOutCompose = strings.Replace(optOutCompose, "domains: [shop.example.com]", "default_subdomain: false\n  domains: [custom.example.com]", 1)
+	repo(t, a, optOutCompose, true)
+	b.h = a.Handler()
+	b.do("POST", "/link/access", url.Values{"repo_url": {"git@github.com:scttymn/custom.git"}})
+	page = b.do("POST", "/link/read", url.Values{"branch": {"main"}, "compose_path": {"compose.yml"}}).Body.String()
+	contains(t, page, `<dt class="mono">NAME</dt><dd><span class="mono">custom</span></dd>`, `<span>custom.example.com</span>`)
+	if strings.Contains(page, "custom.svnmns.com") {
+		t.Errorf("Add project preview showed disabled default subdomain:\n%s", page)
+	}
 }

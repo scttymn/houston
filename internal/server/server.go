@@ -218,6 +218,7 @@ type Project struct {
 	Status     string                 `json:"status"` // queued, in_flight, go, no_go, standby
 	RunningSHA string                 `json:"running_sha"`
 	Host       string                 `json:"host"`
+	Hostnames  []string               `json:"hostnames"`
 	Domains    map[string]DomainState `json:"domains"`
 	LastDeploy *Deploy                `json:"last_deploy"`
 	Stats      *Stats                 `json:"stats"`

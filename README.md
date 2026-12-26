@@ -15,7 +15,7 @@ Houston ties proven tools together rather than reinventing them: Docker runs eve
 
 - **A Linux server that installs packages with apt, dnf or pacman:** Debian, Ubuntu and their derivatives; Fedora and the RHEL family (RHEL, Rocky, Alma, CentOS Stream); Arch and its derivatives. The installer adds what's missing (Docker, git, an SSH server) with that package manager. SELinux must be permissive for now.
 - **An address your browser can reach** for first-run setup, before the Cloudflare tunnel exists: on your LAN, over a VPN, or a VPS's public IP (the setup code guards the page). After setup, everything goes through Cloudflare, and rerunning the installer closes that address.
-- **A Cloudflare account with a domain** (the *base domain*). Apps are served at `<name>.<base>`, and Mission Control at `admin.<base>`.
+- **A Cloudflare account with a domain** (the *base domain*). Apps are served at `<name>.<base>` by default, and Mission Control at `admin.<base>`.
 - **Docker with Compose on your laptop.** That's all the CLI needs.
 - **Somewhere for backups:** a path on the server, an NFS export, or S3, B2 or SFTP.
 
@@ -124,7 +124,7 @@ A static site deploys as `init` writes it. For anything else, **edit the default
   - `app_port`: the port production listens on, when it isn't the one in `expose`
   - `commands.console`, `commands.test`
   - `hooks.release` (migrations, run before traffic switches)
-  - `domains`, `deploy` (which branch or tag deploys), `backups`
+  - `domains`, `default_subdomain` (set to `false` to omit `<name>.<base>`), `deploy` (which branch or tag deploys), `backups`
 - **Service hostnames:** write `${DB_HOST:-db}` wherever the app names a service. Plain Compose uses `db`; on the server, Houston sets it to that service's container.
 - **Resource limits:** `deploy: { resources: { limits: { cpus: "2", memory: 2g } } }` on any service (the app or a database) caps it on the server, so apps sharing a server can't starve each other. `houston dev --production` runs the app under them too. `houston dev` and `houston test` leave the app's out: there its container also compiles and runs the tests, which needs more than the built app does. A database keeps its limits everywhere. Changing a database's limits restarts its container once at the next deploy; its data is kept.
 - **What each app uses:** the flight board's RESOURCES column shows each app's CPU, memory and disk right now (the app and its databases together), read from Docker every 30 seconds. They're amounts, and CPU and memory also get a small donut showing the share used when every one of the app's containers has a limit. `houston status <project>` prints the same.
@@ -201,7 +201,7 @@ houston deploy --server --follow --project app
 
 ## Custom domains
 
-Every app is served at `<name>.<base>`. To serve it on its own domain too, list it in the compose file:
+By default, each app is served at `<name>.<base>`. To serve it on its own domain too, list it in the compose file:
 
 ```yaml
 x-houston:
@@ -214,6 +214,8 @@ On the next deploy, Houston points each one at its tunnel with a proxied CNAME (
 - **An existing record for the name** (the old host's) is never overwritten: the domain shows NO-GO until you delete that record in Cloudflare, then deploy again. So you choose the moment it switches.
 
 `houston status --project app` shows each domain's state: DNS OK, DNS PENDING (the nameservers aren't on Cloudflare yet), ZONE NOT IN CLOUDFLARE YET, or NO-GO with the reason. Redirecting `www` to the apex is up to the app.
+
+To serve the app only on its custom domains and omit `<name>.<base>`, set `default_subdomain: false` alongside `domains`. You must list at least one custom domain, and you can't list `<name>.<base>`. Once the deploy goes GO, Houston omits `<name>.<base>` from kamal-proxy and maintenance routes, removes its own DNS record for `<name>.<base>` in host-by-host DNS mode, and leaves unmanaged records alone.
 
 ## Backups and restore
 

@@ -69,6 +69,8 @@ type Deploy struct {
 	SyncPayload      sql.NullString
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
 }
 
 type Installation struct {
@@ -127,6 +129,8 @@ type Project struct {
 	SyncedAt           sql.NullTime
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	DefaultSubdomain   int64
+	RetiringDomains    RetiringDomains
 }
 
 type ProjectCopy struct {

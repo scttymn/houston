@@ -26,11 +26,11 @@ func raw(s string) map[string]json.RawMessage {
 }
 
 func TestParseSync(t *testing.T) {
-	s, errs := ParseSync(valid())
+	s, errs := ParseSync(valid(), "svnmns.com")
 	if len(errs) > 0 {
 		t.Fatalf("a valid payload: %v", errs)
 	}
-	want := Sync{Name: "shop", AppService: "web", Services: []string{"web", "db"}, Domains: []string{"shop.example.com"},
+	want := Sync{Name: "shop", AppService: "web", Services: []string{"web", "db"}, DefaultSubdomain: true, Domains: []string{"shop.example.com"},
 		Variables: []Variable{{Name: "SECRET_KEY_BASE", Required: true}, {Name: "OPTIONAL"}}, Health: "/up", Port: 3000,
 		DeployRule: json.RawMessage(`{"on":"push","branch":"main"}`), Volumes: []Volume{{Name: "data", Path: "/rails/storage"}},
 		Databases: []Database{{Service: "db", Image: "postgres:17"}}, KeepAuto: 7, KeepDeploy: 5, BackupSchedule: "daily 04:30",
@@ -44,16 +44,22 @@ func TestParseSync(t *testing.T) {
 	for _, k := range []string{"volumes", "databases", "backups", "maintenance_page", "details", "deploy_rule"} {
 		delete(m, k)
 	}
-	s, errs = ParseSync(m)
-	if len(errs) > 0 || s.KeepAuto != 14 || s.KeepDeploy != 10 || s.BackupSchedule != "daily 03:00" || string(s.DeployRule) != "{}" ||
+	s, errs = ParseSync(m, "svnmns.com")
+	if len(errs) > 0 || !s.DefaultSubdomain || s.KeepAuto != 14 || s.KeepDeploy != 10 || s.BackupSchedule != "daily 03:00" || string(s.DeployRule) != "{}" ||
 		s.Volumes == nil || s.Databases == nil || s.Details.Images == nil {
 		t.Errorf("defaults: %+v %v", s, errs)
+	}
+
+	m = valid()
+	m["default_subdomain"] = json.RawMessage(`false`)
+	if s, errs = ParseSync(m, "svnmns.com"); len(errs) > 0 || s.DefaultSubdomain {
+		t.Errorf("default_subdomain false: %+v %v", s, errs)
 	}
 
 	// Which fields name a restore's check or a runner's deploy, and what it serves.
 	m = valid()
 	m["restore_deploy"], m["serving_generation"], m["serving_sha"] = json.RawMessage(`12`), json.RawMessage(`2`), json.RawMessage(`"abc"`)
-	if s, _ = ParseSync(m); s.RestoreDeploy == nil || *s.RestoreDeploy != 12 || s.ClaimedDeploy != nil || s.ServingGeneration != 2 || s.ServingSHA != "abc" {
+	if s, _ = ParseSync(m, "svnmns.com"); s.RestoreDeploy == nil || *s.RestoreDeploy != 12 || s.ClaimedDeploy != nil || s.ServingGeneration != 2 || s.ServingSHA != "abc" {
 		t.Errorf("restore: %+v", s)
 	}
 }
@@ -82,6 +88,8 @@ func TestParseSyncRefuses(t *testing.T) {
 		{"domains", `["localhost"]`, "must be a list of lowercase hostnames"},
 		{"domains", `["a..b"]`, "must be a list of lowercase hostnames"},
 		{"domains", `["` + long(63) + "." + long(63) + "." + long(63) + "." + long(62) + `"]`, "must be a list of lowercase hostnames"}, // 254
+		{"default_subdomain", `"false"`, "must be true or false"},
+		{"default_subdomain", `0`, "must be true or false"},
 		{"port", `0`, "must be a port number"},
 		{"port", `65536`, "must be a port number"},
 		{"port", `3000.0`, "must be a port number"},
@@ -113,7 +121,7 @@ func TestParseSyncRefuses(t *testing.T) {
 			delete(m, "details")
 		}
 		m[c.field] = json.RawMessage(c.value)
-		_, errs := ParseSync(m)
+		_, errs := ParseSync(m, "svnmns.com")
 		if got := errs[c.field]; len(got) != 1 || got[0] != c.message {
 			t.Errorf("%s = %.40s: %v", c.field, c.value, errs)
 		}
@@ -121,10 +129,23 @@ func TestParseSyncRefuses(t *testing.T) {
 			t.Errorf("%s = %.40s: other fields refused too: %v", c.field, c.value, errs)
 		}
 	}
-	// A domain of 253 characters is one.
 	m := valid()
+	m["default_subdomain"] = json.RawMessage(`false`)
+	m["domains"] = json.RawMessage(`[]`)
+	if _, errs := ParseSync(m, "svnmns.com"); !reflect.DeepEqual(errs, map[string][]string{"default_subdomain": {"can't be false without at least one domain in domains"}}) {
+		t.Errorf("false with empty domains: %v", errs)
+	}
+	m = valid()
+	m["default_subdomain"] = json.RawMessage(`false`)
+	m["domains"] = json.RawMessage(`["shop.svnmns.com","shop.example.com"]`)
+	if _, errs := ParseSync(m, "svnmns.com"); !reflect.DeepEqual(errs, map[string][]string{"default_subdomain": {"can't be false while domains lists shop.svnmns.com"}}) {
+		t.Errorf("false listing default host: %v", errs)
+	}
+
+	// A domain of 253 characters is one.
+	m = valid()
 	m["domains"] = json.RawMessage(`["` + strings.Repeat("x", 63) + "." + strings.Repeat("x", 63) + "." + strings.Repeat("x", 63) + "." + strings.Repeat("x", 61) + `"]`)
-	if _, errs := ParseSync(m); len(errs) > 0 {
+	if _, errs := ParseSync(m, "svnmns.com"); len(errs) > 0 {
 		t.Errorf("253 characters: %v", errs)
 	}
 
@@ -132,7 +153,29 @@ func TestParseSyncRefuses(t *testing.T) {
 	// control characters (Ruby's [[:cntrl:]]) aren't.
 	m = valid()
 	m["details"] = json.RawMessage(`{"console":"` + strings.Repeat("é", 498) + "\u200b\u00ad" + `"}`)
-	if _, errs := ParseSync(m); len(errs) > 0 {
+	if _, errs := ParseSync(m, "svnmns.com"); len(errs) > 0 {
 		t.Errorf("500 characters of unicode: %v", errs)
+	}
+}
+
+func TestProjectHostnamesAndPrimaryHost(t *testing.T) {
+	on := Project{Name: "shop", DefaultSubdomain: 1, Domains: Names{V: []string{"shop.svnmns.com", "shop.example.com"}}}
+	if !on.HasDefaultSubdomain() || !reflect.DeepEqual(on.Hostnames("svnmns.com"), []string{"shop.svnmns.com", "shop.example.com"}) ||
+		!reflect.DeepEqual(on.LiveHostnames("svnmns.com"), []string{"shop.svnmns.com", "shop.example.com"}) || on.PrimaryHost("svnmns.com") != "shop.svnmns.com" {
+		t.Errorf("on: hostnames=%v live=%v primary=%q", on.Hostnames("svnmns.com"), on.LiveHostnames("svnmns.com"), on.PrimaryHost("svnmns.com"))
+	}
+	off := Project{Name: "shop", DefaultSubdomain: 0, Domains: Names{V: []string{"shop.example.com", "www.shop.example.com"}}}
+	if off.HasDefaultSubdomain() || !reflect.DeepEqual(off.Hostnames("svnmns.com"), []string{"shop.example.com", "www.shop.example.com"}) ||
+		!reflect.DeepEqual(off.LiveHostnames("svnmns.com"), []string{"shop.example.com", "www.shop.example.com"}) || off.PrimaryHost("svnmns.com") != "shop.example.com" {
+		t.Errorf("off: hostnames=%v live=%v primary=%q", off.Hostnames("svnmns.com"), off.LiveHostnames("svnmns.com"), off.PrimaryHost("svnmns.com"))
+	}
+	retiring := Project{Name: "shop", DefaultSubdomain: DefaultSubdomainRetiring, Domains: Names{V: []string{"shop.example.com"}}}
+	if retiring.HasDefaultSubdomain() || !retiring.DefaultSubdomainLive() || !reflect.DeepEqual(retiring.Hostnames("svnmns.com"), []string{"shop.example.com"}) ||
+		!reflect.DeepEqual(retiring.LiveHostnames("svnmns.com"), []string{"shop.svnmns.com", "shop.example.com"}) || retiring.PrimaryHost("svnmns.com") != "shop.svnmns.com" {
+		t.Errorf("retiring: hostnames=%v live=%v primary=%q", retiring.Hostnames("svnmns.com"), retiring.LiveHostnames("svnmns.com"), retiring.PrimaryHost("svnmns.com"))
+	}
+	bare := Project{Name: "shop", DefaultSubdomain: 0}
+	if got := bare.Hostnames("svnmns.com"); got == nil || len(got) != 0 || len(bare.LiveHostnames("svnmns.com")) != 0 || bare.PrimaryHost("svnmns.com") != "shop" {
+		t.Errorf("bare: hostnames=%#v live=%#v primary=%q", got, bare.LiveHostnames("svnmns.com"), bare.PrimaryHost("svnmns.com"))
 	}
 }

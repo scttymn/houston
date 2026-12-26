@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +89,7 @@ func runStatus(file, projectFlag string, asJSON bool, stdout, stderr io.Writer) 
 			if d := p.LastDeploy; d != nil {
 				last = fmt.Sprintf("#%d %s", d.Number, statusWords[d.Status])
 			}
-			fmt.Fprintf(stdout, "%-10s %-20s %-8s %-30s %s\n", statusWords[p.Status], p.Name, short(p.RunningSHA), p.Host, last)
+			fmt.Fprintf(stdout, "%-10s %-20s %-8s %-30s %s\n", statusWords[p.Status], p.Name, short(p.RunningSHA), projectHost(p), last)
 		}
 		return 0
 	}
@@ -98,11 +99,16 @@ func runStatus(file, projectFlag string, asJSON bool, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "%s  %s\n", p.Name, statusWords[p.Status])
 	fmt.Fprintf(stdout, "running   %s\n", orDash(short(p.RunningSHA)))
-	fmt.Fprintf(stdout, "host      %s\n", p.Host)
-	for d, st := range p.Domains {
-		line := d + ": " + st.State
-		if st.Reason != "" {
-			line += " (" + st.Reason + ")"
+	if p.Host != "" {
+		fmt.Fprintf(stdout, "host      %s\n", p.Host)
+	}
+	for _, d := range projectDomains(p) {
+		line := d
+		if st, ok := p.Domains[d]; ok && st.State != "" {
+			line += ": " + st.State
+			if st.Reason != "" {
+				line += " (" + st.Reason + ")"
+			}
 		}
 		fmt.Fprintf(stdout, "domain    %s\n", line)
 	}
@@ -248,6 +254,43 @@ func short(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+func projectHost(p server.Project) string {
+	if p.Host != "" {
+		return p.Host
+	}
+	if len(p.Hostnames) > 0 {
+		return p.Hostnames[0]
+	}
+	if len(p.Domains) > 0 {
+		keys := make([]string, 0, len(p.Domains))
+		for d := range p.Domains {
+			keys = append(keys, d)
+		}
+		sort.Strings(keys)
+		return keys[0]
+	}
+	return "—"
+}
+
+func projectDomains(p server.Project) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, h := range p.Hostnames {
+		if h != "" && h != p.Host && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	for d := range p.Domains {
+		if d != "" && d != p.Host && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // usageLine is an app's CPU, memory and disk, with the share of a limit

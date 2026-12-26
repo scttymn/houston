@@ -105,7 +105,8 @@ type projectView struct {
 	Name         string                        `json:"name"`
 	Status       string                        `json:"status"`
 	RunningSha   *string                       `json:"running_sha"`
-	Host         string                        `json:"host"`
+	Host         *string                       `json:"host"`
+	Hostnames    []string                      `json:"hostnames"`
 	Domains      map[string]models.DomainState `json:"domains"`
 	LastDeploy   *deployView                   `json:"last_deploy"`
 	Maintenance  maintenanceView               `json:"maintenance"`
@@ -136,7 +137,11 @@ type projectDetail struct {
 // viewProject is a project as the list shows it.
 func (c Controller) viewProject(ctx context.Context, p models.Project, inst models.Installation, now time.Time) (projectView, error) {
 	q := models.New(c.DB.Read)
-	v := projectView{Name: p.Name, Status: "standby", Host: p.Host(inst.BaseDomain), Domains: states(p.DomainStates.V), Maintenance: maintenanceView{On: false}}
+	var host *string
+	if p.DefaultSubdomainLive() && inst.BaseDomain != "" {
+		host = orNull(p.Host(inst.BaseDomain))
+	}
+	v := projectView{Name: p.Name, Status: "standby", Host: host, Hostnames: p.LiveHostnames(inst.BaseDomain), Domains: states(p.DomainStates.V), Maintenance: maintenanceView{On: false}}
 	if p.MaintenanceSince.Valid {
 		v.Maintenance = maintenanceView{On: true, Since: &p.MaintenanceSince.Time, By: orNull(p.MaintenanceBy), Message: orNull(p.MaintenanceMessage)}
 	}

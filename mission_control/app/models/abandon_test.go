@@ -220,7 +220,7 @@ func TestStartDeployAbandonsAStaleClaim(t *testing.T) {
 	}
 	var started models.Started
 	if err := d.Tx(ctx, func(tx *db.Tx) (err error) {
-		started, err = models.StartDeploy(ctx, tx, p, sha("b"), "refs/heads/main", t0.Add(models.StaleAfter+time.Second))
+		started, err = models.StartDeploy(ctx, tx, p, sha("b"), "refs/heads/main", sql.NullInt64{}, sql.NullString{}, t0.Add(models.StaleAfter+time.Second))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -242,7 +242,7 @@ func TestClaimNextAbandonsAStaleHandDeploy(t *testing.T) {
 	d, p := shopWith(t, `{}`)
 	var started models.Started
 	if err := d.Tx(ctx, func(tx *db.Tx) (err error) {
-		started, err = models.StartDeploy(ctx, tx, p, sha("a"), "refs/heads/main", t0)
+		started, err = models.StartDeploy(ctx, tx, p, sha("a"), "refs/heads/main", sql.NullInt64{}, sql.NullString{}, t0)
 		return err
 	}); err != nil {
 		t.Fatal(err)

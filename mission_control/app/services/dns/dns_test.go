@@ -161,15 +161,21 @@ func TestRoutes(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
 	for _, p := range []struct {
-		name, domains string
-		maintenance   bool
-	}{{"shop", `["shop.example.com","shop.svnmns.com"]`, true}, {"blog", `[]`, false}, {"api", `["api.example.com","shop.example.com"]`, true}} {
+		name, domains    string
+		defaultSubdomain int
+		maintenance      bool
+	}{
+		{"shop", `["shop.example.com","shop.svnmns.com"]`, 1, true},
+		{"blog", `[]`, 1, false},
+		{"api", `["api.example.com","shop.example.com"]`, 1, true},
+		{"custom", `["custom.example.com"]`, 0, true},
+	} {
 		var since any
 		if p.maintenance {
 			since = time.Now()
 		}
-		if _, err := d.Write.Exec(`INSERT INTO projects (name, app_service, services, domains, health, port, maintenance_since) VALUES (?, 'web', '["web"]', ?, '/', 80, ?)`,
-			p.name, p.domains, since); err != nil {
+		if _, err := d.Write.Exec(`INSERT INTO projects (name, app_service, services, default_subdomain, domains, health, port, maintenance_since) VALUES (?, 'web', '["web"]', ?, ?, '/', 80, ?)`,
+			p.name, p.defaultSubdomain, p.domains, since); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -183,7 +189,8 @@ func TestRoutes(t *testing.T) {
 		`{"hostname":"hooks.svnmns.com","path":"^/[a-z0-9-]+$","service":"http://mission-control:8080"},` +
 		`{"hostname":"hooks.svnmns.com","service":"http_status:404"},` +
 		`{"hostname":"api.svnmns.com","service":"http://mission-control:8080"},{"hostname":"api.example.com","service":"http://mission-control:8080"},` +
-		`{"hostname":"shop.example.com","service":"http://mission-control:8080"},{"hostname":"shop.svnmns.com","service":"http://mission-control:8080"},` +
+		`{"hostname":"shop.example.com","service":"http://mission-control:8080"},{"hostname":"custom.example.com","service":"http://mission-control:8080"},` +
+		`{"hostname":"shop.svnmns.com","service":"http://mission-control:8080"},` +
 		`{"service":"http://kamal-proxy:80"}]`
 	if string(b) != want {
 		t.Errorf("rules\n %s\nwant\n %s", b, want)

@@ -87,17 +87,18 @@ type DeployRule struct {
 
 // SyncRequest is what houston deploy read from compose.yml.
 type SyncRequest struct {
-	Name       string     `json:"name"`
-	AppService string     `json:"app_service"`
-	Services   []string   `json:"services"`
-	Domains    []string   `json:"domains"`
-	Variables  []Variable `json:"variables"`
-	Health     string     `json:"health"`
-	Port       int        `json:"port"`
-	DeployRule DeployRule `json:"deploy_rule"`
-	Volumes    []Volume   `json:"volumes,omitempty"`
-	Databases  []Database `json:"databases,omitempty"`
-	Backups    *Backups   `json:"backups,omitempty"`
+	Name             string     `json:"name"`
+	AppService       string     `json:"app_service"`
+	Services         []string   `json:"services"`
+	DefaultSubdomain *bool      `json:"default_subdomain,omitempty"`
+	Domains          []string   `json:"domains"`
+	Variables        []Variable `json:"variables"`
+	Health           string     `json:"health"`
+	Port             int        `json:"port"`
+	DeployRule       DeployRule `json:"deploy_rule"`
+	Volumes          []Volume   `json:"volumes,omitempty"`
+	Databases        []Database `json:"databases,omitempty"`
+	Backups          *Backups   `json:"backups,omitempty"`
 	// MaintenancePage is the project's own maintenance page, if it has one.
 	MaintenancePage string `json:"maintenance_page,omitempty"`
 	// RestoreDeploy: this is that restore's check of its snapshot's
@@ -116,6 +117,27 @@ type SyncRequest struct {
 	ServingSHA string `json:"serving_sha,omitempty"`
 	// Details are what the project page shows; Houston acts on none of them.
 	Details *Details `json:"details,omitempty"`
+}
+
+func (r SyncRequest) HasDefaultSubdomain() bool {
+	return r.DefaultSubdomain == nil || *r.DefaultSubdomain
+}
+
+func (r SyncRequest) Hostnames(base string) []string {
+	hosts := []string{}
+	seen := map[string]bool{}
+	if r.HasDefaultSubdomain() && base != "" {
+		h := r.Name + "." + base
+		hosts = append(hosts, h)
+		seen[h] = true
+	}
+	for _, d := range r.Domains {
+		if !seen[d] {
+			seen[d] = true
+			hosts = append(hosts, d)
+		}
+	}
+	return hosts
 }
 
 // Details: each service's image (the app's is built, so it has none), the
@@ -245,9 +267,14 @@ func (d Deploy) Restore() bool { return d.Kind == "restore" }
 
 // StartDeploy starts the project's next deploy. Another in flight is a
 // *BusyError.
-func (c *Client) StartDeploy(ctx context.Context, project, sha, ref string) (Deploy, error) {
+func (c *Client) StartDeploy(ctx context.Context, project, sha, ref string, defaultSubdomain bool, domains []string) (Deploy, error) {
+	if domains == nil {
+		domains = []string{}
+	}
 	var d Deploy
-	status, body, err := c.do(ctx, http.MethodPost, "/api/projects/"+url.PathEscape(project)+"/deploys", nil, map[string]string{"sha": sha, "ref": ref})
+	status, body, err := c.do(ctx, http.MethodPost, "/api/projects/"+url.PathEscape(project)+"/deploys", nil, map[string]any{
+		"sha": sha, "ref": ref, "default_subdomain": defaultSubdomain, "domains": domains,
+	})
 	if err != nil {
 		return d, err
 	}

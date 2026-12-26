@@ -327,3 +327,73 @@ func TestRepairOwnName(t *testing.T) {
 		t.Errorf("%d results, states %s, %v", n, states, err)
 	}
 }
+
+func TestRepairSkipsDisabledDefaultSubdomain(t *testing.T) {
+	s, fake, inst := world(t, "cf-token")
+	s.DB.Write.Exec(`UPDATE projects SET default_subdomain = 0 WHERE id = 2`)
+	results, err := s.Repair(context.Background(), inst(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Item == "estherpictures.svnmns.com" {
+			t.Errorf("Repair recreated disabled default subdomain: %+v", r)
+		}
+	}
+	for _, rec := range fake.Records("zbase") {
+		if rec.Name == "estherpictures.svnmns.com" {
+			t.Errorf("disabled default subdomain record created in zbase: %+v", rec)
+		}
+	}
+	if len(fake.Records("zeq")) != 2 {
+		t.Errorf("custom domain records in zeq = %+v, want 2", fake.Records("zeq"))
+	}
+}
+
+func TestRepairRestoresRetiringDefaultSubdomain(t *testing.T) {
+	s, fake, inst := world(t, "cf-token")
+	s.DB.Write.Exec(`UPDATE projects SET default_subdomain = 2 WHERE id = 2`)
+	results, err := s.Repair(context.Background(), inst(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repaired := false
+	for _, r := range results {
+		if r.Item == "estherpictures.svnmns.com" && r.State == "DNS OK" {
+			repaired = true
+		}
+	}
+	if !repaired {
+		t.Errorf("Repair did not report DNS OK for retiring default subdomain: %+v", results)
+	}
+	found := false
+	for _, rec := range fake.Records("zbase") {
+		if rec.Name == "estherpictures.svnmns.com" && rec.Content == "tun.cfargotunnel.com" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Repair did not restore retiring default subdomain record in zbase: %+v", fake.Records("zbase"))
+	}
+}
+
+func TestRepairRestoresRetiringCustomDomainAndSkipsRemoving(t *testing.T) {
+	s, fake, inst := world(t, "cf-token")
+	s.DB.Write.Exec(`UPDATE projects SET retiring_domains = '{"still-live.estherpictures.com":"retiring","already-gone.estherpictures.com":"removing"}' WHERE id = 2`)
+	results, err := s.Repair(context.Background(), inst(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotLive, gotGone bool
+	for _, rec := range fake.Records("zeq") {
+		if rec.Name == "still-live.estherpictures.com" {
+			gotLive = true
+		}
+		if rec.Name == "already-gone.estherpictures.com" {
+			gotGone = true
+		}
+	}
+	if !gotLive || gotGone {
+		t.Errorf("zeq records = %+v (results = %+v); want still-live restored and already-gone skipped", fake.Records("zeq"), results)
+	}
+}

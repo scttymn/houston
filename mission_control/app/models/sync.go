@@ -43,13 +43,14 @@ func ValidName(name string) bool {
 // POST /api/projects/sync, checked field by field: Mission Control doesn't
 // trust its callers' parsing.
 type Sync struct {
-	Name       string
-	AppService string
-	Services   []string
-	Domains    []string
-	Variables  []Variable
-	Health     string
-	Port       int
+	Name             string
+	AppService       string
+	Services         []string
+	DefaultSubdomain bool
+	Domains          []string
+	Variables        []Variable
+	Health           string
+	Port             int
 	// DeployRule is compose.yml's, stored as it came: an object.
 	DeployRule      json.RawMessage
 	Volumes         []Volume
@@ -99,17 +100,20 @@ type Details struct {
 // ParseSync reads a sync's fields, and is what's wrong with them, field by
 // field, in words for the person deploying (none: it's valid). What an older CLI
 // leaves out has its default.
-func ParseSync(p map[string]json.RawMessage) (Sync, map[string][]string) {
+func ParseSync(p map[string]json.RawMessage, base string) (Sync, map[string][]string) {
 	errs := map[string][]string{}
 	add := func(field, msg string) { errs[field] = append(errs[field], msg) }
-	s := Sync{DeployRule: json.RawMessage(`{}`), Volumes: []Volume{}, Databases: []Database{},
+	s := Sync{DefaultSubdomain: true, DeployRule: json.RawMessage(`{}`), Volumes: []Volume{}, Databases: []Database{},
 		KeepAuto: 14, KeepDeploy: 10, BackupSchedule: "daily 03:00", Details: Details{Images: map[string]string{}}}
 
 	name, ok := str(p["name"])
+	nameOK := true
 	switch {
 	case !ok || !nameFormat.MatchString(name):
+		nameOK = false
 		add("name", "must be a DNS label (a-z, 0-9, -)")
 	case !ValidName(name):
+		nameOK = false
 		add("name", name+" is reserved")
 	}
 	s.Name = name
@@ -144,14 +148,30 @@ func ParseSync(p map[string]json.RawMessage) (Sync, map[string][]string) {
 		add("variables", "must be a list of {name, required} with variable names")
 	}
 
-	domains, ok := strs(p["domains"])
-	for _, d := range domains {
-		ok = ok && domain(d)
-	}
+	domains, ok := ParseDomains(p["domains"])
+	domainsOK := ok
 	if !ok {
 		add("domains", "must be a list of lowercase hostnames")
 	}
 	s.Domains = domains
+
+	defaultSubdomainOK := true
+	if raw := p["default_subdomain"]; !null(raw) {
+		if b, ok := boolean(raw); ok {
+			s.DefaultSubdomain = b
+		} else {
+			defaultSubdomainOK = false
+			add("default_subdomain", "must be true or false")
+		}
+	}
+	if defaultSubdomainOK && !s.DefaultSubdomain {
+		if domainsOK && len(s.Domains) == 0 {
+			add("default_subdomain", "can't be false without at least one domain in domains")
+		}
+		if domainsOK && nameOK && base != "" && contains(s.Domains, s.Name+"."+base) {
+			add("default_subdomain", fmt.Sprintf("can't be false while domains lists %s.%s", s.Name, base))
+		}
+	}
 
 	port, ok := integer(p["port"])
 	if !ok || port < 1 || port > 65535 {
@@ -290,6 +310,16 @@ func between(n, lo, hi int64) bool { return n >= lo && n <= hi }
 // null is a field absent or JSON null (Ruby's nil).
 func null(raw json.RawMessage) bool { return raw == nil || string(raw) == "null" }
 
+func boolean(raw json.RawMessage) (bool, bool) {
+	switch string(raw) {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
+
 func str(raw json.RawMessage) (string, bool) {
 	var s string
 	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
@@ -343,6 +373,20 @@ func objs(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
 func integer(raw json.RawMessage) (int64, bool) {
 	n, err := strconv.ParseInt(string(raw), 10, 64)
 	return n, err == nil
+}
+
+// ParseDomains parses a JSON array of lowercase hostnames.
+func ParseDomains(raw json.RawMessage) ([]string, bool) {
+	domains, ok := strs(raw)
+	if !ok {
+		return nil, false
+	}
+	for _, d := range domains {
+		if !domain(d) {
+			return nil, false
+		}
+	}
+	return domains, true
 }
 
 // domain is a lowercase hostname of at least two labels.

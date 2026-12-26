@@ -17,41 +17,54 @@ type Refused struct{ Msg string }
 
 func (e Refused) Error() string { return e.Msg }
 
-// Save saves the project and claims the container names it owns, in tx, and
-// is the project and the domains the sync dropped. A name another project
-// owns is Refused, and tx should be rolled back.
-func (s Sync) Save(ctx context.Context, tx *db.Tx, now time.Time) (Project, []string, error) {
+// Save saves the project and claims the container names it owns, in tx. A name
+// another project owns is Refused, and tx should be rolled back.
+func (s Sync) Save(ctx context.Context, tx *db.Tx, base string, now time.Time) (Project, error) {
+	return s.save(ctx, tx, base, now, false)
+}
+
+func (s Sync) save(ctx context.Context, tx *db.Tx, base string, now time.Time, switched bool) (Project, error) {
 	q := New(tx)
-	var dropped []string
 	existing, err := q.ProjectByName(ctx, s.Name)
+	existingFound := err == nil
 	switch {
-	case err == nil:
+	case existingFound:
 		if err := refuseWhileDeleting(ctx, q, existing); err != nil {
-			return Project{}, nil, err
-		}
-		for _, d := range existing.Domains.V {
-			if !contains(s.Domains, d) {
-				dropped = append(dropped, d)
-			}
+			return Project{}, err
 		}
 	case !errors.Is(err, sql.ErrNoRows):
-		return Project{}, nil, err
+		return Project{}, err
 	}
+	var served bool
+	if !switched && existingFound {
+		if served, err = q.ProjectHasServed(ctx, existing.ID); err != nil {
+			return Project{}, err
+		}
+	}
+	defaultSubdomain := DefaultSubdomainOff
+	switch {
+	case s.DefaultSubdomain:
+		defaultSubdomain = DefaultSubdomainOn
+	case !switched && existingFound && existing.DefaultSubdomainLive() && served:
+		defaultSubdomain = DefaultSubdomainRetiring
+	}
+	retiring := nextRetiringDomains(existing, existingFound, s.Name, base, s.Domains, served, switched)
 	p, err := q.SaveSynced(ctx, SaveSyncedParams{Name: s.Name, AppService: s.AppService, Services: Names{V: s.Services},
-		Domains: Names{V: s.Domains}, Variables: Variables{V: s.Variables}, Health: s.Health, Port: int64(s.Port),
+		DefaultSubdomain: defaultSubdomain, Domains: Names{V: s.Domains}, RetiringDomains: RetiringDomains{V: retiring},
+		Variables: Variables{V: s.Variables}, Health: s.Health, Port: int64(s.Port),
 		DeployRule: Object{V: s.DeployRule}, Volumes: Volumes{V: s.Volumes}, Databases: Databases{V: s.Databases},
 		KeepAuto: int64(s.KeepAuto), KeepDeploy: int64(s.KeepDeploy), BackupSchedule: s.BackupSchedule,
 		MaintenancePage: s.MaintenancePage, Details: ProjectDetails{V: s.Details}, Now: sql.NullTime{Time: now, Valid: true}})
 	if err != nil {
-		return Project{}, nil, err
+		return Project{}, err
 	}
 	names := p.HostNames(p.DataGeneration)
 	if err := q.ReleaseProjectHosts(ctx, ReleaseProjectHostsParams{ProjectID: p.ID, Keep: names}); err != nil {
-		return Project{}, nil, err
+		return Project{}, err
 	}
 	have, err := q.ProjectHostNames(ctx, p.ID)
 	if err != nil {
-		return Project{}, nil, err
+		return Project{}, err
 	}
 	for _, name := range names {
 		if contains(have, name) {
@@ -61,22 +74,53 @@ func (s Sync) Save(ctx context.Context, tx *db.Tx, now time.Time) (Project, []st
 		if db.IsUnique(err) {
 			owner, ownerErr := q.ProjectHostOwner(ctx, ProjectHostOwnerParams{Names: names, Project: s.Name})
 			if ownerErr != nil {
-				return Project{}, nil, Refused{fmt.Sprintf("another project claimed one of %s's container names; try again", s.Name)}
+				return Project{}, Refused{fmt.Sprintf("another project claimed one of %s's container names; try again", s.Name)}
 			}
-			return Project{}, nil, Refused{fmt.Sprintf("the container name %s belongs to project %s; rename a service or the project", owner.Name, owner.Project)}
+			return Project{}, Refused{fmt.Sprintf("the container name %s belongs to project %s; rename a service or the project", owner.Name, owner.Project)}
 		}
 		if err != nil {
-			return Project{}, nil, err
+			return Project{}, err
 		}
 	}
-	return p, dropped, nil
+	return p, nil
 }
 
-// Adopted is a restore's kept compose.yml, applied: the project as it
-// saved it, and the domains it dropped, for DNS after the commit.
+func nextRetiringDomains(existing Project, existingFound bool, name, base string, nextDomains []string, served, switched bool) map[string]RetiringDomainState {
+	out := map[string]RetiringDomainState{}
+	if !existingFound || (!served && !switched) {
+		return out
+	}
+	defaultHost := ""
+	if base != "" {
+		defaultHost = name + "." + base
+	}
+	for d, state := range existing.RetiringDomains.V {
+		if d == defaultHost || contains(nextDomains, d) {
+			continue
+		}
+		if switched {
+			out[d] = DomainRemoving
+		} else {
+			out[d] = state
+		}
+	}
+	for _, d := range existing.Domains.V {
+		if d == defaultHost || contains(nextDomains, d) {
+			continue
+		}
+		if switched {
+			out[d] = DomainRemoving
+		} else {
+			out[d] = DomainRetiring
+		}
+	}
+	return out
+}
+
+// Adopted is a restore's kept compose.yml, applied: the project as it saved it,
+// for DNS after the commit.
 type Adopted struct {
 	Project Project
-	Dropped []string
 }
 
 // Adopt applies the compose.yml a restore's check sync kept (the project's
@@ -92,14 +136,18 @@ func Adopt(ctx context.Context, tx *db.Tx, d Deploy, now time.Time) (*Adopted, e
 	if err := json.Unmarshal([]byte(d.SyncPayload.String), &fields); err != nil {
 		return nil, err
 	}
-	s, errs := ParseSync(fields)
+	base, err := New(tx).InstallationBaseDomain(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	s, errs := ParseSync(fields, base)
 	if errs != nil {
 		return nil, fmt.Errorf("its compose.yml isn't valid: %v", errs)
 	}
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT adopt"); err != nil {
 		return nil, err
 	}
-	p, dropped, err := s.Save(ctx, tx, now)
+	p, err := s.save(ctx, tx, base, now, true)
 	if err != nil {
 		if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO adopt"); rollbackErr != nil {
 			return nil, rollbackErr
@@ -107,7 +155,7 @@ func Adopt(ctx context.Context, tx *db.Tx, d Deploy, now time.Time) (*Adopted, e
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, "RELEASE adopt")
-	return &Adopted{Project: p, Dropped: dropped}, err
+	return &Adopted{Project: p}, err
 }
 
 // CatchUp moves p forward to the generation kamal-proxy serves (observed,

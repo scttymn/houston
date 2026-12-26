@@ -150,9 +150,9 @@ func Rules(ctx context.Context, q *models.Queries, base string, to Services) ([]
 		{Hostname: "hooks." + base, Path: "^/[a-z0-9-]+$", Service: to.MissionControl},
 		{Hostname: "hooks." + base, Service: "http_status:404"},
 	}
-	seen := map[string]bool{}
+	seen := map[string]bool{"admin." + base: true, "hooks." + base: true}
 	for _, p := range projects {
-		for _, host := range p.Hostnames(base) {
+		for _, host := range p.LiveHostnames(base) {
 			if !seen[host] {
 				seen[host] = true
 				rules = append(rules, Rule{Hostname: host, Service: to.MissionControl})

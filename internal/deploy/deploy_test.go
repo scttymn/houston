@@ -284,18 +284,20 @@ type fakeMission struct {
 	restoreDataErr  error
 	restoreDataPoll []mission.Snapshot
 	// A copy's data and handover (docs/plans/copy-project.md).
-	copyData     mission.Snapshot
-	copyDataPoll []mission.Snapshot
-	handoverErr  error
-	generation   int // what sync reports
-	syncs        []mission.SyncRequest
-	syncErr      error
-	secrets      map[string]string
-	startErr     error
-	deploy       mission.Deploy
-	reports      []mission.Progress
-	reportErr    func(p mission.Progress) error
-	domains      map[string]mission.DomainState
+	copyData      mission.Snapshot
+	copyDataPoll  []mission.Snapshot
+	handoverErr   error
+	generation    int // what sync reports
+	syncs         []mission.SyncRequest
+	syncErr       error
+	secrets       map[string]string
+	startErr      error
+	startDefaults []bool
+	startDomains  [][]string
+	deploy        mission.Deploy
+	reports       []mission.Progress
+	reportErr     func(p mission.Progress) error
+	domains       map[string]mission.DomainState
 }
 
 func (m *fakeMission) Sync(ctx context.Context, req mission.SyncRequest) (mission.SyncResult, error) {
@@ -385,8 +387,10 @@ func (m *fakeMission) SnapshotStatus(ctx context.Context, d mission.Deploy) (mis
 	return s, nil
 }
 
-func (m *fakeMission) StartDeploy(ctx context.Context, project, sha, ref string) (mission.Deploy, error) {
+func (m *fakeMission) StartDeploy(ctx context.Context, project, sha, ref string, defaultSubdomain bool, domains []string) (mission.Deploy, error) {
 	m.calls = append(m.calls, "start "+sha+" "+ref)
+	m.startDefaults = append(m.startDefaults, defaultSubdomain)
+	m.startDomains = append(m.startDomains, append([]string{}, domains...))
 	if m.startErr != nil {
 		return mission.Deploy{}, m.startErr
 	}
@@ -1530,6 +1534,29 @@ func TestDeployWarmsUp(t *testing.T) {
 	h = newHarness(t, withDomain)
 	if code := h.run(); code != 0 || strings.Contains(h.stdout.String(), "warm") {
 		t.Errorf("no client, no warm-up: %d\n%s", code, h.stdout.String())
+	}
+
+	optOut := strings.Replace(shopCompose, "  health: /up\n", "  health: /up\n  default_subdomain: false\n  domains: [shop.example]\n", 1)
+	s2 := &sites{hosts: map[string]http.Handler{
+		"shop.svnmns.com": page(`<script src="/app.js"></script>`, "MISS"),
+		"shop.example":    page(`<script src="/app.js"></script>`, "HIT"),
+	}}
+	h = newHarness(t, optOut)
+	h.http = s2.client()
+	if code := h.run(); code != 0 {
+		t.Fatalf("opt-out exit %d\n%s", code, h.stderr.String())
+	}
+	if got, want := s2.got(), []string{"https://shop.example/", "https://shop.example/app.js"}; !slices.Equal(got, want) {
+		t.Errorf("opt-out warm-up fetched %v, want %v", got, want)
+	}
+	if len(h.mission.syncs) != 1 || h.mission.syncs[0].HasDefaultSubdomain() {
+		t.Errorf("opt-out sync sent %+v", h.mission.syncs)
+	}
+	if !slices.Equal(h.mission.startDefaults, []bool{false}) {
+		t.Errorf("opt-out StartDeploy default_subdomain = %v, want [false]", h.mission.startDefaults)
+	}
+	if len(h.mission.startDomains) != 1 || !slices.Equal(h.mission.startDomains[0], []string{"shop.example"}) {
+		t.Errorf("opt-out StartDeploy domains = %v, want [[shop.example]]", h.mission.startDomains)
 	}
 }
 

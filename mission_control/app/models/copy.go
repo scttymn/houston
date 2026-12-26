@@ -101,7 +101,11 @@ func RequestCopy(ctx context.Context, d *db.DB, read RepoReader, from Project, c
 	raw, _ := json.Marshal(in.Sync)
 	var fields map[string]json.RawMessage
 	json.Unmarshal(raw, &fields)
-	s, errs := ParseSync(fields)
+	base, err := q.InstallationBaseDomain(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ProjectCopy{}, err
+	}
+	s, errs := ParseSync(fields, base)
 	if errs != nil {
 		keys := make([]string, 0, len(errs))
 		for k := range errs {
@@ -117,7 +121,7 @@ func RequestCopy(ctx context.Context, d *db.DB, read RepoReader, from Project, c
 	var copied ProjectCopy
 	err = d.Tx(ctx, func(tx *db.Tx) error {
 		q := New(tx)
-		p, _, err := s.Save(ctx, tx, now)
+		p, err := s.Save(ctx, tx, base, now)
 		if err != nil {
 			return err
 		}
@@ -152,7 +156,7 @@ func RequestCopy(ctx context.Context, d *db.DB, read RepoReader, from Project, c
 			}
 		}
 		deploy, err := q.CreateCopyDeploy(ctx, CreateCopyDeployParams{ProjectID: p.ID, Sha: sha, Ref: "refs/heads/" + from.Branch, HeartbeatAt: now,
-			SyncPayload: sql.NullString{String: string(raw), Valid: true}})
+			SyncPayload: sql.NullString{String: string(raw), Valid: true}, DefaultSubdomain: DefaultSubdomainFlag(s.DefaultSubdomain), Domains: EncodeDomains(s.Domains)})
 		if err != nil {
 			return err
 		}

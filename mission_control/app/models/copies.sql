@@ -33,8 +33,8 @@ ORDER BY id DESC LIMIT 1;
 UPDATE projects SET webhook_verified_at = ?, seen_refs = ?, backup_location_id = ?, updated_at = ? WHERE id = ?;
 
 -- name: CreateCopyDeploy :one
-INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at, sync_payload)
-VALUES (?, 1, 'copy', 'queued', ?, ?, ?, ?) RETURNING *;
+INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at, sync_payload, default_subdomain, domains)
+VALUES (?, 1, 'copy', 'queued', ?, ?, ?, ?, ?, ?) RETURNING *;
 
 -- name: CancelDeploy :exec
 UPDATE deploys SET status = 'no_go', error = @error, finished_at = @now, updated_at = @now WHERE id = @id;

@@ -110,9 +110,9 @@ templ StatusPart(s Status) {
 				<span class="serving__dot"></span>
 				<span>
 					if s.Running != nil {
-						<span class="mono">{ s.Running.ShortSha() }</span>{ " is still serving " + p.Host(s.Base) + "." }
+						<span class="mono">{ s.Running.ShortSha() }</span>{ " is still serving " + p.PrimaryHost(s.Base) + "." }
 					} else {
-						{ "Nothing is serving " + p.Host(s.Base) + " yet." }
+						{ "Nothing is serving " + p.PrimaryHost(s.Base) + " yet." }
 					}
 					if d.Status == "queued" {
 						Waiting for a runner.

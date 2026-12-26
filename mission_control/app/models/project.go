@@ -1,23 +1,33 @@
 package models
 
 import (
+	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/scttymn/gantry/db"
 )
 
+type RetiringDomainState string
+
+const (
+	DomainRetiring RetiringDomainState = "retiring"
+	DomainRemoving RetiringDomainState = "removing"
+)
+
 // The projects table's JSON columns.
 type (
-	Names          = db.JSON[[]string]
-	Variables      = db.JSON[[]Variable]
-	Volumes        = db.JSON[[]Volume]
-	Databases      = db.JSON[[]Database]
-	DomainStates   = db.JSON[map[string]DomainState]
-	ProjectDetails = db.JSON[Details]
-	Refs           = db.JSON[map[string]string]
-	Object         = db.JSON[json.RawMessage]
-	Settings       = db.JSON[map[string]string]
+	Names           = db.JSON[[]string]
+	RetiringDomains = db.JSON[map[string]RetiringDomainState]
+	Variables       = db.JSON[[]Variable]
+	Volumes         = db.JSON[[]Volume]
+	Databases       = db.JSON[[]Database]
+	DomainStates    = db.JSON[map[string]DomainState]
+	ProjectDetails  = db.JSON[Details]
+	Refs            = db.JSON[map[string]string]
+	Object          = db.JSON[json.RawMessage]
+	Settings        = db.JSON[map[string]string]
 )
 
 // DomainState is where a custom domain points, as the last sync or GO
@@ -96,16 +106,94 @@ func MissingSecrets(vars []Variable, values map[string]string) []string {
 	return missing
 }
 
-// Hostnames are every host its app answers on: <name>.<base> and its
-// custom domains, each once.
-func (p Project) Hostnames(base string) []string {
-	out := []string{p.Host(base)}
+const (
+	DefaultSubdomainOff      int64 = 0
+	DefaultSubdomainOn       int64 = 1
+	DefaultSubdomainRetiring int64 = 2
+)
+
+func DefaultSubdomainFlag(on bool) sql.NullInt64 {
+	if on {
+		return sql.NullInt64{Int64: DefaultSubdomainOn, Valid: true}
+	}
+	return sql.NullInt64{Int64: DefaultSubdomainOff, Valid: true}
+}
+
+func (p Project) HasDefaultSubdomain() bool { return p.DefaultSubdomain == DefaultSubdomainOn }
+func (p Project) DefaultSubdomainRetiring() bool {
+	return p.DefaultSubdomain == DefaultSubdomainRetiring
+}
+func (p Project) DefaultSubdomainLive() bool {
+	return p.DefaultSubdomain == DefaultSubdomainOn || p.DefaultSubdomain == DefaultSubdomainRetiring
+}
+
+func (p Project) hostnames(base string, includeDefault bool) []string {
+	out := []string{}
+	if includeDefault && base != "" {
+		out = append(out, p.Host(base))
+	}
 	for _, d := range p.Domains.V {
 		if !contains(out, d) {
 			out = append(out, d)
 		}
 	}
 	return out
+}
+
+func (p Project) retiredDomainsByState(base string, want RetiringDomainState) []string {
+	defaultHost := ""
+	if base != "" {
+		defaultHost = p.Host(base)
+	}
+	var out []string
+	for d, state := range p.RetiringDomains.V {
+		if state != want || d == defaultHost || contains(p.Domains.V, d) {
+			continue
+		}
+		out = append(out, d)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// RetiringDomainNames are custom domains dropped from config that the running
+// version still serves.
+func (p Project) RetiringDomainNames(base string) []string {
+	return p.retiredDomainsByState(base, DomainRetiring)
+}
+
+// RemovingDomainNames are custom domains the running version no longer serves
+// whose DNS records still need removal.
+func (p Project) RemovingDomainNames(base string) []string {
+	return p.retiredDomainsByState(base, DomainRemoving)
+}
+
+// Hostnames are the hosts p's current config wants: <name>.<base> when enabled
+// and base is set, then its custom domains, each once.
+func (p Project) Hostnames(base string) []string {
+	return p.hostnames(base, p.HasDefaultSubdomain())
+}
+
+// LiveHostnames are the hosts p's running version still holds: <name>.<base>
+// while enabled or retiring and base is set, then its custom domains, then any
+// retiring custom domains, each once.
+func (p Project) LiveHostnames(base string) []string {
+	out := p.hostnames(base, p.DefaultSubdomainLive())
+	for _, d := range p.RetiringDomainNames(base) {
+		if !contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// PrimaryHost is the first live hostname, or the project's name when none can
+// be formed.
+func (p Project) PrimaryHost(base string) string {
+	if hosts := p.LiveHostnames(base); len(hosts) > 0 {
+		return hosts[0]
+	}
+	return p.Name
 }
 
 // MarshalJSON writes an empty reason as null, as the CLI reads it.

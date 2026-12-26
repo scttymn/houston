@@ -275,8 +275,23 @@ func TestProjectPageDeploys(t *testing.T) {
 // Host by host, the project's own name has no wildcard to show.
 func TestProjectPagePerHost(t *testing.T) {
 	a, b := shop(t)
+	must(t, a, `UPDATE projects SET default_subdomain = 2, domains = '["shop.example.com"]' WHERE id = 1`)
+	page := b.do("GET", "/projects/shop", nil).Body.String()
+	if !strings.Contains(page, `class="host-chip host-chip--wildcard" href="https://shop.svnmns.com"`) || !strings.Contains(page, `href="https://shop.example.com"`) {
+		t.Errorf("wildcard mode with retiring default_subdomain:\n%s", page)
+	}
+
 	must(t, a, `UPDATE installations SET dns_mode = 'per_host'`)
 	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "WILDCARD") || !strings.Contains(page, `class="host-chip host-chip--unknown" href="https://shop.svnmns.com"`) {
+		t.Errorf("per host with retiring default_subdomain:\n%s", page)
+	}
+	must(t, a, `UPDATE projects SET default_subdomain = 1, domains = '["shop.svnmns.com","shop.example.com"]' WHERE id = 1`)
+	if page := b.do("GET", "/projects/shop", nil).Body.String(); strings.Contains(page, "WILDCARD") || !strings.Contains(page, `class="host-chip host-chip--unknown" href="https://shop.svnmns.com"`) {
 		t.Errorf("per host:\n%s", page)
+	}
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["shop.example.com"]' WHERE id = 1`)
+	page = b.do("GET", "/projects/shop", nil).Body.String()
+	if strings.Contains(page, `href="https://shop.svnmns.com"`) || !strings.Contains(page, `href="https://shop.example.com"`) {
+		t.Errorf("default_subdomain off:\n%s", page)
 	}
 }

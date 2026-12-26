@@ -6,12 +6,13 @@ SELECT * FROM projects WHERE id = ?;
 
 -- name: SaveSynced :one
 -- A sync's project: made, or updated with what compose.yml says now.
-INSERT INTO projects (name, app_service, services, domains, variables, health, port, deploy_rule, volumes, databases,
+INSERT INTO projects (name, app_service, services, default_subdomain, domains, retiring_domains, variables, health, port, deploy_rule, volumes, databases,
   keep_auto, keep_deploy, backup_schedule, maintenance_page, details, synced_at, updated_at)
-VALUES (@name, @app_service, @services, @domains, @variables, @health, @port, @deploy_rule, @volumes, @databases,
+VALUES (@name, @app_service, @services, @default_subdomain, @domains, @retiring_domains, @variables, @health, @port, @deploy_rule, @volumes, @databases,
   @keep_auto, @keep_deploy, @backup_schedule, @maintenance_page, @details, @now, @now)
 ON CONFLICT (name) DO UPDATE SET app_service = excluded.app_service, services = excluded.services,
-  domains = excluded.domains, variables = excluded.variables, health = excluded.health, port = excluded.port,
+  default_subdomain = excluded.default_subdomain, domains = excluded.domains, retiring_domains = excluded.retiring_domains,
+  variables = excluded.variables, health = excluded.health, port = excluded.port,
   deploy_rule = excluded.deploy_rule, volumes = excluded.volumes, databases = excluded.databases,
   keep_auto = excluded.keep_auto, keep_deploy = excluded.keep_deploy, backup_schedule = excluded.backup_schedule,
   maintenance_page = excluded.maintenance_page, details = excluded.details, synced_at = excluded.synced_at,
@@ -20,6 +21,15 @@ RETURNING *;
 
 -- name: SetDomainStates :exec
 UPDATE projects SET domain_states = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetRetiringDomains :exec
+UPDATE projects SET retiring_domains = ?, updated_at = ? WHERE id = ?;
+
+-- name: RetireDefaultSubdomain :execrows
+UPDATE projects SET default_subdomain = 0, updated_at = ? WHERE id = ? AND default_subdomain = 2;
+
+-- name: KeepDefaultSubdomainRetiring :execrows
+UPDATE projects SET default_subdomain = 2, updated_at = ? WHERE id = ? AND default_subdomain = 0;
 
 -- name: MoveGenerationForward :execrows
 -- Only ever forward, in one statement: no stale read of the project.

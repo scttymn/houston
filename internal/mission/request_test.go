@@ -28,8 +28,9 @@ x-houston:
 	if err != nil {
 		t.Fatal(err)
 	}
+	defaultSubdomain := true
 	want := SyncRequest{
-		Name: "shop", AppService: "web", Services: []string{"db", "web"}, Domains: []string{},
+		Name: "shop", AppService: "web", Services: []string{"db", "web"}, DefaultSubdomain: &defaultSubdomain, Domains: []string{},
 		Variables: []Variable{{Name: "DB_PASSWORD", Required: true}, {Name: "LEVEL", Required: false}},
 		Health:    "/up", Port: 80,
 		DeployRule: DeployRule{On: "tag", Branch: p.Houston.Deploy.Branch, Tags: "release-*"},
@@ -39,6 +40,44 @@ x-houston:
 	}
 	if got := RequestFor(p); !reflect.DeepEqual(got, want) {
 		t.Errorf("RequestFor =\n%#v\nwant\n%#v", got, want)
+	}
+}
+
+func TestRequestForDefaultSubdomainFalse(t *testing.T) {
+	p, err := project.Parse(filepath.Join(t.TempDir(), "compose.yml"), []byte(`name: shop
+services:
+  web:
+    build: .
+    ports: ["80:80"]
+x-houston:
+  health: /up
+  default_subdomain: false
+  domains: [shop.example.com, www.shop.example.com]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := RequestFor(p)
+	if req.HasDefaultSubdomain() {
+		t.Error("HasDefaultSubdomain() = true, want false")
+	}
+	if got := req.Hostnames("svnmns.com"); !reflect.DeepEqual(got, []string{"shop.example.com", "www.shop.example.com"}) {
+		t.Errorf("Hostnames = %v", got)
+	}
+	b, _ := json.Marshal(req)
+	if !strings.Contains(string(b), `"default_subdomain":false`) {
+		t.Errorf("JSON missing default_subdomain:false: %s", b)
+	}
+
+	legacy := SyncRequest{Name: "shop", Domains: []string{"shop.svnmns.com", "shop.example.com"}}
+	if !legacy.HasDefaultSubdomain() {
+		t.Error("legacy HasDefaultSubdomain() = false, want true")
+	}
+	if got := legacy.Hostnames("svnmns.com"); !reflect.DeepEqual(got, []string{"shop.svnmns.com", "shop.example.com"}) {
+		t.Errorf("legacy Hostnames = %v", got)
+	}
+	if got := legacy.Hostnames(""); !reflect.DeepEqual(got, []string{"shop.svnmns.com", "shop.example.com"}) {
+		t.Errorf("legacy Hostnames empty base = %v", got)
 	}
 }
 

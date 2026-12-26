@@ -353,6 +353,11 @@ func (s *Settings) ReplaceToken(ctx context.Context, inst models.Installation, t
 				domains = append(domains, d)
 			}
 		}
+		for d := range p.RetiringDomains.V {
+			if d != inst.BaseDomain && !strings.HasSuffix(d, "."+inst.BaseDomain) && !slices.Contains(domains, d) {
+				domains = append(domains, d)
+			}
+		}
 	}
 	var checked []string
 	for _, domain := range domains {
@@ -438,7 +443,7 @@ func (s *Settings) Repair(ctx context.Context, inst models.Installation, now tim
 			continue
 		}
 		host := p.Host(inst.BaseDomain)
-		if perHost {
+		if perHost && p.DefaultSubdomainLive() {
 			state := d.PointDomain(ctx, p, host)
 			results = append(results, result(host, state.State, state.Reason))
 		}
@@ -449,6 +454,10 @@ func (s *Settings) Repair(ctx context.Context, inst models.Installation, now tim
 			}
 			states[domain] = d.PointDomain(ctx, p, domain)
 			results = append(results, result(domain, states[domain].State, states[domain].Reason))
+		}
+		for _, domain := range p.RetiringDomainNames(inst.BaseDomain) {
+			state := d.PointDomain(ctx, p, domain)
+			results = append(results, result(domain, state.State, state.Reason))
 		}
 		if err := models.New(s.DB.Write).SetDomainStates(ctx, models.SetDomainStatesParams{DomainStates: models.DomainStates{V: states}, UpdatedAt: now, ID: p.ID}); err != nil {
 			return nil, err

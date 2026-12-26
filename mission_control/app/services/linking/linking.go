@@ -58,11 +58,12 @@ func Check(ctx context.Context, g gitremote.Git, l models.RepoLink) (bool, strin
 // Found is what a read found: the project's name, the commit, and what the
 // page shows before saving.
 type Found struct {
-	Name      string             `json:"name"`
-	Sha       string             `json:"sha"`
-	Branch    string             `json:"branch"`
-	Domains   []string           `json:"domains"`
-	Variables []mission.Variable `json:"variables"`
+	Name             string             `json:"name"`
+	Sha              string             `json:"sha"`
+	Branch           string             `json:"branch"`
+	DefaultSubdomain bool               `json:"default_subdomain"`
+	Domains          []string           `json:"domains"`
+	Variables        []mission.Variable `json:"variables"`
 }
 
 // Read reads the link's compose file at branch (or its own) and keeps what
@@ -97,7 +98,7 @@ func Read(ctx context.Context, d *db.DB, g gitremote.Git, l models.RepoLink, bra
 	if in == nil {
 		return nil, problems, nil
 	}
-	return &Found{Name: in.Sync.Name, Sha: sha, Branch: l.Branch, Domains: in.Sync.Domains, Variables: in.Sync.Variables}, "", nil
+	return &Found{Name: in.Sync.Name, Sha: sha, Branch: l.Branch, DefaultSubdomain: in.Sync.HasDefaultSubdomain(), Domains: in.Sync.Domains, Variables: in.Sync.Variables}, "", nil
 }
 
 // SecretsRefused are secrets typed on Add project the container can't
@@ -121,11 +122,16 @@ func Save(ctx context.Context, d *db.DB, l models.RepoLink, secrets map[string]s
 	if !l.Preview.Valid {
 		return refused("Read the file first: Houston saves what it read from the repo.")
 	}
+	q := models.New(d.Read)
+	base, err := q.InstallationBaseDomain(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return models.Project{}, err
+	}
 	var preview struct {
 		Sync map[string]json.RawMessage `json:"sync"`
 	}
 	json.Unmarshal([]byte(l.Preview.String), &preview)
-	s, errs := models.ParseSync(preview.Sync)
+	s, errs := models.ParseSync(preview.Sync, base)
 	if errs != nil {
 		fields := make([]string, 0, len(errs))
 		for f := range errs {
@@ -138,7 +144,6 @@ func Save(ctx context.Context, d *db.DB, l models.RepoLink, secrets map[string]s
 		}
 		return refused(strings.Join(parts, " and "))
 	}
-	q := models.New(d.Read)
 	existing, err := q.ProjectByName(ctx, s.Name)
 	found := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -172,7 +177,7 @@ func Save(ctx context.Context, d *db.DB, l models.RepoLink, secrets map[string]s
 	}
 	var p models.Project
 	err = d.Tx(ctx, func(tx *db.Tx) error {
-		saved, _, err := s.Save(ctx, tx, now)
+		saved, err := s.Save(ctx, tx, base, now)
 		if err != nil {
 			return err
 		}

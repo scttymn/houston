@@ -41,7 +41,7 @@ func (q *Queries) AppendLog(ctx context.Context, arg AppendLogParams) error {
 }
 
 const busyDeploy = `-- name: BusyDeploy :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ? AND status IN ('queued', 'in_flight') ORDER BY number LIMIT 1
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ? AND status IN ('queued', 'in_flight') ORDER BY number LIMIT 1
 `
 
 func (q *Queries) BusyDeploy(ctx context.Context, projectID int64) (Deploy, error) {
@@ -71,6 +71,8 @@ func (q *Queries) BusyDeploy(ctx context.Context, projectID int64) (Deploy, erro
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -105,21 +107,23 @@ func (q *Queries) ClaimQueued(ctx context.Context, arg ClaimQueuedParams) (int64
 }
 
 const createDeploy = `-- name: CreateDeploy :one
-INSERT INTO deploys (project_id, number, kind, status, sha, ref, generation, token_digest, heartbeat_at, sync_payload)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+INSERT INTO deploys (project_id, number, kind, status, sha, ref, generation, token_digest, heartbeat_at, sync_payload, default_subdomain, domains)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 `
 
 type CreateDeployParams struct {
-	ProjectID   int64
-	Number      int64
-	Kind        string
-	Status      string
-	Sha         string
-	Ref         string
-	Generation  int64
-	TokenDigest string
-	HeartbeatAt time.Time
-	SyncPayload sql.NullString
+	ProjectID        int64
+	Number           int64
+	Kind             string
+	Status           string
+	Sha              string
+	Ref              string
+	Generation       int64
+	TokenDigest      string
+	HeartbeatAt      time.Time
+	SyncPayload      sql.NullString
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
 }
 
 func (q *Queries) CreateDeploy(ctx context.Context, arg CreateDeployParams) (Deploy, error) {
@@ -134,6 +138,8 @@ func (q *Queries) CreateDeploy(ctx context.Context, arg CreateDeployParams) (Dep
 		arg.TokenDigest,
 		arg.HeartbeatAt,
 		arg.SyncPayload,
+		arg.DefaultSubdomain,
+		arg.Domains,
 	)
 	var i Deploy
 	err := row.Scan(
@@ -160,13 +166,15 @@ func (q *Queries) CreateDeploy(ctx context.Context, arg CreateDeployParams) (Dep
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const createRestore = `-- name: CreateRestore :one
 INSERT INTO deploys (project_id, number, kind, status, sha, ref, generation, heartbeat_at, source_snapshot_id, source_location_id)
-VALUES (?, ?, 'restore', 'queued', ?, ?, ?, ?, ?, ?) RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+VALUES (?, ?, 'restore', 'queued', ?, ?, ?, ?, ?, ?) RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 `
 
 type CreateRestoreParams struct {
@@ -216,12 +224,14 @@ func (q *Queries) CreateRestore(ctx context.Context, arg CreateRestoreParams) (D
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const deployByID = `-- name: DeployByID :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE id = ?
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE id = ?
 `
 
 func (q *Queries) DeployByID(ctx context.Context, id int64) (Deploy, error) {
@@ -251,12 +261,14 @@ func (q *Queries) DeployByID(ctx context.Context, id int64) (Deploy, error) {
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const deployByNumber = `-- name: DeployByNumber :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ? AND number = ?
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ? AND number = ?
 `
 
 type DeployByNumberParams struct {
@@ -291,12 +303,14 @@ func (q *Queries) DeployByNumber(ctx context.Context, arg DeployByNumberParams) 
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const deployInFlight = `-- name: DeployInFlight :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ? AND status = 'in_flight'
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ? AND status = 'in_flight'
 `
 
 func (q *Queries) DeployInFlight(ctx context.Context, projectID int64) (Deploy, error) {
@@ -326,6 +340,8 @@ func (q *Queries) DeployInFlight(ctx context.Context, projectID int64) (Deploy, 
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -333,7 +349,7 @@ func (q *Queries) DeployInFlight(ctx context.Context, projectID int64) (Deploy, 
 const deploySummaries = `-- name: DeploySummaries :many
 
 SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, CAST('' AS TEXT) AS log, runner, proposed_name,
-  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 FROM deploys WHERE project_id = ? ORDER BY number DESC LIMIT ? OFFSET ?
 `
 
@@ -367,6 +383,8 @@ type DeploySummariesRow struct {
 	SyncPayload      sql.NullString
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
 }
 
 // A deploy without its log (up to 4 MiB): for lists. The columns are the
@@ -404,6 +422,8 @@ func (q *Queries) DeploySummaries(ctx context.Context, arg DeploySummariesParams
 			&i.SyncPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.Domains,
 		); err != nil {
 			return nil, err
 		}
@@ -437,17 +457,24 @@ func (q *Queries) FirstGo(ctx context.Context, arg FirstGoParams) (bool, error) 
 }
 
 const keepRestoreSync = `-- name: KeepRestoreSync :execrows
-UPDATE deploys SET sync_payload = ? WHERE id = ? AND status = 'in_flight'
+UPDATE deploys SET sync_payload = ?, default_subdomain = ?, domains = ? WHERE id = ? AND status = 'in_flight'
 `
 
 type KeepRestoreSyncParams struct {
-	SyncPayload sql.NullString
-	ID          int64
+	SyncPayload      sql.NullString
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
+	ID               int64
 }
 
 // A restore's check sync, kept while it's in flight, applied at its switch.
 func (q *Queries) KeepRestoreSync(ctx context.Context, arg KeepRestoreSyncParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, keepRestoreSync, arg.SyncPayload, arg.ID)
+	result, err := q.db.ExecContext(ctx, keepRestoreSync,
+		arg.SyncPayload,
+		arg.DefaultSubdomain,
+		arg.Domains,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -455,7 +482,7 @@ func (q *Queries) KeepRestoreSync(ctx context.Context, arg KeepRestoreSyncParams
 }
 
 const latestDeployByNumber = `-- name: LatestDeployByNumber :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ? ORDER BY number DESC LIMIT 1
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ? ORDER BY number DESC LIMIT 1
 `
 
 func (q *Queries) LatestDeployByNumber(ctx context.Context, projectID int64) (Deploy, error) {
@@ -485,6 +512,8 @@ func (q *Queries) LatestDeployByNumber(ctx context.Context, projectID int64) (De
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -527,7 +556,7 @@ func (q *Queries) NextDeployNumber(ctx context.Context, projectID int64) (int64,
 }
 
 const nextQueued = `-- name: NextQueued :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE status = 'queued'
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE status = 'queued'
   AND project_id NOT IN (SELECT project_id FROM deploys WHERE status = 'in_flight')
   AND project_id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL
     AND (status IN ('queued', 'running') OR (status = 'no_go' AND removing_at IS NOT NULL)))
@@ -563,6 +592,8 @@ func (q *Queries) NextQueued(ctx context.Context) (Deploy, error) {
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -580,7 +611,7 @@ func (q *Queries) ProjectHasServed(ctx context.Context, projectID int64) (bool, 
 }
 
 const queuedDeploy = `-- name: QueuedDeploy :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ? AND status = 'queued'
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ? AND status = 'queued'
 `
 
 func (q *Queries) QueuedDeploy(ctx context.Context, projectID int64) (Deploy, error) {
@@ -610,12 +641,14 @@ func (q *Queries) QueuedDeploy(ctx context.Context, projectID int64) (Deploy, er
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const requeueDeploy = `-- name: RequeueDeploy :one
-UPDATE deploys SET sha = ?, ref = ?, fresh = ?, log = ?, updated_at = ? WHERE id = ? RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+UPDATE deploys SET sha = ?, ref = ?, fresh = ?, log = ?, updated_at = ? WHERE id = ? RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 `
 
 type RequeueDeployParams struct {
@@ -661,12 +694,14 @@ func (q *Queries) RequeueDeploy(ctx context.Context, arg RequeueDeployParams) (D
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const restoreHolding = `-- name: RestoreHolding :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ?1 AND kind = 'restore'
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ?1 AND kind = 'restore'
   AND (status = 'queued' OR (status = 'in_flight' AND heartbeat_at >= ?2)) ORDER BY id LIMIT 1
 `
 
@@ -704,6 +739,8 @@ func (q *Queries) RestoreHolding(ctx context.Context, arg RestoreHoldingParams) 
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -721,7 +758,7 @@ func (q *Queries) RestoreOrCopyUnderway(ctx context.Context, projectID int64) (b
 }
 
 const restoreServing = `-- name: RestoreServing :one
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE project_id = ? AND kind = 'restore' AND generation = ? AND sha = ?
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE project_id = ? AND kind = 'restore' AND generation = ? AND sha = ?
 ORDER BY sync_payload IS NULL, number DESC LIMIT 1
 `
 
@@ -760,6 +797,8 @@ func (q *Queries) RestoreServing(ctx context.Context, arg RestoreServingParams) 
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -789,7 +828,7 @@ func (q *Queries) ReturnToQueue(ctx context.Context, arg ReturnToQueueParams) (i
 
 const runningDeploySummary = `-- name: RunningDeploySummary :one
 SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, CAST('' AS TEXT) AS log, runner, proposed_name,
-  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+  token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 FROM deploys WHERE project_id = ? AND (status = 'go' OR switched_at IS NOT NULL) ORDER BY number DESC LIMIT 1
 `
 
@@ -817,6 +856,8 @@ type RunningDeploySummaryRow struct {
 	SyncPayload      sql.NullString
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
 }
 
 // The latest GO, or a restore that switched without getting to GO,
@@ -848,13 +889,15 @@ func (q *Queries) RunningDeploySummary(ctx context.Context, projectID int64) (Ru
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
 
 const saveProgress = `-- name: SaveProgress :one
 UPDATE deploys SET step = ?, error = ?, proposed_name = ?, status = ?, finished_at = ?, heartbeat_at = ?, updated_at = ?
-WHERE id = ? RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+WHERE id = ? RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 `
 
 type SaveProgressParams struct {
@@ -904,6 +947,8 @@ func (q *Queries) SaveProgress(ctx context.Context, arg SaveProgressParams) (Dep
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }
@@ -923,8 +968,29 @@ func (q *Queries) SeeRunner(ctx context.Context, arg SeeRunnerParams) error {
 	return err
 }
 
+const setDeployHosts = `-- name: SetDeployHosts :exec
+UPDATE deploys SET default_subdomain = ?, domains = ?, updated_at = ? WHERE id = ?
+`
+
+type SetDeployHostsParams struct {
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
+	UpdatedAt        time.Time
+	ID               int64
+}
+
+func (q *Queries) SetDeployHosts(ctx context.Context, arg SetDeployHostsParams) error {
+	_, err := q.db.ExecContext(ctx, setDeployHosts,
+		arg.DefaultSubdomain,
+		arg.Domains,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
 const staleInFlight = `-- name: StaleInFlight :many
-SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at FROM deploys WHERE status = 'in_flight' AND heartbeat_at < ? ORDER BY id
+SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains FROM deploys WHERE status = 'in_flight' AND heartbeat_at < ? ORDER BY id
 `
 
 func (q *Queries) StaleInFlight(ctx context.Context, heartbeatAt time.Time) ([]Deploy, error) {
@@ -960,6 +1026,8 @@ func (q *Queries) StaleInFlight(ctx context.Context, heartbeatAt time.Time) ([]D
 			&i.SyncPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.Domains,
 		); err != nil {
 			return nil, err
 		}

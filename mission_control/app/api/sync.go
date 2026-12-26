@@ -44,16 +44,20 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	s, errs := models.ParseSync(body)
+	ctx, now := r.Context(), time.Now()
+	q := models.New(c.DB.Read)
+	base, err := q.InstallationBaseDomain(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	s, errs := models.ParseSync(body, base)
 	if errs != nil {
 		return web.JSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "compose.yml doesn't match what Houston expects", "errors": errs})
 	}
-	ctx, now := r.Context(), time.Now()
 	token := r.Header.Get("X-Houston-Deploy-Token")
 	if s.RestoreDeploy != nil {
 		return c.check(w, r, s, body, token)
 	}
-	q := models.New(c.DB.Read)
 	if s.ClaimedDeploy != nil {
 		if err := c.claimMatches(ctx, q, s, token); err != nil {
 			return err
@@ -77,9 +81,11 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if _, adoptErr, err := models.CatchUp(ctx, c.DB, existing, s.ServingGeneration, s.ServingSHA, now); err != nil {
+		_, adoptErr, err := models.CatchUp(ctx, c.DB, existing, s.ServingGeneration, s.ServingSHA, now)
+		if err != nil {
 			return err
-		} else if adoptErr != nil {
+		}
+		if adoptErr != nil {
 			c.Log.Warn("a restore's compose.yml wasn't applied as its project caught up", "project", s.Name, "err", adoptErr)
 		}
 	case !errors.Is(err, sql.ErrNoRows):
@@ -87,15 +93,26 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var project models.Project
-	var dropped []string
 	err = c.DB.Tx(ctx, func(tx *db.Tx) error {
+		q := models.New(tx)
 		if s.ClaimedDeploy != nil {
-			if err := c.claimMatches(ctx, models.New(tx), s, token); err != nil {
+			if err := c.claimMatches(ctx, q, s, token); err != nil {
 				return err
 			}
 		}
-		project, dropped, err = s.Save(ctx, tx, now)
-		return err
+		project, err = s.Save(ctx, tx, base, now)
+		if err != nil {
+			return err
+		}
+		if s.ClaimedDeploy != nil {
+			return q.SetDeployHosts(ctx, models.SetDeployHostsParams{
+				DefaultSubdomain: models.DefaultSubdomainFlag(s.DefaultSubdomain),
+				Domains:          models.EncodeDomains(s.Domains),
+				UpdatedAt:        now,
+				ID:               *s.ClaimedDeploy,
+			})
+		}
+		return nil
 	})
 	var refused models.Refused
 	if errors.As(err, &refused) {
@@ -118,7 +135,7 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	domains, err := c.pointDomains(ctx, inst, project, dropped, now)
+	domains, err := c.pointDomains(ctx, inst, project, now)
 	if err != nil {
 		return err
 	}
@@ -200,7 +217,9 @@ func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync,
 	if adoptErr != nil {
 		c.Log.Warn("a restore's compose.yml wasn't applied as its project caught up", "project", s.Name, "err", adoptErr)
 	}
-	c.pointBestEffort(ctx, inst, adopted, now)
+	if adopted != nil {
+		c.pointBestEffort(ctx, inst, adopted.Project, !adopted.Project.DefaultSubdomainLive(), now)
+	}
 	for _, k := range []string{"restore_deploy", "serving_generation", "serving_sha"} {
 		delete(body, k)
 	}
@@ -209,7 +228,12 @@ func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync,
 		return err
 	}
 	// Ownership was checked above; "still in flight" is checked in the write.
-	n, err := models.New(c.DB.Write).KeepRestoreSync(ctx, models.KeepRestoreSyncParams{SyncPayload: sql.NullString{String: string(kept), Valid: true}, ID: restore.ID})
+	n, err := models.New(c.DB.Write).KeepRestoreSync(ctx, models.KeepRestoreSyncParams{
+		SyncPayload:      sql.NullString{String: string(kept), Valid: true},
+		DefaultSubdomain: models.DefaultSubdomainFlag(s.DefaultSubdomain),
+		Domains:          models.EncodeDomains(s.Domains),
+		ID:               restore.ID,
+	})
 	if err != nil {
 		return err
 	}
@@ -223,7 +247,9 @@ func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync,
 		return err
 	}
 	dns := "wildcard"
-	if inst.DnsMode == "per_host" {
+	if !project.HasDefaultSubdomain() {
+		dns = "disabled"
+	} else if inst.DnsMode == "per_host" {
 		dns = "per_host"
 	}
 	return web.JSON(w, http.StatusOK, syncAnswer{Project: project.Name, Host: project.Host(inst.BaseDomain), DNS: dns,

@@ -24,8 +24,9 @@ func RequestFor(p *project.Project) SyncRequest {
 			vars = append(vars, Variable{Name: v.Name, Required: v.Required})
 		}
 	}
+	defaultSubdomain := p.Houston.DefaultSubdomain
 	return SyncRequest{
-		Name: p.Name, AppService: p.AppService, Services: services, Domains: append([]string{}, p.Houston.Domains...), Variables: vars,
+		Name: p.Name, AppService: p.AppService, Services: services, DefaultSubdomain: &defaultSubdomain, Domains: append([]string{}, p.Houston.Domains...), Variables: vars,
 		Health: p.Houston.Health, Port: p.AppPort,
 		DeployRule: DeployRule{On: p.Houston.Deploy.On, Branch: p.Houston.Deploy.Branch, Tags: p.Houston.Deploy.Tags},
 		Volumes:    appVolumes(p), Databases: databases(p, services),

@@ -267,16 +267,18 @@ func (q *Queries) CreateCopy(ctx context.Context, arg CreateCopyParams) (Project
 }
 
 const createCopyDeploy = `-- name: CreateCopyDeploy :one
-INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at, sync_payload)
-VALUES (?, 1, 'copy', 'queued', ?, ?, ?, ?) RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at
+INSERT INTO deploys (project_id, number, kind, status, sha, ref, heartbeat_at, sync_payload, default_subdomain, domains)
+VALUES (?, 1, 'copy', 'queued', ?, ?, ?, ?, ?, ?) RETURNING id, project_id, number, kind, status, sha, ref, fresh, generation, step, error, log, runner, proposed_name, token_digest, heartbeat_at, finished_at, switched_at, source_location_id, source_snapshot_id, sync_payload, created_at, updated_at, default_subdomain, domains
 `
 
 type CreateCopyDeployParams struct {
-	ProjectID   int64
-	Sha         string
-	Ref         string
-	HeartbeatAt time.Time
-	SyncPayload sql.NullString
+	ProjectID        int64
+	Sha              string
+	Ref              string
+	HeartbeatAt      time.Time
+	SyncPayload      sql.NullString
+	DefaultSubdomain sql.NullInt64
+	Domains          sql.NullString
 }
 
 func (q *Queries) CreateCopyDeploy(ctx context.Context, arg CreateCopyDeployParams) (Deploy, error) {
@@ -286,6 +288,8 @@ func (q *Queries) CreateCopyDeploy(ctx context.Context, arg CreateCopyDeployPara
 		arg.Ref,
 		arg.HeartbeatAt,
 		arg.SyncPayload,
+		arg.DefaultSubdomain,
+		arg.Domains,
 	)
 	var i Deploy
 	err := row.Scan(
@@ -312,6 +316,8 @@ func (q *Queries) CreateCopyDeploy(ctx context.Context, arg CreateCopyDeployPara
 		&i.SyncPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.Domains,
 	)
 	return i, err
 }

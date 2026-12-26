@@ -58,6 +58,23 @@ func (q *Queries) DeleteSecret(ctx context.Context, arg DeleteSecretParams) erro
 	return err
 }
 
+const keepDefaultSubdomainRetiring = `-- name: KeepDefaultSubdomainRetiring :execrows
+UPDATE projects SET default_subdomain = 2, updated_at = ? WHERE id = ? AND default_subdomain = 0
+`
+
+type KeepDefaultSubdomainRetiringParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) KeepDefaultSubdomainRetiring(ctx context.Context, arg KeepDefaultSubdomainRetiringParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, keepDefaultSubdomainRetiring, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const makeDefaultLocation = `-- name: MakeDefaultLocation :exec
 UPDATE storage_locations SET is_default = (id = ?1), updated_at = ?2
 `
@@ -150,7 +167,7 @@ func (q *Queries) PolledProjects(ctx context.Context) ([]int64, error) {
 }
 
 const projectByID = `-- name: ProjectByID :one
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects WHERE id = ?
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, retiring_domains FROM projects WHERE id = ?
 `
 
 func (q *Queries) ProjectByID(ctx context.Context, id int64) (Project, error) {
@@ -192,12 +209,14 @@ func (q *Queries) ProjectByID(ctx context.Context, id int64) (Project, error) {
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.RetiringDomains,
 	)
 	return i, err
 }
 
 const projectByName = `-- name: ProjectByName :one
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects WHERE name = ?
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, retiring_domains FROM projects WHERE name = ?
 `
 
 func (q *Queries) ProjectByName(ctx context.Context, name string) (Project, error) {
@@ -239,6 +258,8 @@ func (q *Queries) ProjectByName(ctx context.Context, name string) (Project, erro
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.RetiringDomains,
 	)
 	return i, err
 }
@@ -418,7 +439,7 @@ func (q *Queries) ProjectVolumeRows(ctx context.Context, projectID int64) ([]Pro
 }
 
 const projects = `-- name: Projects :many
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects ORDER BY name
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, retiring_domains FROM projects ORDER BY name
 `
 
 func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
@@ -466,6 +487,8 @@ func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
 			&i.SyncedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.RetiringDomains,
 		); err != nil {
 			return nil, err
 		}
@@ -481,7 +504,7 @@ func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
 }
 
 const projectsInMaintenance = `-- name: ProjectsInMaintenance :many
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects WHERE maintenance_since IS NOT NULL
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, retiring_domains FROM projects WHERE maintenance_since IS NOT NULL
   AND id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL AND removing_at IS NOT NULL AND status != 'go')
 ORDER BY name
 `
@@ -532,6 +555,8 @@ func (q *Queries) ProjectsInMaintenance(ctx context.Context) ([]Project, error) 
 			&i.SyncedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.RetiringDomains,
 		); err != nil {
 			return nil, err
 		}
@@ -572,8 +597,25 @@ func (q *Queries) ReleaseProjectHosts(ctx context.Context, arg ReleaseProjectHos
 	return err
 }
 
+const retireDefaultSubdomain = `-- name: RetireDefaultSubdomain :execrows
+UPDATE projects SET default_subdomain = 0, updated_at = ? WHERE id = ? AND default_subdomain = 2
+`
+
+type RetireDefaultSubdomainParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) RetireDefaultSubdomain(ctx context.Context, arg RetireDefaultSubdomainParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retireDefaultSubdomain, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const rotateWebhookSecret = `-- name: RotateWebhookSecret :one
-UPDATE projects SET webhook_secret = ?, webhook_verified_at = NULL, updated_at = ? WHERE id = ? RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at
+UPDATE projects SET webhook_secret = ?, webhook_verified_at = NULL, updated_at = ? WHERE id = ? RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, retiring_domains
 `
 
 type RotateWebhookSecretParams struct {
@@ -621,6 +663,8 @@ func (q *Queries) RotateWebhookSecret(ctx context.Context, arg RotateWebhookSecr
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.RetiringDomains,
 	)
 	return i, err
 }
@@ -648,36 +692,39 @@ func (q *Queries) SaveSecret(ctx context.Context, arg SaveSecretParams) error {
 }
 
 const saveSynced = `-- name: SaveSynced :one
-INSERT INTO projects (name, app_service, services, domains, variables, health, port, deploy_rule, volumes, databases,
+INSERT INTO projects (name, app_service, services, default_subdomain, domains, retiring_domains, variables, health, port, deploy_rule, volumes, databases,
   keep_auto, keep_deploy, backup_schedule, maintenance_page, details, synced_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-  ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+  ?13, ?14, ?15, ?16, ?17, ?18, ?18)
 ON CONFLICT (name) DO UPDATE SET app_service = excluded.app_service, services = excluded.services,
-  domains = excluded.domains, variables = excluded.variables, health = excluded.health, port = excluded.port,
+  default_subdomain = excluded.default_subdomain, domains = excluded.domains, retiring_domains = excluded.retiring_domains,
+  variables = excluded.variables, health = excluded.health, port = excluded.port,
   deploy_rule = excluded.deploy_rule, volumes = excluded.volumes, databases = excluded.databases,
   keep_auto = excluded.keep_auto, keep_deploy = excluded.keep_deploy, backup_schedule = excluded.backup_schedule,
   maintenance_page = excluded.maintenance_page, details = excluded.details, synced_at = excluded.synced_at,
   updated_at = excluded.updated_at
-RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at
+RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, retiring_domains
 `
 
 type SaveSyncedParams struct {
-	Name            string
-	AppService      string
-	Services        Names
-	Domains         Names
-	Variables       Variables
-	Health          string
-	Port            int64
-	DeployRule      Object
-	Volumes         Volumes
-	Databases       Databases
-	KeepAuto        int64
-	KeepDeploy      int64
-	BackupSchedule  string
-	MaintenancePage string
-	Details         ProjectDetails
-	Now             sql.NullTime
+	Name             string
+	AppService       string
+	Services         Names
+	DefaultSubdomain int64
+	Domains          Names
+	RetiringDomains  RetiringDomains
+	Variables        Variables
+	Health           string
+	Port             int64
+	DeployRule       Object
+	Volumes          Volumes
+	Databases        Databases
+	KeepAuto         int64
+	KeepDeploy       int64
+	BackupSchedule   string
+	MaintenancePage  string
+	Details          ProjectDetails
+	Now              sql.NullTime
 }
 
 // A sync's project: made, or updated with what compose.yml says now.
@@ -686,7 +733,9 @@ func (q *Queries) SaveSynced(ctx context.Context, arg SaveSyncedParams) (Project
 		arg.Name,
 		arg.AppService,
 		arg.Services,
+		arg.DefaultSubdomain,
 		arg.Domains,
+		arg.RetiringDomains,
 		arg.Variables,
 		arg.Health,
 		arg.Port,
@@ -737,6 +786,8 @@ func (q *Queries) SaveSynced(ctx context.Context, arg SaveSyncedParams) (Project
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.RetiringDomains,
 	)
 	return i, err
 }
@@ -866,6 +917,21 @@ func (q *Queries) SetRepo(ctx context.Context, arg SetRepoParams) error {
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const setRetiringDomains = `-- name: SetRetiringDomains :exec
+UPDATE projects SET retiring_domains = ?, updated_at = ? WHERE id = ?
+`
+
+type SetRetiringDomainsParams struct {
+	RetiringDomains RetiringDomains
+	UpdatedAt       time.Time
+	ID              int64
+}
+
+func (q *Queries) SetRetiringDomains(ctx context.Context, arg SetRetiringDomainsParams) error {
+	_, err := q.db.ExecContext(ctx, setRetiringDomains, arg.RetiringDomains, arg.UpdatedAt, arg.ID)
 	return err
 }
 

@@ -304,7 +304,7 @@ templ DeletePage(d Delete) {
 			<dt class="mono">DATA</dt>
 			<dd>{ orWords(strings.Join(d.Data, "; "), "none") }</dd>
 			<dt class="mono">DOMAINS</dt>
-			<dd class="mono">{ strings.Join(p.Hostnames(d.Base), ", ") }</dd>
+			<dd class="mono">{ strings.Join(p.LiveHostnames(d.Base), ", ") }</dd>
 			<dt class="mono">ON THE SERVER</dt>
 			<dd>Kamal's files for it (with its secret values), the runners' checkouts, its images</dd>
 			<dt class="mono">MISSION CONTROL</dt>

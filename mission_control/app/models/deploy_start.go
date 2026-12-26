@@ -88,7 +88,7 @@ type Started struct {
 
 // StartDeploy starts p's next deploy, in tx. A silent in-flight deploy (no
 // word for StaleAfter) is finished as abandoned; a live one is Busy.
-func StartDeploy(ctx context.Context, tx *db.Tx, p Project, sha, ref string, now time.Time) (Started, error) {
+func StartDeploy(ctx context.Context, tx *db.Tx, p Project, sha, ref string, defaultSubdomain sql.NullInt64, domains sql.NullString, now time.Time) (Started, error) {
 	q := New(tx)
 	if err := refuseWhileDeleting(ctx, q, p); err != nil {
 		return Started{}, err
@@ -122,7 +122,7 @@ func StartDeploy(ctx context.Context, tx *db.Tx, p Project, sha, ref string, now
 	}
 	token := NewToken()
 	d, err := q.CreateDeploy(ctx, CreateDeployParams{ProjectID: p.ID, Number: number, Kind: "deploy", Status: "in_flight", Sha: sha, Ref: ref,
-		Generation: p.DataGeneration, TokenDigest: Digest(token), HeartbeatAt: now})
+		Generation: p.DataGeneration, TokenDigest: Digest(token), HeartbeatAt: now, DefaultSubdomain: defaultSubdomain, Domains: domains})
 	if err != nil {
 		return Started{}, err
 	}

@@ -166,6 +166,12 @@ func TestSync(t *testing.T) {
 	// A payload that isn't what Houston expects: 422, field by field.
 	w := post(h, "POST", "/api/projects/sync", payload(map[string]any{"port": 0, "health": "up"}), nil)
 	is(t, w, 422, `{"error":"compose.yml doesn't match what Houston expects","errors":{"port":["must be a port number"],"health":["must be a path starting with /"]}}`)
+	is(t, post(h, "POST", "/api/projects/sync", payload(map[string]any{"default_subdomain": "no"}), nil), 422,
+		`{"error":"compose.yml doesn't match what Houston expects","errors":{"default_subdomain":["must be true or false"]}}`)
+	is(t, post(h, "POST", "/api/projects/sync", payload(map[string]any{"default_subdomain": false, "domains": []string{}}), nil), 422,
+		`{"error":"compose.yml doesn't match what Houston expects","errors":{"default_subdomain":["can't be false without at least one domain in domains"]}}`)
+	is(t, post(h, "POST", "/api/projects/sync", payload(map[string]any{"default_subdomain": false, "domains": []string{"shop.svnmns.com", "shop.example.com"}}), nil), 422,
+		`{"error":"compose.yml doesn't match what Houston expects","errors":{"default_subdomain":["can't be false while domains lists shop.svnmns.com"]}}`)
 }
 
 // Container names are claimed at sync: one another project owns refuses
@@ -269,6 +275,9 @@ func TestSyncRestoreCheck(t *testing.T) {
 	}
 	if services != `["web","db"]` {
 		t.Errorf("the check changed the project: %s", services)
+	}
+	if got := deployRow(t, a, restore); !got.DefaultSubdomainOn() {
+		t.Errorf("restore check default_subdomain = %+v, want 1", got.DefaultSubdomain)
 	}
 
 	is(t, post(h, "POST", "/api/projects/sync", check, http.Header{"X-Houston-Deploy-Token": {"wrong"}}), 403, `{"error":"that token isn't this restore's"}`)

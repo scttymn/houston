@@ -115,6 +115,13 @@ func TestCopyPage(t *testing.T) {
 	if w := b.do("POST", "/projects/shop/copy/cancel", url.Values{}); w.Code != 404 {
 		t.Errorf("cancel on a project that isn't a copy = %d", w.Code)
 	}
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["shop.example.com"]' WHERE id = 1`)
+	page = b.do("GET", "/projects/shop/copy/new", nil).Body.String()
+	contains(t, page, `<dd class="mono">shop.example.com</dd>`)
+	if strings.Contains(page, "shop.svnmns.com") {
+		t.Error("copy page showed disabled default subdomain")
+	}
 }
 
 // Delete: what goes and what's kept, asked once the name's typed; then the
@@ -169,6 +176,17 @@ func TestDeletePage(t *testing.T) {
 	must(t, a, `INSERT INTO projects (id, name, app_service, services, health, port) VALUES (7, 'blog', 'web', '["web"]', '/', 80)`)
 	must(t, a, `INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (7, 1, 'go', ?, 'main', CURRENT_TIMESTAMP)`, sha)
 	contains(t, b.do("GET", "/projects/blog/deletion/new", nil).Body.String(), "blog has no data to snapshot, and its backups stay (nas).", `<dd>none</dd>`)
+
+	must(t, a, `UPDATE projects SET default_subdomain = 2, domains = '["blog.example.com"]' WHERE id = 7`)
+	page = b.do("GET", "/projects/blog/deletion/new", nil).Body.String()
+	contains(t, page, `<dd class="mono">blog.svnmns.com, blog.example.com</dd>`)
+
+	must(t, a, `UPDATE projects SET default_subdomain = 0, domains = '["blog.example.com"]' WHERE id = 7`)
+	page = b.do("GET", "/projects/blog/deletion/new", nil).Body.String()
+	contains(t, page, `<dd class="mono">blog.example.com</dd>`)
+	if strings.Contains(page, "blog.svnmns.com") {
+		t.Error("delete page showed disabled default subdomain")
+	}
 }
 
 // Cancel, from a copy's deploy page: its deploy ends, its new project goes.

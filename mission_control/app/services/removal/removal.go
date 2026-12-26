@@ -429,6 +429,9 @@ func (w *deletion) zones(ctx context.Context) ([]string, error) {
 	for d := range w.project.DomainStates.V {
 		domains = append(domains, d)
 	}
+	for d := range w.project.RetiringDomains.V {
+		domains = append(domains, d)
+	}
 	slices.Sort(domains)
 	for _, d := range slices.Compact(domains) {
 		if strings.HasSuffix(d, "."+w.inst.BaseDomain) {

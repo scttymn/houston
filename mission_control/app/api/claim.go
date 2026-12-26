@@ -150,7 +150,7 @@ func (c Controller) job(ctx context.Context, claimed models.Started) (job, error
 			if cp.FromProjectID.Valid {
 				inst, _ := q.CurrentInstallation(ctx)
 				if old, err := q.ProjectByID(ctx, cp.FromProjectID.Int64); err == nil {
-					theirs := old.Hostnames(inst.BaseDomain)
+					theirs := old.LiveHostnames(inst.BaseDomain)
 					for _, h := range project.Hostnames(inst.BaseDomain) {
 						if slices.Contains(theirs, h) {
 							shared = append(shared, h)

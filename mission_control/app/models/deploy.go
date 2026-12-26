@@ -3,7 +3,9 @@ package models
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -29,6 +31,39 @@ func (d Deploy) Restore() bool { return d.Kind == "restore" }
 
 // InFlight is whether it's running now.
 func (d Deploy) InFlight() bool { return d.Status == "in_flight" }
+
+// DefaultSubdomainOff reports whether this deploy explicitly deployed with
+// default_subdomain turned off.
+func (d Deploy) DefaultSubdomainOff() bool {
+	return d.DefaultSubdomain.Valid && d.DefaultSubdomain.Int64 == DefaultSubdomainOff
+}
+
+// DefaultSubdomainOn reports whether this deploy explicitly deployed with
+// default_subdomain enabled.
+func (d Deploy) DefaultSubdomainOn() bool {
+	return d.DefaultSubdomain.Valid && d.DefaultSubdomain.Int64 == DefaultSubdomainOn
+}
+
+func EncodeDomains(domains []string) sql.NullString {
+	if domains == nil {
+		domains = []string{}
+	}
+	b, _ := json.Marshal(domains)
+	return sql.NullString{String: string(b), Valid: true}
+}
+
+// DeployedDomains returns the custom domains recorded on this deploy, and
+// whether the deploy recorded them.
+func (d Deploy) DeployedDomains() ([]string, bool) {
+	if !d.Domains.Valid {
+		return nil, false
+	}
+	var domains []string
+	if err := json.Unmarshal([]byte(d.Domains.String), &domains); err != nil {
+		return nil, false
+	}
+	return domains, true
+}
 
 // StatusWords is its status for a sentence: "in flight", "no go".
 func (d Deploy) StatusWords() string { return strings.ReplaceAll(d.Status, "_", " ") }

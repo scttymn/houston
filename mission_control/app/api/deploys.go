@@ -37,9 +37,25 @@ func (c Controller) StartDeploy(w http.ResponseWriter, r *http.Request) error {
 	var sha, ref string
 	json.Unmarshal(body["sha"], &sha) // not a string: "", which the rules refuse
 	json.Unmarshal(body["ref"], &ref)
+	var defaultSubdomain sql.NullInt64
+	if raw, sent := body["default_subdomain"]; sent && string(raw) != "null" {
+		var b bool
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return web.Status(http.StatusUnprocessableEntity, errors.New("default_subdomain must be true or false"))
+		}
+		defaultSubdomain = models.DefaultSubdomainFlag(b)
+	}
+	var domains sql.NullString
+	if raw, sent := body["domains"]; sent && string(raw) != "null" {
+		parsed, ok := models.ParseDomains(raw)
+		if !ok {
+			return web.Status(http.StatusUnprocessableEntity, errors.New("domains must be a list of lowercase hostnames"))
+		}
+		domains = models.EncodeDomains(parsed)
+	}
 	var started models.Started
 	err = c.DB.Tx(ctx, func(tx *db.Tx) (err error) {
-		started, err = models.StartDeploy(ctx, tx, project, sha, ref, time.Now())
+		started, err = models.StartDeploy(ctx, tx, project, sha, ref, defaultSubdomain, domains, time.Now())
 		return err
 	})
 	var busy models.Busy

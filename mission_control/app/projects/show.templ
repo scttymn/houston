@@ -92,7 +92,7 @@ templ ShowPage(s Show) {
 						@StatePill(s.Status)
 					</div>
 					<div class="host-chips">
-						for _, host := range p.Hostnames(s.Inst.BaseDomain) {
+						for _, host := range p.LiveHostnames(s.Inst.BaseDomain) {
 							{{ state := hostState(s, host) }}
 							<a target="_blank" rel="noopener noreferrer" class={ "host-chip host-chip--" + orUnknown(Parameterize(state)) } href={ templ.SafeURL("https://" + host) }>
 								<span class="host-chip__dot"></span>{ host }
