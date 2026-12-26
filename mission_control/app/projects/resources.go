@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -301,12 +300,4 @@ func (s *ResourceStream) push(ctx context.Context, force bool) bool {
 	}
 	s.hub.BroadcastFrame(resourceRoom, ws.NewTextFrame(buf.Bytes()), "")
 	return sampled
-}
-
-func resourceSocketURL(r *http.Request) string {
-	scheme := "ws"
-	if web.Scheme(r) == "https" {
-		scheme = "wss"
-	}
-	return (&url.URL{Scheme: scheme, Host: r.Host, Path: ResourcesPath}).String()
 }

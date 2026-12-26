@@ -117,7 +117,7 @@ func (c Controller) Index(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	zone := web.Zone(r)
-	b := Board{Page: layout.For(r, "Projects · Mission Control"), Live: c.Live.Source(FlightBoard), Resources: resourceSocketURL(r), Base: inst.BaseDomain, Version: c.Version,
+	b := Board{Page: layout.For(r, "Projects · Mission Control"), Live: c.Live.Source(FlightBoard), Base: inst.BaseDomain, Version: c.Version,
 		Rows: rows, Proposals: proposals, Now: now, Zone: zone, PerHost: inst.DnsMode == "per_host",
 		Newer: models.NewerRelease(c.Version, inst.LatestRelease), Tunnel: c.Status.Tunnel(ctx, inst, now)}
 	b.Page.Head = layout.MorphRefreshes()
