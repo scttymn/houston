@@ -64,6 +64,7 @@ type Mission interface {
 	CopyData(ctx context.Context, d mission.Deploy) (mission.Snapshot, error)
 	CopyDataStatus(ctx context.Context, d mission.Deploy) (mission.Snapshot, error)
 	Handover(ctx context.Context, d mission.Deploy) ([]string, error)
+	HandoverStatus(ctx context.Context, d mission.Deploy) (mission.HandoverStatus, error)
 }
 
 type Options struct {
@@ -156,7 +157,7 @@ func Run(ctx context.Context, o Options, d Deps) int {
 		}
 		return early(exitFailure, "houston deploy: "+msg+"\n", msg)
 	}
-	target := kamal.Target{BaseDomain: strings.TrimPrefix(synced.Host, p.Name+"."), Arch: o.Arch, Generation: synced.Generation}
+	target := kamal.Target{BaseDomain: strings.TrimPrefix(synced.Host, p.Name+"."), Hosts: synced.Hosts, Arch: o.Arch, Generation: synced.Generation}
 	if restore {
 		target.Generation = o.Claimed.Generation
 	}
@@ -175,9 +176,21 @@ func Run(ctx context.Context, o Options, d Deps) int {
 	var dep mission.Deploy
 	if o.Claimed != nil {
 		dep = *o.Claimed
-	} else if dep, err = d.Mission.StartDeploy(ctx, p.Name, sha, ref); err != nil {
-		fmt.Fprintf(o.Stderr, "houston deploy: %v\n", err)
-		return exitFailure
+	} else {
+		if dep, err = d.Mission.StartDeploy(ctx, p.Name, sha, ref); err != nil {
+			fmt.Fprintf(o.Stderr, "houston deploy: %v\n", err)
+			return exitFailure
+		}
+		if len(dep.Hosts) > 0 {
+			target.Hosts = dep.Hosts
+			if config, err = kamal.Config(p, target); err != nil {
+				r := &reporter{ctx: ctx, mission: d.Mission, deploy: dep, out: o.Stdout, cancel: func(error) {}, lastOK: time.Now(), fenceAfter: FenceAfter}
+				r.logf("NO-GO: %s\n", strings.TrimSpace(err.Error()))
+				r.finish("no_go", strings.TrimSpace(err.Error()))
+				fmt.Fprint(o.Stderr, err.Error())
+				return exitUsage
+			}
+		}
 	}
 	timeout, every, fence := orDefault(o.Timeout, DefaultTimeout), orDefault(o.HeartbeatEvery, HeartbeatEvery), orDefault(o.FenceAfter, FenceAfter)
 	if restore {
@@ -205,6 +218,9 @@ func Run(ctx context.Context, o Options, d Deps) int {
 		r.report.logf("The earlier claim of deploy #%d had gone silent.\n", dep.Number)
 	} else if dep.TookOver > 0 {
 		r.report.logf("Took over deploy #%d, which had gone silent.\n", dep.TookOver)
+	}
+	for _, w := range synced.Warnings {
+		r.report.logf("Note: %s\n", w)
 	}
 	domains := make([]string, 0, len(synced.Domains))
 	for d := range synced.Domains {
@@ -424,7 +440,28 @@ func (r *run) deploy(tookOver bool) int {
 			return r.stop()
 		}
 		if err != nil {
-			return r.fail(fmt.Sprintf("the handover failed: %v; %s keeps serving its hosts", err, copy.From))
+			var refused *mission.RefusedError
+			if errors.As(err, &refused) {
+				return r.fail(fmt.Sprintf("the handover failed: %v; %s keeps serving its hosts", err, copy.From))
+			}
+			if errors.Is(context.Cause(r.ctx), errTakenOver) {
+				return r.stop()
+			}
+			statusCtx, statusCancel := context.WithTimeout(context.WithoutCancel(r.ctx), mission.HandoverTimeout)
+			status, statusErr := r.d.Mission.HandoverStatus(statusCtx, r.report.deploy)
+			statusCancel()
+			if errors.Is(statusErr, mission.ErrTakenOver) {
+				r.report.cancel(errTakenOver)
+				return r.stop()
+			}
+			switch {
+			case statusErr == nil && status.HandedOverAt != nil:
+				moved = status.HandedOver
+			case statusErr == nil:
+				return r.fail(fmt.Sprintf("the handover failed: %v; %s keeps serving its hosts", err, copy.From))
+			default:
+				return r.fail(fmt.Sprintf("the handover failed: %v (couldn't confirm handover status: %v)", err, statusErr))
+			}
 		}
 		r.hosts = append(r.hosts, moved...)
 		if len(moved) > 0 {

@@ -52,6 +52,7 @@ func (c Controller) Claim(w http.ResponseWriter, r *http.Request) error {
 		}
 		if claimed != nil {
 			c.cleanUpCopies(ctx, claimed.CleanUp)
+			c.enqueueInitDNS(ctx, claimed.AbandonedGo)
 		}
 		if claimed != nil && claimed.Deploy.ID != 0 {
 			c.Live.Refresh(FlightBoard, "")

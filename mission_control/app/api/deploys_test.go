@@ -3,9 +3,12 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/scttymn/gantry/db"
 
 	"github.com/scttymn/houston/mission_control/app"
 	"github.com/scttymn/houston/mission_control/app/models"
@@ -19,10 +22,12 @@ func synced(t *testing.T) (*app.App, http.Handler) {
 }
 
 type started struct {
-	ID       int64  `json:"id"`
-	Number   int64  `json:"number"`
-	Token    string `json:"token"`
-	TookOver *int64 `json:"took_over"`
+	ID       int64    `json:"id"`
+	Number   int64    `json:"number"`
+	Token    string   `json:"token"`
+	TookOver *int64   `json:"took_over"`
+	Host     string   `json:"host"`
+	Hosts    []string `json:"hosts"`
 }
 
 func start(t *testing.T, h http.Handler, project string) started {
@@ -130,4 +135,34 @@ func TestStartDeployRefuses(t *testing.T) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestStartDeployReturnsPostLeaseHostsAndRejectsLeased(t *testing.T) {
+	a, h := synced(t)
+	exec(t, a, `UPDATE projects SET domains = '["shop.example.com","www.shop.example.com"]', default_subdomain = 0 WHERE name = 'shop'`)
+
+	var lease models.DomainLease
+	if err := a.DB.Tx(t.Context(), func(tx *db.Tx) error {
+		var ok bool
+		var err error
+		lease, ok, err = models.AcquireDomainLease(t.Context(), models.New(tx), 1, time.Now())
+		if err != nil || !ok {
+			t.Fatalf("acquire = %v, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := post(h, "POST", "/api/projects/shop/deploys", `{"sha":"`+sha1+`","ref":"refs/heads/main"}`, nil)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "domains are being updated") {
+		t.Fatalf("leased StartDeploy = %d %s, want 409", w.Code, w.Body.String())
+	}
+	if err := models.ReleaseDomainLease(a.DB, lease); err != nil {
+		t.Fatal(err)
+	}
+
+	got := start(t, h, "shop")
+	if got.Host != "shop.example.com" || !slices.Equal(got.Hosts, []string{"shop.example.com", "www.shop.example.com"}) {
+		t.Errorf("StartDeploy hosts = %q %v, want shop.example.com [shop.example.com www.shop.example.com]", got.Host, got.Hosts)
+	}
 }

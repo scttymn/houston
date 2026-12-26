@@ -16,7 +16,9 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/appstats"
 	"github.com/scttymn/houston/mission_control/app/services/backup"
+	"github.com/scttymn/houston/mission_control/app/services/dns"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
+	"github.com/scttymn/houston/mission_control/app/services/domains"
 	"github.com/scttymn/houston/mission_control/app/services/gitremote"
 	"github.com/scttymn/houston/mission_control/app/services/maintenance"
 	"github.com/scttymn/houston/mission_control/app/services/systemstatus"
@@ -39,6 +41,7 @@ type Controller struct {
 	Snapshots   *backup.Snapshots
 	Docker      dockercmd.Downloader
 	Cloudflare  string
+	Services    dns.Services
 	Delete      interface {
 		Enqueue(ctx context.Context, a models.DeletionArgs) (int64, error)
 	}
@@ -46,6 +49,10 @@ type Controller struct {
 		Enqueue(ctx context.Context, a models.CopyArgs) (int64, error)
 	}
 	Log *slog.Logger
+}
+
+func (c Controller) domains() domains.Manager {
+	return domains.Manager{DB: c.DB, Docker: c.Docker, Cloudflare: c.Cloudflare, Services: c.Services, Live: c.Live, Board: FlightBoard, Log: c.Log}
 }
 
 func (c Controller) rows(ctx context.Context, inst models.Installation) ([]Row, map[string]string, error) {

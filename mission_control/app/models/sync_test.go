@@ -53,6 +53,29 @@ func TestParseSync(t *testing.T) {
 	if s, _ = ParseSync(m); s.RestoreDeploy == nil || *s.RestoreDeploy != 12 || s.ClaimedDeploy != nil || s.ServingGeneration != 2 || s.ServingSHA != "abc" {
 		t.Errorf("restore: %+v", s)
 	}
+
+	if s.DefaultSubdomain != nil {
+		t.Errorf("omitted default_subdomain = %v, want nil", *s.DefaultSubdomain)
+	}
+
+	m = valid()
+	m["default_subdomain"] = json.RawMessage(`null`)
+	if s, errs = ParseSync(m); len(errs) > 0 || s.DefaultSubdomain != nil {
+		t.Errorf("null default_subdomain: %+v %v", s.DefaultSubdomain, errs)
+	}
+
+	m = valid()
+	m["domains"] = json.RawMessage(`[]`)
+	m["default_subdomain"] = json.RawMessage(`true`)
+	if s, errs = ParseSync(m); len(errs) > 0 || s.DefaultSubdomain == nil || !*s.DefaultSubdomain {
+		t.Errorf("true default_subdomain: %+v %v", s.DefaultSubdomain, errs)
+	}
+
+	m = valid()
+	m["default_subdomain"] = json.RawMessage(`false`)
+	if s, errs = ParseSync(m); len(errs) > 0 || s.DefaultSubdomain == nil || *s.DefaultSubdomain {
+		t.Errorf("false default_subdomain with domain: %+v %v", s.DefaultSubdomain, errs)
+	}
 }
 
 func TestParseSyncRefuses(t *testing.T) {
@@ -101,6 +124,10 @@ func TestParseSyncRefuses(t *testing.T) {
 		{"details", `{"memory":"1g\u0085"}`, "must be {images: {service: image}, cpus, memory, console}, as short text"},
 		{"databases", `[{"service":"cache","image":"redis"}]`, "must be a list of {service, image} naming the project's services"},
 		{"databases", `[{"service":"db","image":"  "}]`, "must be a list of {service, image} naming the project's services"},
+		{"default_subdomain", `"false"`, "must be true or false"},
+		{"default_subdomain", `"true"`, "must be true or false"},
+		{"default_subdomain", `1`, "must be true or false"},
+		{"default_subdomain", `[]`, "must be true or false"},
 	} {
 		m := valid()
 		if c.field == "services" {
@@ -126,5 +153,12 @@ func TestParseSyncRefuses(t *testing.T) {
 	m["details"] = json.RawMessage(`{"console":"` + strings.Repeat("é", 498) + "\u200b\u00ad" + `"}`)
 	if _, errs := ParseSync(m); len(errs) > 0 {
 		t.Errorf("500 characters of unicode: %v", errs)
+	}
+
+	m = valid()
+	m["domains"] = json.RawMessage(`[]`)
+	m["default_subdomain"] = json.RawMessage(`false`)
+	if _, errs := ParseSync(m); len(errs) != 1 || len(errs["default_subdomain"]) != 1 || errs["default_subdomain"][0] != "requires at least one custom domain when false" {
+		t.Errorf("false without custom domains: %v", errs)
 	}
 }

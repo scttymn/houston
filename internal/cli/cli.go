@@ -219,6 +219,49 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, d docker.Run
 	)
 	root.AddCommand(secrets)
 
+	var domainsProject string
+	var domainsJSON bool
+	domains := &cobra.Command{
+		Use:   "domains",
+		Short: "A project's domains on the server: list, add, remove, default-subdomain, cloudflare",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			code = runDomainsList(file, domainsProject, domainsJSON, stdout, stderr)
+			return nil
+		},
+	}
+	domains.PersistentFlags().StringVar(&domainsProject, "project", "", "the project (default: the compose file's name)")
+	domains.PersistentFlags().BoolVar(&domainsJSON, "json", false, "print the API's JSON")
+	oneDomainArg := func(use, short string, run func(arg string) int) *cobra.Command {
+		return &cobra.Command{
+			Use:   use,
+			Short: short,
+			Args:  cobra.ExactArgs(1),
+			RunE: func(_ *cobra.Command, args []string) error {
+				code = run(args[0])
+				return nil
+			},
+		}
+	}
+	domains.AddCommand(
+		command("list", "List a project's domains and DNS states", func() int {
+			return runDomainsList(file, domainsProject, domainsJSON, stdout, stderr)
+		}),
+		oneDomainArg("add DOMAIN", "Add a custom domain to a project (applied live, no rebuild)", func(domain string) int {
+			return runDomainsAdd(file, domainsProject, domain, domainsJSON, stdout, stderr)
+		}),
+		oneDomainArg("remove DOMAIN", "Remove a custom domain from a project (applied live, no rebuild)", func(domain string) int {
+			return runDomainsRemove(file, domainsProject, domain, domainsJSON, stdout, stderr)
+		}),
+		oneDomainArg("default-subdomain <on|off>", "Turn the project's default <name>.<base> subdomain on or off (requires a custom domain to turn off)", func(arg string) int {
+			return runDomainsDefaultSubdomain(file, domainsProject, arg, domainsJSON, stdout, stderr)
+		}),
+		oneDomainArg("cloudflare <on|off>", "Turn Cloudflare DNS auto-config on or off for this project (off leaves existing DNS records untouched)", func(arg string) int {
+			return runDomainsCloudflare(file, domainsProject, arg, domainsJSON, stdout, stderr)
+		}),
+	)
+	root.AddCommand(domains)
+
 	var linkBranch, linkFile string
 	var linkContinue int
 	var linkWait, webhookRotate bool

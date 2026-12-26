@@ -165,3 +165,58 @@ func TestStatusPrintsStats(t *testing.T) {
 		t.Errorf("nothing sampled:\n%s", out)
 	}
 }
+
+func TestStatusDomainSettingsAndPrimaryHost(t *testing.T) {
+	customOnly := `{"name":"shop","status":"go","running_sha":"4be21c0aa11b2c3d4e5f60718293a4b5c6d7e8f9",` +
+		`"host":"legacy.svnmns.com","hosts":["app.example.com","www.example.com"],` +
+		`"default_subdomain":false,"cloudflare_auto_config":false,` +
+		`"domains":{"www.example.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},` +
+		`"app.example.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"}},` +
+		`"deploy_rule":{"on":"commit","branch":"main"}}`
+	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
+		"/api/v1/me":            respond(`{"token":"laptop","server":"svnmns.com","version":"v0.5.0"}`),
+		"/api/v1/projects":      respond(`{"projects":[` + customOnly + `]}`),
+		"/api/v1/projects/shop": respond(customOnly),
+	})
+	t.Chdir(t.TempDir())
+
+	code, out, errOut := run(&fakeDocker{}, "status")
+	if code != 0 || errOut != "" || !strings.Contains(out, "app.example.com") || strings.Contains(out, "legacy.svnmns.com") {
+		t.Errorf("all projects status should use primary host from hosts:\nexit %d\n%s%s", code, out, errOut)
+	}
+
+	code, out, errOut = run(&fakeDocker{}, "status", "--project", "shop")
+	if code != 0 || errOut != "" {
+		t.Fatalf("status --project shop: exit %d\n%s%s", code, out, errOut)
+	}
+	for _, want := range []string{
+		"hosts     app.example.com, www.example.com",
+		"domain    app.example.com: MANUAL (Cloudflare auto-config is off; manage DNS yourself)",
+		"domain    www.example.com: MANUAL (Cloudflare auto-config is off; manage DNS yourself)",
+		"default-subdomain off",
+		"cloudflare manual",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status --project shop lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "domain    app.example.com") > strings.Index(out, "domain    www.example.com") {
+		t.Errorf("domain lines aren't sorted:\n%s", out)
+	}
+
+	autoOn := `{"name":"blog","status":"go","running_sha":"4be21c0aa11b2c3d4e5f60718293a4b5c6d7e8f9",` +
+		`"host":"blog.svnmns.com","hosts":["blog.svnmns.com"],` +
+		`"default_subdomain":true,"cloudflare_auto_config":true,"domains":{},"deploy_rule":{"on":"commit","branch":"main"}}`
+	remoteServer(t, map[string]func(http.ResponseWriter, *http.Request){
+		"/api/v1/projects/blog": respond(autoOn),
+	})
+	code, out, errOut = run(&fakeDocker{}, "status", "--project", "blog")
+	if code != 0 || errOut != "" || !strings.Contains(out, "host      blog.svnmns.com") {
+		t.Fatalf("status --project blog: exit %d\n%s%s", code, out, errOut)
+	}
+	for _, unwanted := range []string{"default-subdomain off", "cloudflare manual"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("status --project blog shouldn't show %q:\n%s", unwanted, out)
+		}
+	}
+}

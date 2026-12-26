@@ -34,13 +34,13 @@ func TestV1Projects(t *testing.T) {
 		t.Fatalf("= %d %s", w.Code, w.Body.String())
 	}
 	blog, _ := json.Marshal(list.Projects[0])
-	if !jsonEqual(string(blog), `{"name":"blog","status":"standby","running_sha":null,"host":"blog.svnmns.com","domains":{},"last_deploy":null,
+	if !jsonEqual(string(blog), `{"name":"blog","status":"standby","running_sha":null,"host":"blog.svnmns.com","hosts":["blog.svnmns.com"],"default_subdomain":true,"cloudflare_auto_config":true,"domains":{},"last_deploy":null,
 		"maintenance":{"on":false},"deleting":null,"copy_proposal":null,"stats":null}`) {
 		t.Errorf("blog %s", blog)
 	}
 
 	w = v1(h, "GET", "/projects/shop", personal, "", nil)
-	want := `{"name":"shop","status":"hold","running_sha":"` + sha1 + `","host":"shop.svnmns.com",
+	want := `{"name":"shop","status":"hold","running_sha":"` + sha1 + `","host":"shop.svnmns.com","hosts":["shop.svnmns.com","shop.example.com"],"default_subdomain":true,"cloudflare_auto_config":true,
 		"domains":{"shop.example.com":{"state":"DNS OK","reason":null}},
 		"last_deploy":{"number":2,"kind":"deploy","fresh":false,"status":"hold","sha":"` + strings.Repeat("2", 40) + `","ref":"refs/heads/main","step":null,
 			"error":null,"runner":null,"started_at":"2026-09-30T11:00:00Z","finished_at":"2026-09-30T11:00:05Z","duration":5},
@@ -59,6 +59,14 @@ func TestV1Projects(t *testing.T) {
 		}
 	}
 	is(t, v1(h, "GET", "/projects/nope", personal, "", nil), 404, `{"error":"no project nope"}`)
+
+	exec(t, a, `UPDATE projects SET default_subdomain = 0, cloudflare_auto_config = 0 WHERE name = 'shop'`)
+	gotShop := answer(t, v1(h, "GET", "/projects/shop", personal, "", nil))
+	if gotShop["host"] != "shop.example.com" || fmt.Sprint(gotShop["hosts"]) != "[shop.example.com]" ||
+		gotShop["default_subdomain"] != false || gotShop["cloudflare_auto_config"] != false {
+		t.Errorf("custom-only manual shop = %v", gotShop)
+	}
+	exec(t, a, `UPDATE projects SET default_subdomain = 1, cloudflare_auto_config = 1 WHERE name = 'shop'`)
 
 	for name, refusal := range map[string]string{"blog": "blog is another project", "admin": "admin can't be a project's name", "Bad": "Bad can't be a project's name"} {
 		exec(t, a, `UPDATE deploys SET proposed_name = ? WHERE number = 2`, name)

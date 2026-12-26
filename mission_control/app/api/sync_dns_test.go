@@ -35,54 +35,58 @@ func names(records []cloudflare.Record) string {
 	return strings.Join(out, " ")
 }
 
-func TestSyncPointsDNS(t *testing.T) {
+func TestSyncDecoupledFromCloudflareAndComposeDomains(t *testing.T) {
 	a, h, f := throughCloudflare(t)
 	body := payload(map[string]any{"variables": []any{}})
-	is(t, post(h, "POST", "/api/projects/sync", body, nil), 200, `{"project":"shop","host":"shop.svnmns.com","dns":"after_first_go",
+	is(t, post(h, "POST", "/api/projects/sync", body, nil), 200, `{"project":"shop","host":"shop.svnmns.com","hosts":["shop.svnmns.com","shop.example.com"],"dns":"after_first_go",
 		"domains":{"shop.example.com":{"state":"AFTER FIRST GO","reason":"pointed here once a deploy of shop is GO"}},"generation":1}`)
-	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.svnmns.com"}}), nil)
-	post(h, "POST", "/api/projects/sync", body, nil)
 	if len(f.Calls()) != 0 {
-		t.Errorf("Cloudflare asked before the first GO (a domain dropped and back): %v", f.Calls())
+		t.Errorf("initial sync called Cloudflare: %v", f.Calls())
 	}
 
 	deploy(t, a, "shop", 1, "deploy", "go", 1, sha1, "", 0)
-	is(t, post(h, "POST", "/api/projects/sync", body, nil), 200, `{"project":"shop","host":"shop.svnmns.com","dns":"per_host",
-		"domains":{"shop.example.com":{"state":"DNS OK","reason":null}},"generation":1}`)
-	if got := names(f.Records("zbase")) + " | " + names(f.Records("zcom")); got != "shop.svnmns.com | shop.example.com" {
-		t.Errorf("records %s", got)
-	}
-
-	is(t, post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.svnmns.com"}}), nil), 200,
-		`{"project":"shop","host":"shop.svnmns.com","dns":"per_host","domains":{},"generation":1}`)
-	if got := names(f.Records("zcom")); got != "" {
-		t.Errorf("the dropped domain's record is left: %s", got)
-	}
-
-	f.Fail("Rate limited")
-	is(t, post(h, "POST", "/api/projects/sync", body, nil), 502, `{"error":"Cloudflare said no while pointing shop.svnmns.com at the tunnel: Rate limited"}`)
-}
-
-func TestSyncRefusesAnotherRecord(t *testing.T) {
-	a, h, f := throughCloudflare(t)
-	body := payload(map[string]any{"variables": []any{}})
-	post(h, "POST", "/api/projects/sync", body, nil)
-	deploy(t, a, "shop", 1, "deploy", "go", 1, sha1, "", 0)
+	exec(t, a, `UPDATE projects SET domain_states = '{"shop.example.com":{"state":"DNS OK","reason":null}}', maintenance_since = ? WHERE name = 'shop'`, time.Now())
 	f.Record("zbase", cloudflare.Record{Type: "A", Name: "shop.svnmns.com", Content: "1.2.3.4"})
-	is(t, post(h, "POST", "/api/projects/sync", body, nil), 422,
-		`{"error":"NO-GO: shop.svnmns.com already exists and Houston didn't create it (no managed-by:houston comment). Remove it in Cloudflare, then deploy again."}`)
+	f.Fail("Rate limited")
+
+	changed := payload(map[string]any{"variables": []any{}, "domains": []string{"other.example.com"}})
+	is(t, post(h, "POST", "/api/projects/sync", changed, nil), 200, `{"project":"shop","host":"shop.svnmns.com","hosts":["shop.svnmns.com","shop.example.com"],"dns":"per_host",
+		"domains":{"shop.example.com":{"state":"DNS OK","reason":null}},"generation":1,
+		"warnings":["x-houston.domains and x-houston.default_subdomain in compose.yml are ignored after initial setup; manage domains in Mission Control or with houston domains"]}`)
+	if len(f.Calls()) != 0 || f.Tunnel("acct", "tun") != "" {
+		t.Errorf("sync touched Cloudflare or tunnel: calls=%v tunnel=%q", f.Calls(), f.Tunnel("acct", "tun"))
+	}
+	var savedDomains string
+	a.DB.Read.QueryRow(`SELECT domains FROM projects WHERE name = 'shop'`).Scan(&savedDomains)
+	if savedDomains != `["shop.example.com"]` {
+		t.Errorf("sync overwrote domains: %s", savedDomains)
+	}
+
+	exec(t, a, `UPDATE projects SET default_subdomain = 0, cloudflare_auto_config = 0 WHERE name = 'shop'`)
+	clean := payload(map[string]any{"variables": []any{}, "domains": []string{}})
+	is(t, post(h, "POST", "/api/projects/sync", clean, nil), 200, `{"project":"shop","host":"shop.example.com","hosts":["shop.example.com"],"dns":"manual",
+		"domains":{"shop.example.com":{"state":"DNS OK","reason":null}},"generation":1}`)
 }
 
-func TestSyncPushesMaintenanceRoutes(t *testing.T) {
-	a, h, f := throughCloudflare(t)
+func TestSyncRefusesSeedDomainConflicts(t *testing.T) {
+	_, h, f := throughCloudflare(t)
 	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}}), nil)
-	if f.Tunnel("acct", "tun") != "" {
-		t.Error("routes pushed for a project not in maintenance")
+
+	for _, body := range []string{
+		payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}, "domains": []string{"blog.svnmns.com"}, "default_subdomain": false}),
+		payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}, "domains": []string{"admin.svnmns.com"}}),
+		payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}, "domains": []string{"shop.example.com"}}),
+		payload(map[string]any{"name": "blog", "services": []string{"web"}, "variables": []any{}, "domains": []string{"shop.svnmns.com"}}),
+	} {
+		if w := post(h, "POST", "/api/projects/sync", body, nil); w.Code != 422 {
+			t.Errorf("%s: got %d %s, want 422", body, w.Code, w.Body.String())
+		}
 	}
-	exec(t, a, `UPDATE projects SET maintenance_since = ?`, time.Now())
-	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.example.com", "www.example.com"}}), nil)
-	if got := f.Tunnel("acct", "tun"); !strings.Contains(got, `{"hostname":"www.example.com","service":"http://mission-control:8080"}`) {
-		t.Errorf("pushed %s", got)
+	if w := post(h, "POST", "/api/projects/sync", payload(map[string]any{"name": "legacy", "services": []string{"web"}, "variables": []any{}, "domains": []string{"legacy.svnmns.com"}}), nil); w.Code != 200 {
+		t.Errorf("legacy own default host with default_subdomain omitted: got %d %s, want 200", w.Code, w.Body.String())
+	}
+	if len(f.Calls()) != 0 {
+		t.Errorf("refused seed called Cloudflare: %v", f.Calls())
 	}
 }
 
@@ -110,19 +114,25 @@ func TestSyncPlacesVolumes(t *testing.T) {
 		`{"error":"couldn't create shop_logs: disk full"}`)
 }
 
-func TestSyncRestoreCheckPointsAdopted(t *testing.T) {
+func TestSyncRestoreCheckNeverTouchesDomainsOrCloudflare(t *testing.T) {
 	a, h, f := throughCloudflare(t)
-	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.svnmns.com"}}), nil)
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": []string{"shop.example.com"}}), nil)
 	deploy(t, a, "shop", 1, "deploy", "go", 1, sha1, "", 0)
 	switched := deploy(t, a, "shop", 2, "restore", "no_go", 2, sha1, "", time.Hour)
-	exec(t, a, `UPDATE deploys SET sync_payload = ? WHERE id = ?`, payload(map[string]any{"variables": []any{}, "domains": []string{"shop.svnmns.com", "new.example.com"}}), switched)
+	exec(t, a, `UPDATE deploys SET sync_payload = ? WHERE id = ?`, payload(map[string]any{"variables": []any{}, "domains": []string{"new.example.com"}}), switched)
 	checking := deploy(t, a, "shop", 3, "restore", "in_flight", 3, sha1, "restore-token", 0)
 
 	check := payload(map[string]any{"variables": []any{}, "restore_deploy": checking, "serving_generation": 2, "serving_sha": sha1})
-	if w := post(h, "POST", "/api/projects/sync", check, http.Header{"X-Houston-Deploy-Token": {"restore-token"}}); w.Code != 200 {
+	w := post(h, "POST", "/api/projects/sync", check, http.Header{"X-Houston-Deploy-Token": {"restore-token"}})
+	if w.Code != 200 {
 		t.Fatalf("= %d %s", w.Code, w.Body.String())
 	}
-	if got := names(f.Records("zcom")); got != "new.example.com" {
-		t.Errorf("the adopted domain's record: %q", got)
+	if len(f.Calls()) != 0 {
+		t.Errorf("restore check called Cloudflare: %v", f.Calls())
+	}
+	var savedDomains string
+	a.DB.Read.QueryRow(`SELECT domains FROM projects WHERE name = 'shop'`).Scan(&savedDomains)
+	if savedDomains != `["shop.example.com"]` {
+		t.Errorf("restore check mutated domains: %s", savedDomains)
 	}
 }

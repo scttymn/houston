@@ -93,16 +93,19 @@ type copyProposalView struct {
 }
 
 type projectView struct {
-	Name         string                        `json:"name"`
-	Status       string                        `json:"status"`
-	RunningSha   *string                       `json:"running_sha"`
-	Host         string                        `json:"host"`
-	Domains      map[string]models.DomainState `json:"domains"`
-	LastDeploy   *deployView                   `json:"last_deploy"`
-	Maintenance  maintenanceView               `json:"maintenance"`
-	Deleting     any                           `json:"deleting"`
-	CopyProposal *copyProposalView             `json:"copy_proposal"`
-	Stats        *appstats.Reading             `json:"stats"`
+	Name                 string                        `json:"name"`
+	Status               string                        `json:"status"`
+	RunningSha           *string                       `json:"running_sha"`
+	Host                 string                        `json:"host"`
+	Hosts                []string                      `json:"hosts"`
+	DefaultSubdomain     bool                          `json:"default_subdomain"`
+	CloudflareAutoConfig bool                          `json:"cloudflare_auto_config"`
+	Domains              map[string]models.DomainState `json:"domains"`
+	LastDeploy           *deployView                   `json:"last_deploy"`
+	Maintenance          maintenanceView               `json:"maintenance"`
+	Deleting             any                           `json:"deleting"`
+	CopyProposal         *copyProposalView             `json:"copy_proposal"`
+	Stats                *appstats.Reading             `json:"stats"`
 }
 
 type secretState struct {
@@ -126,7 +129,16 @@ type projectDetail struct {
 
 func (c Controller) viewProject(ctx context.Context, p models.Project, inst models.Installation, now time.Time) (projectView, error) {
 	q := models.New(c.DB.Read)
-	v := projectView{Name: p.Name, Status: "standby", Host: p.Host(inst.BaseDomain), Domains: states(p.DomainStates.V), Maintenance: maintenanceView{On: false}}
+	v := projectView{
+		Name:                 p.Name,
+		Status:               "standby",
+		Host:                 p.PrimaryHost(inst.BaseDomain),
+		Hosts:                p.Hostnames(inst.BaseDomain),
+		DefaultSubdomain:     p.DefaultSubdomain,
+		CloudflareAutoConfig: p.CloudflareAutoConfig,
+		Domains:              states(p.DomainStates.V),
+		Maintenance:          maintenanceView{On: false},
+	}
 	if p.MaintenanceSince.Valid {
 		v.Maintenance = maintenanceView{On: true, Since: &p.MaintenanceSince.Time, By: orNull(p.MaintenanceBy), Message: orNull(p.MaintenanceMessage)}
 	}

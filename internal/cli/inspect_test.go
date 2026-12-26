@@ -98,3 +98,27 @@ func TestInspect(t *testing.T) {
 		t.Errorf("inspect ran docker %d times", d.calls())
 	}
 }
+
+func TestInspectDefaultSubdomain(t *testing.T) {
+	withFalse := strings.Replace(inspectable, "  domains: [phoenixapp.com]\n", "  domains: [phoenixapp.com]\n  default_subdomain: false\n", 1)
+	_, path := newProject(t, withFalse, nil)
+	d := &fakeDocker{}
+
+	code, stdout, stderr := run(d, "-f", path, "inspect")
+	if code != 0 || stderr != "" {
+		t.Fatalf("inspect default_subdomain=false: exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "default    off (initial seed)") {
+		t.Errorf("human output lacks default_subdomain seed row:\n%s", stdout)
+	}
+
+	withTrue := strings.Replace(inspectable, "  domains: [phoenixapp.com]\n", "  domains: [phoenixapp.com]\n  default_subdomain: true\n", 1)
+	_, pathTrue := newProject(t, withTrue, nil)
+	code, stdout, stderr = run(d, "-f", pathTrue, "inspect")
+	if code != 0 || stderr != "" {
+		t.Fatalf("inspect default_subdomain=true: exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "default    on (initial seed)") {
+		t.Errorf("human output lacks default_subdomain=true seed row:\n%s", stdout)
+	}
+}

@@ -366,12 +366,17 @@ func TestLoad_XHoustonRules(t *testing.T) {
 		{"health not a string", "  health: 200\n", "x-houston.health", "must be a path"},
 		{"release not a string", "  health: /up\n  hooks: { release: [a, b] }\n", "x-houston.hooks.release", "must be a command string"},
 		{"health with space", "  health: /u p\n", "x-houston.health", "whitespace"},
-		{"unknown key", "  health: /up\n  helth: /up\n", "x-houston.helth", "unknown"},
+		{"unknown key", "  health: /up\n  helth: /up\n", "x-houston.helth", "default_subdomain"},
 		{"wildcard domain", "  health: /up\n  domains: [\"*.x.com\"]\n", "x-houston.domains[0]", ""},
 		{"domain with scheme", "  health: /up\n  domains: [\"https://x.com\"]\n", "x-houston.domains[0]", ""},
 		{"single-label domain", "  health: /up\n  domains: [localhost]\n", "x-houston.domains[0]", ""},
 		{"uppercase domain", "  health: /up\n  domains: [X.com]\n", "x-houston.domains[0]", ""},
 		{"duplicate domain", "  health: /up\n  domains: [x.com, x.com]\n", "x-houston.domains[1]", "duplicate"},
+		{"default_subdomain string", "  health: /up\n  default_subdomain: \"false\"\n", "x-houston.default_subdomain", "must be true or false"},
+		{"default_subdomain int", "  health: /up\n  default_subdomain: 1\n", "x-houston.default_subdomain", "must be true or false"},
+		{"default_subdomain null", "  health: /up\n  default_subdomain: null\n", "x-houston.default_subdomain", "must be true or false"},
+		{"default_subdomain false without domains", "  health: /up\n  default_subdomain: false\n", "x-houston.default_subdomain", "requires at least one custom domain in x-houston.domains when false"},
+		{"default_subdomain false with empty domains", "  health: /up\n  domains: []\n  default_subdomain: false\n", "x-houston.default_subdomain", "requires at least one custom domain in x-houston.domains when false"},
 		{"deploy.on", "  health: /up\n  deploy: { on: push }\n", "x-houston.deploy.on", "commit"},
 		{"branch leading dash", "  health: /up\n  deploy: { branch: -x }\n", "x-houston.deploy.branch", ""},
 		{"branch with ..", "  health: /up\n  deploy: { branch: a..b }\n", "x-houston.deploy.branch", ""},
@@ -403,6 +408,23 @@ func TestLoad_XHoustonRules(t *testing.T) {
 		}
 		if want := (Backups{Schedule: "daily 23:59", KeepAuto: 1, KeepDeploy: 1000}); p.Houston.Backups != want {
 			t.Errorf("Backups = %+v, want %+v", p.Houston.Backups, want)
+		}
+		if p.Houston.DefaultSubdomain != nil {
+			t.Errorf("omitted DefaultSubdomain = %v, want nil", *p.Houston.DefaultSubdomain)
+		}
+	})
+
+	t.Run("default_subdomain true", func(t *testing.T) {
+		p := mustLoad(t, writeCompose(t, doc{xh: "  health: /up\n  default_subdomain: true\n"}.String()))
+		if p.Houston.DefaultSubdomain == nil || !*p.Houston.DefaultSubdomain {
+			t.Errorf("DefaultSubdomain = %v, want true", p.Houston.DefaultSubdomain)
+		}
+	})
+
+	t.Run("default_subdomain false with domains", func(t *testing.T) {
+		p := mustLoad(t, writeCompose(t, doc{xh: "  health: /up\n  domains: [shop.example.com]\n  default_subdomain: false\n"}.String()))
+		if p.Houston.DefaultSubdomain == nil || *p.Houston.DefaultSubdomain {
+			t.Errorf("DefaultSubdomain = %v, want false", p.Houston.DefaultSubdomain)
 		}
 	})
 }

@@ -46,8 +46,12 @@ func post(h http.Handler, method, path, body string, header http.Header) *httpte
 }
 
 func payload(changes map[string]any) string {
+	domains := []string{"shop.example.com"}
+	if name, ok := changes["name"]; ok && name != "shop" {
+		domains = []string{}
+	}
 	p := map[string]any{"name": "shop", "app_service": "web", "services": []string{"web", "db"},
-		"domains": []string{"shop.svnmns.com", "shop.example.com"}, "variables": []map[string]any{{"name": "SECRET_KEY_BASE", "required": true}},
+		"domains": domains, "variables": []map[string]any{{"name": "SECRET_KEY_BASE", "required": true}},
 		"health": "/up", "port": 3000}
 	for k, v := range changes {
 		if v == nil {
@@ -131,13 +135,14 @@ func TestSync(t *testing.T) {
 	is(t, post(h, "POST", "/api/projects/sync", two, nil), 422, `{"error":"HOLD: set A and B in Mission Control first","missing":["A","B"]}`)
 
 	secret(t, a, "shop", "SECRET_KEY_BASE", "s3cret")
-	is(t, post(h, "POST", "/api/projects/sync", payload(nil), nil), 200, `{"project":"shop","host":"shop.svnmns.com","dns":"wildcard",
-		"domains":{"shop.example.com":{"state":"AFTER FIRST GO","reason":"pointed here once a deploy of shop is GO"}},"generation":1}`)
+	is(t, post(h, "POST", "/api/projects/sync", payload(nil), nil), 200, `{"project":"shop","host":"shop.svnmns.com","hosts":["shop.svnmns.com","shop.example.com"],"dns":"wildcard",
+		"domains":{"shop.example.com":{"state":"AFTER FIRST GO","reason":"pointed here once a deploy of shop is GO"}},"generation":1,
+		"warnings":["x-houston.domains and x-houston.default_subdomain in compose.yml are ignored after initial setup; manage domains in Mission Control or with houston domains"]}`)
 
 	var services, domains, states string
 	var port int
 	a.DB.Read.QueryRow(`SELECT services, domains, domain_states, port FROM projects WHERE name = 'shop'`).Scan(&services, &domains, &states, &port)
-	if services != `["web","db"]` || domains != `["shop.svnmns.com","shop.example.com"]` || port != 3000 ||
+	if services != `["web","db"]` || domains != `["shop.example.com"]` || port != 3000 ||
 		states != `{"shop.example.com":{"state":"AFTER FIRST GO","reason":"pointed here once a deploy of shop is GO"}}` {
 		t.Errorf("saved %s %s %s %d", services, domains, states, port)
 	}
@@ -145,8 +150,12 @@ func TestSync(t *testing.T) {
 	page := strings.Repeat("<", 512<<10)
 	body, _ := json.Marshal(map[string]any{"name": "shop", "app_service": "web", "services": []string{"web", "db"}, "domains": []string{},
 		"variables": []any{}, "health": "/up", "port": 3000, "maintenance_page": page})
-	if w := post(h, "POST", "/api/projects/sync", string(body), nil); w.Code != 200 || len(body) < 3<<20 {
+	if w := post(h, "POST", "/api/projects/sync", string(body), nil); w.Code != 200 || len(body) < 3<<20 || answer(t, w)["warnings"] != nil {
 		t.Errorf("a big page (%d bytes): %d %s", len(body), w.Code, w.Body.String())
+	}
+	a.DB.Read.QueryRow(`SELECT domains FROM projects WHERE name = 'shop'`).Scan(&domains)
+	if domains != `["shop.example.com"]` {
+		t.Errorf("empty compose sync cleared domains: %s", domains)
 	}
 
 	w := post(h, "POST", "/api/projects/sync", payload(map[string]any{"port": 0, "health": "up"}), nil)
@@ -231,7 +240,7 @@ func TestSyncRestoreCheck(t *testing.T) {
 
 	is(t, post(h, "POST", "/api/projects/sync", check, token), 422, `{"error":"HOLD: set SECRET_KEY_BASE in Mission Control first","missing":["SECRET_KEY_BASE"]}`)
 	secret(t, a, "shop", "SECRET_KEY_BASE", "s3cret")
-	is(t, post(h, "POST", "/api/projects/sync", check, token), 200, `{"project":"shop","host":"shop.svnmns.com","dns":"wildcard",
+	is(t, post(h, "POST", "/api/projects/sync", check, token), 200, `{"project":"shop","host":"shop.svnmns.com","hosts":["shop.svnmns.com","shop.example.com"],"dns":"wildcard",
 		"domains":{"shop.example.com":{"state":"AFTER FIRST GO","reason":"pointed here once a deploy of shop is GO"}},"generation":1}`)
 
 	var kept string
@@ -256,12 +265,12 @@ func TestSyncRestoreCheck(t *testing.T) {
 
 func TestSyncCatchesUpAGeneration(t *testing.T) {
 	a, h := runnerAPI(t)
-	own := []string{"shop.svnmns.com"}
-	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": own}), nil)
+	none := []string{}
+	post(h, "POST", "/api/projects/sync", payload(map[string]any{"variables": []any{}, "domains": none}), nil)
 	restore := deploy(t, a, "shop", 2, "restore", "no_go", 2, sha1, "", 10*time.Minute)
-	exec(t, a, `UPDATE deploys SET sync_payload = ? WHERE id = ?`, payload(map[string]any{"variables": []any{}, "domains": own, "port": 4000}), restore)
+	exec(t, a, `UPDATE deploys SET sync_payload = ? WHERE id = ?`, payload(map[string]any{"variables": []any{}, "domains": none, "port": 4000}), restore)
 
-	body := payload(map[string]any{"variables": []any{}, "domains": own, "serving_generation": 2, "serving_sha": sha1})
+	body := payload(map[string]any{"variables": []any{}, "domains": none, "serving_generation": 2, "serving_sha": sha1})
 	if w := post(h, "POST", "/api/projects/sync", body, nil); w.Code != 200 || answer(t, w)["generation"] != 2.0 {
 		t.Fatalf("= %d %s", w.Code, w.Body.String())
 	}

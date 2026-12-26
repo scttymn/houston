@@ -29,6 +29,7 @@ const (
 
 type Target struct {
 	BaseDomain   string
+	Hosts        []string
 	Arch         string
 	Generation   int
 	ExcludeHosts []string
@@ -169,7 +170,13 @@ func SecretsFile(p *project.Project) ([]byte, error) {
 }
 
 func checkTarget(t Target, ps *problems) {
-	if !validDomain(t.BaseDomain) {
+	if len(t.Hosts) > 0 {
+		for _, h := range t.Hosts {
+			if !validDomain(h) {
+				ps.add("", "the host %q isn't a lowercase hostname", h)
+			}
+		}
+	} else if !validDomain(t.BaseDomain) {
 		ps.add("", "the base domain %q isn't a lowercase hostname", t.BaseDomain)
 	}
 	if t.Arch != "amd64" && t.Arch != "arm64" {
@@ -223,7 +230,7 @@ func (g *generator) config(t Target) deployYAML {
 		Service: p.Name,
 		Image:   p.Name,
 		Proxy: proxy{
-			Hosts:       copyHosts(proxyHosts(p, t.BaseDomain), t),
+			Hosts:       copyHosts(proxyHosts(p, t), t),
 			AppPort:     p.AppPort,
 			Healthcheck: map[string]string{"path": p.Houston.Health},
 			Run:         map[string]bool{"publish": false},
@@ -296,11 +303,27 @@ func copyHosts(hosts []string, t Target) []string {
 	return append(kept, t.ExtraHosts...)
 }
 
-func Hosts(p *project.Project, t Target) []string { return copyHosts(proxyHosts(p, t.BaseDomain), t) }
+func Hosts(p *project.Project, t Target) []string { return copyHosts(proxyHosts(p, t), t) }
 
-func proxyHosts(p *project.Project, base string) []string {
-	hosts := []string{p.Name + "." + base}
-	seen := map[string]bool{hosts[0]: true}
+func proxyHosts(p *project.Project, t Target) []string {
+	if len(t.Hosts) > 0 {
+		hosts := make([]string, 0, len(t.Hosts))
+		seen := map[string]bool{}
+		for _, h := range t.Hosts {
+			if !seen[h] {
+				seen[h] = true
+				hosts = append(hosts, h)
+			}
+		}
+		return hosts
+	}
+	var hosts []string
+	seen := map[string]bool{}
+	if p.Houston.DefaultSubdomain == nil || *p.Houston.DefaultSubdomain {
+		own := p.Name + "." + t.BaseDomain
+		hosts = append(hosts, own)
+		seen[own] = true
+	}
 	for _, d := range p.Houston.Domains {
 		if !seen[d] {
 			seen[d] = true

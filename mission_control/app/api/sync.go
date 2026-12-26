@@ -15,14 +15,32 @@ import (
 	"github.com/scttymn/houston/mission_control/app/models"
 )
 
-const syncBody = 4 << 20
+const (
+	syncBody                  = 4 << 20
+	composeDomainsWarningText = "x-houston.domains and x-houston.default_subdomain in compose.yml are ignored after initial setup; manage domains in Mission Control or with houston domains"
+)
 
 type syncAnswer struct {
 	Project    string                        `json:"project"`
 	Host       string                        `json:"host"`
+	Hosts      []string                      `json:"hosts"`
 	DNS        string                        `json:"dns"`
 	Domains    map[string]models.DomainState `json:"domains"`
 	Generation int64                         `json:"generation"`
+	Warnings   []string                      `json:"warnings,omitempty"`
+}
+
+func syncDNSMode(inst models.Installation, p models.Project, served bool) string {
+	if !p.CloudflareAutoConfig {
+		return "manual"
+	}
+	if inst.DnsMode != "per_host" {
+		return "wildcard"
+	}
+	if !served {
+		return "after_first_go"
+	}
+	return "per_host"
 }
 
 func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
@@ -69,16 +87,20 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	var project models.Project
-	var dropped []string
+	inst, err := q.CurrentInstallation(ctx)
+	if err != nil {
+		return err
+	}
+	var saved models.SaveResult
 	err = c.DB.Tx(ctx, func(tx *db.Tx) error {
 		if s.ClaimedDeploy != nil {
 			if err := c.claimMatches(ctx, models.New(tx), s, token); err != nil {
 				return err
 			}
 		}
-		project, dropped, err = s.Save(ctx, tx, now)
-		return err
+		var saveErr error
+		saved, saveErr = s.Save(ctx, tx, inst.BaseDomain, now)
+		return saveErr
 	})
 	var refused models.Refused
 	if errors.As(err, &refused) {
@@ -87,25 +109,7 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	inst, err := q.CurrentInstallation(ctx)
-	if err != nil {
-		return err
-	}
-	dns, err := c.pointDNS(ctx, inst, project)
-	if errors.As(err, &refused) {
-		return web.Status(http.StatusUnprocessableEntity, refused)
-	}
-	if answered, err := answerBadGateway(w, err); answered {
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	domains, err := c.pointDomains(ctx, inst, project, dropped, now)
-	if err != nil {
-		return err
-	}
-	c.pushMaintenanceRoutes(ctx, inst, project)
+	project := saved.Project
 	c.Live.Refresh(FlightBoard, "")
 	if missing, err := c.missingSecrets(ctx, project.ID, s.Variables); err != nil || len(missing) > 0 {
 		return hold(w, missing, err)
@@ -115,7 +119,23 @@ func (c Controller) Sync(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
-	return web.JSON(w, http.StatusOK, syncAnswer{Project: project.Name, Host: project.Host(inst.BaseDomain), DNS: dns, Domains: domains, Generation: project.DataGeneration})
+	served, err := q.ProjectHasServed(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	var warnings []string
+	if saved.IgnoredComposeDomains {
+		warnings = append(warnings, composeDomainsWarningText)
+	}
+	return web.JSON(w, http.StatusOK, syncAnswer{
+		Project:    project.Name,
+		Host:       project.PrimaryHost(inst.BaseDomain),
+		Hosts:      project.Hostnames(inst.BaseDomain),
+		DNS:        syncDNSMode(inst, project, served),
+		Domains:    states(project.DomainStates.V),
+		Generation: project.DataGeneration,
+		Warnings:   warnings,
+	})
 }
 
 func (c Controller) claimMatches(ctx context.Context, q *models.Queries, s models.Sync, token string) error {
@@ -169,14 +189,11 @@ func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync,
 	if err != nil {
 		return err
 	}
-	adopted, adoptErr, err := models.CatchUp(ctx, c.DB, project, s.ServingGeneration, s.ServingSHA, now)
-	if err != nil {
+	if _, adoptErr, err := models.CatchUp(ctx, c.DB, project, s.ServingGeneration, s.ServingSHA, now); err != nil {
 		return err
-	}
-	if adoptErr != nil {
+	} else if adoptErr != nil {
 		c.Log.Warn("a restore's compose.yml wasn't applied as its project caught up", "project", s.Name, "err", adoptErr)
 	}
-	c.pointBestEffort(ctx, inst, adopted, now)
 	for _, k := range []string{"restore_deploy", "serving_generation", "serving_sha"} {
 		delete(body, k)
 	}
@@ -197,12 +214,18 @@ func (c Controller) check(w http.ResponseWriter, r *http.Request, s models.Sync,
 	if project, err = q.ProjectByID(ctx, project.ID); err != nil {
 		return err
 	}
-	dns := "wildcard"
-	if inst.DnsMode == "per_host" {
-		dns = "per_host"
+	served, err := q.ProjectHasServed(ctx, project.ID)
+	if err != nil {
+		return err
 	}
-	return web.JSON(w, http.StatusOK, syncAnswer{Project: project.Name, Host: project.Host(inst.BaseDomain), DNS: dns,
-		Domains: states(project.DomainStates.V), Generation: project.DataGeneration})
+	return web.JSON(w, http.StatusOK, syncAnswer{
+		Project:    project.Name,
+		Host:       project.PrimaryHost(inst.BaseDomain),
+		Hosts:      project.Hostnames(inst.BaseDomain),
+		DNS:        syncDNSMode(inst, project, served),
+		Domains:    states(project.DomainStates.V),
+		Generation: project.DataGeneration,
+	})
 }
 
 func (c Controller) missingSecrets(ctx context.Context, projectID int64, vars []models.Variable) ([]string, error) {

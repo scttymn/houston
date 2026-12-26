@@ -144,7 +144,7 @@ templ BoardPage(b Board) {
 								@runningSha(row)
 							</span>
 							<span class="flight__cell flight__domains">
-								@domains(row)
+								@rowDomains(row)
 							</span>
 							<span class="flight__cell">
 								@lastDeploy(row, b.Now)
@@ -167,7 +167,7 @@ templ BoardPage(b Board) {
 								@StatePill(row.Status)
 								<svg class="flight-card__chevron" width="10" height="16" viewBox="0 0 10 16" fill="none" aria-hidden="true"><path d="M2 2l6 6-6 6" stroke="currentColor" stroke-width="1.6"></path></svg>
 								<div class="flight-card__domains flight__domains">
-									@domains(row)
+									@rowDomains(row)
 								</div>
 							</div>
 							<div class="flight-card__body">

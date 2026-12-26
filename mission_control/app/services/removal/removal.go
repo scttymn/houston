@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -47,6 +46,7 @@ type Removal struct {
 	Registry              registry.Registry
 	Cloudflare            string
 	Services              dns.Services
+	Provider              func(models.Installation) dns.Provider
 	Backups               backup.Runner
 	Snapshots             *backup.Snapshots
 	Tools                 string
@@ -242,14 +242,6 @@ func tail(output string) string {
 	return s
 }
 
-func (w *deletion) cloudflare() bool {
-	return w.inst.CloudflareConnectedAt.Valid && w.inst.CloudflareApiToken.Reveal() != ""
-}
-
-func (w *deletion) client() cloudflare.Client {
-	return cloudflare.Client{Token: w.inst.CloudflareApiToken.Reveal(), Base: w.Cloudflare}
-}
-
 func (w *deletion) prepare(ctx context.Context) error {
 	w.step("check")
 	r := w.docker(ctx, "version", "--format", "{{.Server.Version}}")
@@ -263,9 +255,8 @@ func (w *deletion) prepare(ctx context.Context) error {
 	if !w.Registry.DeletesEnabled(ctx) {
 		return cancel("the registry doesn't allow deletes yet: run the installer once more")
 	}
-	if w.cloudflare() {
-		var records []cloudflare.Record
-		if err := w.client().Get(ctx, "/zones/"+w.inst.CloudflareZoneID+"/dns_records", url.Values{"per_page": {"1"}}, &records); err != nil {
+	if prov := w.provider(); prov.Configured() && (w.project.CloudflareAutoConfig || w.project.MaintenanceSince.Valid) {
+		if err := prov.Check(ctx); err != nil {
 			var cf *cloudflare.Error
 			if errors.As(err, &cf) {
 				return cancel("Cloudflare said no: " + cf.Msg)
@@ -324,12 +315,20 @@ func (w *deletion) finalSnapshot(ctx context.Context, location models.StorageLoc
 	return nil
 }
 
+func (w *deletion) provider() dns.Provider {
+	if w.Provider != nil {
+		return w.Provider(w.inst)
+	}
+	return dns.DNS{Installation: w.inst, API: w.Cloudflare}
+}
+
 func (w *deletion) removeRoutes(ctx context.Context) error {
-	if !w.project.MaintenanceSince.Valid || !w.cloudflare() || w.inst.TunnelID == "" {
+	prov := w.provider()
+	if !w.project.MaintenanceSince.Valid || !prov.Configured() {
 		w.say("ok  not in maintenance")
 		return nil
 	}
-	if err := (dns.DNS{Installation: w.inst, API: w.Cloudflare}).PushRoutes(ctx, models.New(w.DB.Read), w.Services); err != nil {
+	if err := prov.PushRoutes(ctx, models.New(w.DB.Read), w.Services); err != nil {
 		var cf *cloudflare.Error
 		if errors.As(err, &cf) {
 			return stop("Cloudflare said no: " + cf.Msg)
@@ -341,34 +340,21 @@ func (w *deletion) removeRoutes(ctx context.Context) error {
 }
 
 func (w *deletion) removeDNS(ctx context.Context) error {
-	if !w.cloudflare() {
+	if !w.project.CloudflareAutoConfig {
+		w.say("ok  Cloudflare auto-config is off; DNS left untouched")
+		return nil
+	}
+	prov := w.provider()
+	if !prov.Configured() {
 		w.say("ok  Cloudflare isn't connected")
 		return nil
 	}
-	comment := cloudflare.Managed + " project:" + w.project.Name
-	zones, err := w.zones(ctx)
-	if err == nil {
-		for _, zone := range zones {
-			var records []cloudflare.Record
-			if err = w.client().Get(ctx, "/zones/"+zone+"/dns_records", url.Values{"comment.exact": {comment}, "per_page": {"5000"}}, &records); err != nil {
-				break
-			}
-			for _, rec := range records {
-				if rec.Comment != comment {
-					continue
-				}
-				if rec.Content != cloudflare.Target(w.inst.TunnelID) {
-					w.say("ok  left %s: it points at another server's tunnel", rec.Name)
-					continue
-				}
-				if err = w.client().Delete(ctx, "/zones/"+zone+"/dns_records/"+rec.ID); err != nil {
-					break
-				}
-				w.say("ok  removed %s", rec.Name)
-			}
-			if err != nil {
-				break
-			}
+	events, err := prov.RemoveProjectRecords(ctx, models.New(w.DB.Read), w.project)
+	for _, ev := range events {
+		if ev.Removed {
+			w.say("ok  removed %s", ev.Name)
+		} else {
+			w.say("ok  left %s: %s", ev.Name, ev.Reason)
 		}
 	}
 	var cf *cloudflare.Error
@@ -376,37 +362,6 @@ func (w *deletion) removeDNS(ctx context.Context) error {
 		return stop("Cloudflare said no: " + cf.Msg)
 	}
 	return err
-}
-
-func (w *deletion) zones(ctx context.Context) ([]string, error) {
-	zones := []string{}
-	if w.inst.CloudflareZoneID != "" {
-		zones = append(zones, w.inst.CloudflareZoneID)
-	}
-	domains := slices.Clone(w.project.Domains.V)
-	for d := range w.project.DomainStates.V {
-		domains = append(domains, d)
-	}
-	slices.Sort(domains)
-	for _, d := range slices.Compact(domains) {
-		if strings.HasSuffix(d, "."+w.inst.BaseDomain) {
-			continue
-		}
-		labels := strings.Split(d, ".")
-		for i := 0; i < len(labels)-1; i++ {
-			zone, err := w.client().FindZone(ctx, strings.Join(labels[i:], "."))
-			if err != nil {
-				return nil, err
-			}
-			if zone != nil {
-				if !slices.Contains(zones, zone.ID) {
-					zones = append(zones, zone.ID)
-				}
-				break
-			}
-		}
-	}
-	return zones, nil
 }
 
 func (w *deletion) removeContainers(ctx context.Context) error {

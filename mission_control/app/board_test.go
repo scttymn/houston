@@ -208,3 +208,26 @@ func TestFlightBoardRoutes(t *testing.T) {
 	b.h = a.Handler()
 	contains(t, b.do("GET", "/", nil).Body.String(), `<div class="notice notice--hold" data-controller="refresh" data-refresh-every-value="10000">`)
 }
+
+func TestFlightBoardDomainSettings(t *testing.T) {
+	a, b := signedIn(t)
+	reachable(t, a)
+	must(t, a, `INSERT INTO installations (id, base_domain, cloudflare_connected_at) VALUES (1, 'svnmns.com', CURRENT_TIMESTAMP)`)
+	must(t, a, `INSERT INTO storage_locations (id, name, kind, is_default, acknowledged_at) VALUES (1, 'nas', 'nfs', TRUE, CURRENT_TIMESTAMP)`)
+	must(t, a, `INSERT INTO projects (id, name, app_service, services, domains, default_subdomain, cloudflare_auto_config, domain_states, health, port) VALUES
+		(1, 'custom', 'web', '["web"]', '["app.example.com"]', 0, 0, '{"app.example.com":{"state":"DNS OK"}}', '/', 80)`)
+	page := b.do("GET", "/", nil).Body.String()
+	contains(t, page,
+		`class="flight__host host-chip--manual" href="https://app.example.com"`,
+		`<small class="mono domain-state domain-state--manual" title="Cloudflare auto-config is off; manage DNS yourself">MANUAL</small>`)
+	if strings.Contains(page, "custom.svnmns.com") {
+		t.Errorf("disabled default subdomain shown on Flight Board:\n%s", page)
+	}
+
+	must(t, a, `INSERT INTO projects (id, name, app_service, services, domains, default_subdomain, cloudflare_auto_config, domain_states, health, port) VALUES
+		(2, 'fallback', 'web', '["web"]', '[]', 1, 0, '{"fallback.svnmns.com":{"state":"NOT LIVE","reason":"fallback after handover"}}', '/', 80)`)
+	page = b.do("GET", "/", nil).Body.String()
+	contains(t, page,
+		`class="flight__host host-chip--not-live" href="https://fallback.svnmns.com"`,
+		`<small class="mono domain-state domain-state--not-live" title="fallback after handover">NOT LIVE</small>`)
+}

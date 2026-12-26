@@ -105,7 +105,7 @@ func (c Controller) ShowCopyData(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (c Controller) handover(inst models.Installation) handover.Handover {
-	return handover.Handover{DB: c.DB, Docker: c.DockerCLI, Installation: inst, Cloudflare: c.Cloudflare}
+	return handover.Handover{DB: c.DB, Docker: c.DockerCLI, Installation: inst, Cloudflare: c.Cloudflare, Services: c.Services, Log: c.Log}
 }
 
 func (c Controller) Handover(w http.ResponseWriter, r *http.Request) error {
@@ -144,25 +144,32 @@ func (c Controller) Handover(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	c.pointCopyDomains(ctx, inst, to)
+	c.enqueueInitDNS(ctx, []int64{to.ID})
 	return web.JSON(w, http.StatusOK, map[string][]string{"handed_over": moved})
 }
 
-func (c Controller) pointCopyDomains(ctx context.Context, inst models.Installation, p models.Project) {
-	if !inst.CloudflareConnectedAt.Valid || inst.CloudflareApiToken.Reveal() == "" {
-		return
-	}
-	d := c.dns(inst)
-	states := map[string]models.DomainState{}
-	for _, domain := range p.Domains.V {
-		if domain != p.Host(inst.BaseDomain) {
-			states[domain] = d.PointDomain(ctx, p, domain)
-		}
-	}
-	err := models.New(c.DB.Write).SetDomainStates(ctx, models.SetDomainStatesParams{DomainStates: models.DomainStates{V: states}, UpdatedAt: time.Now(), ID: p.ID})
+func (c Controller) ShowHandover(w http.ResponseWriter, r *http.Request) error {
+	d, cp, err := c.ownCopy(r)
 	if err != nil {
-		c.Log.Warn("a copy's domains weren't pointed after its handover", "project", p.Name, "err", err)
+		return err
 	}
+	ctx := r.Context()
+	err = handover.Locked(func() error {
+		var err error
+		cp, err = models.New(c.DB.Read).CopyByDeploy(ctx, sqlNumber(d.ID))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	moved := cp.HandedOver.V
+	if moved == nil {
+		moved = []string{}
+	}
+	return web.JSON(w, http.StatusOK, map[string]any{
+		"handed_over":    moved,
+		"handed_over_at": timeOrNull(cp.HandedOverAt),
+	})
 }
 
 func (c Controller) readRepo(ctx context.Context, p models.Project) (string, *mission.Inspection, string) {
@@ -240,7 +247,7 @@ func (c V1) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	p, cp, err := c.copyOf(r)
+	_, cp, err := c.copyOf(r)
 	if err != nil {
 		return err
 	}
@@ -250,7 +257,7 @@ func (c V1) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	deletion, err := c.handover(inst).Undo(ctx, p, cp, confirm, by(r), time.Now())
+	deletion, err := c.handover(inst).Undo(ctx, cp, confirm, by(r), time.Now())
 	var refused models.Refused
 	if errors.As(err, &refused) {
 		return web.Status(http.StatusUnprocessableEntity, refused)
@@ -258,14 +265,15 @@ func (c V1) UndoCopy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.Delete.Enqueue(ctx, models.DeletionArgs{ID: deletion.ID}); err != nil {
+	bg := context.WithoutCancel(ctx)
+	if _, err := c.Delete.Enqueue(bg, models.DeletionArgs{ID: deletion.ID}); err != nil {
 		return err
 	}
 	c.Live.Refresh(FlightBoard, "")
-	if cp, err = models.New(c.DB.Read).CopyByID(ctx, cp.ID); err != nil {
+	if cp, err = models.New(c.DB.Read).CopyByID(bg, cp.ID); err != nil {
 		return err
 	}
-	return web.JSON(w, http.StatusAccepted, map[string]any{"deletion": c.viewDeletion(ctx, deletion, false), "copy": c.viewCopy(ctx, cp)})
+	return web.JSON(w, http.StatusAccepted, map[string]any{"deletion": c.viewDeletion(bg, deletion, false), "copy": c.viewCopy(bg, cp)})
 }
 
 func (c Controller) cleanUpCopies(ctx context.Context, ids []int64) {

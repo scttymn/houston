@@ -93,7 +93,7 @@ CREATE TABLE project_copies (
   undone_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+, forced_default_subdomain INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE project_deletions (
   id INTEGER PRIMARY KEY,
   project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
@@ -167,7 +167,7 @@ CREATE TABLE projects (
   synced_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+, default_subdomain INTEGER NOT NULL DEFAULT 1, cloudflare_auto_config INTEGER NOT NULL DEFAULT 1, domain_lease_token TEXT NOT NULL DEFAULT '', domain_lease_expires_at DATETIME, dns_initialized INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE repo_links (
   id INTEGER PRIMARY KEY,
   repo_url TEXT NOT NULL,

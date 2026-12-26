@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const token = "runner-token-for-tests-0123456789abcdef"
@@ -308,5 +309,86 @@ func TestRestoreSyncCarriesItsToken(t *testing.T) {
 	}
 	if claims[2] != float64(12) || claims[1] != nil {
 		t.Errorf("claimed_deploy %v", claims)
+	}
+}
+
+func TestSyncHostsWarningsAndDefaultSubdomain(t *testing.T) {
+	ctx := context.Background()
+	var gotDefault any
+	var sentDefault bool
+	c := server(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		gotDefault, sentDefault = body["default_subdomain"]
+		io.WriteString(w, `{"project":"shop","host":"shop.example.com","hosts":["shop.example.com","www.shop.example.com"],"dns":"per_host","domains":{"shop.example.com":{"state":"DNS OK","reason":null}},"warnings":["x-houston.domains is ignored after initial setup"],"generation":3}`)
+	})
+
+	off := false
+	res, err := c.Sync(ctx, SyncRequest{Name: "shop", Domains: []string{"shop.example.com"}, DefaultSubdomain: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sentDefault || gotDefault != false {
+		t.Errorf("default_subdomain sent = %v (%v), want false", sentDefault, gotDefault)
+	}
+	want := SyncResult{
+		Generation: 3,
+		Project:    "shop",
+		Host:       "shop.example.com",
+		Hosts:      []string{"shop.example.com", "www.shop.example.com"},
+		DNS:        "per_host",
+		Domains:    map[string]DomainState{"shop.example.com": {State: "DNS OK"}},
+		Warnings:   []string{"x-houston.domains is ignored after initial setup"},
+	}
+	if !reflect.DeepEqual(res, want) {
+		t.Errorf("Sync = %#v\nwant %#v", res, want)
+	}
+}
+
+func TestHandoverUsesTimeoutLongerThanDefaultClient(t *testing.T) {
+	c := server(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		if r.Method+" "+r.URL.Path == "POST /api/deploys/9/handover" {
+			time.Sleep(40 * time.Millisecond)
+			io.WriteString(w, `{"handed_over":["shop.example.com"]}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	c.http.Timeout = 15 * time.Millisecond
+
+	moved, err := c.Handover(context.Background(), Deploy{ID: 9, Token: "t"})
+	if err != nil || !reflect.DeepEqual(moved, []string{"shop.example.com"}) {
+		t.Fatalf("Handover = %v, %v, want success using longer handover timeout", moved, err)
+	}
+}
+
+func TestClientHandoverStatusAndRefusedError(t *testing.T) {
+	ctx := context.Background()
+	c := server(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/deploys/9/handover":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			io.WriteString(w, `{"error":"kamal-proxy didn't move the hosts: conflict"}`)
+		case "GET /api/deploys/9/handover":
+			io.WriteString(w, `{"handed_over":["shop.example.com"],"handed_over_at":"2026-12-26T12:00:00Z"}`)
+		case "GET /api/deploys/10/handover":
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"error":"copy #1 is no longer in flight"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	_, err := c.Handover(ctx, Deploy{ID: 9, Token: "t"})
+	var refused *RefusedError
+	if !errors.As(err, &refused) || !strings.Contains(refused.Message, "conflict") {
+		t.Fatalf("422 Handover err = %T %v, want *RefusedError", err, err)
+	}
+
+	st, err := c.HandoverStatus(ctx, Deploy{ID: 9, Token: "t"})
+	if err != nil || st.HandedOverAt == nil || !reflect.DeepEqual(st.HandedOver, []string{"shop.example.com"}) {
+		t.Fatalf("HandoverStatus = %+v, %v", st, err)
+	}
+
+	if _, err := c.HandoverStatus(ctx, Deploy{ID: 10, Token: "t"}); !errors.Is(err, ErrTakenOver) {
+		t.Fatalf("409 HandoverStatus = %v, want ErrTakenOver", err)
 	}
 }

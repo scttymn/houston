@@ -12,7 +12,7 @@ import (
 )
 
 const activeCopyFrom = `-- name: ActiveCopyFrom :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE from_project_id = ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies WHERE from_project_id = ? AND status IN ('queued', 'running') ORDER BY id LIMIT 1
 `
 
 func (q *Queries) ActiveCopyFrom(ctx context.Context, fromProjectID sql.NullInt64) (ProjectCopy, error) {
@@ -36,6 +36,7 @@ func (q *Queries) ActiveCopyFrom(ctx context.Context, fromProjectID sql.NullInt6
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
@@ -56,7 +57,7 @@ func (q *Queries) CancelDeploy(ctx context.Context, arg CancelDeployParams) erro
 }
 
 const copyByDeploy = `-- name: CopyByDeploy :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE deploy_id = ? ORDER BY id DESC LIMIT 1
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies WHERE deploy_id = ? ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) CopyByDeploy(ctx context.Context, deployID sql.NullInt64) (ProjectCopy, error) {
@@ -80,12 +81,13 @@ func (q *Queries) CopyByDeploy(ctx context.Context, deployID sql.NullInt64) (Pro
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
 
 const copyByID = `-- name: CopyByID :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE id = ?
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies WHERE id = ?
 `
 
 func (q *Queries) CopyByID(ctx context.Context, id int64) (ProjectCopy, error) {
@@ -109,12 +111,13 @@ func (q *Queries) CopyByID(ctx context.Context, id int64) (ProjectCopy, error) {
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
 
 const copyOf = `-- name: CopyOf :one
-SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at FROM project_copies WHERE project_id = ? ORDER BY id DESC LIMIT 1
+SELECT id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain FROM project_copies WHERE project_id = ? ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) CopyOf(ctx context.Context, projectID sql.NullInt64) (ProjectCopy, error) {
@@ -138,6 +141,7 @@ func (q *Queries) CopyOf(ctx context.Context, projectID sql.NullInt64) (ProjectC
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
@@ -218,7 +222,7 @@ func (q *Queries) CopyWebhookTarget(ctx context.Context, fromName string) (sql.N
 
 const createCopy = `-- name: CreateCopy :one
 INSERT INTO project_copies (project_id, from_project_id, deploy_id, from_name, to_name, sha, requested_by)
-VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at
+VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, project_id, from_project_id, deploy_id, snapshot_run_id, from_name, to_name, sha, requested_by, status, error, log, handed_over, handed_over_at, undone_at, created_at, updated_at, forced_default_subdomain
 `
 
 type CreateCopyParams struct {
@@ -260,6 +264,7 @@ func (q *Queries) CreateCopy(ctx context.Context, arg CreateCopyParams) (Project
 		&i.UndoneAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ForcedDefaultSubdomain,
 	)
 	return i, err
 }
@@ -380,6 +385,20 @@ func (q *Queries) DeployLog(ctx context.Context, id int64) (string, error) {
 	return log, err
 }
 
+const hasPendingCopyHandover = `-- name: HasPendingCopyHandover :one
+SELECT EXISTS (
+  SELECT 1 FROM project_copies
+  WHERE project_id = ? AND status != 'go' AND handed_over_at IS NULL
+) AS pending
+`
+
+func (q *Queries) HasPendingCopyHandover(ctx context.Context, projectID sql.NullInt64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasPendingCopyHandover, projectID)
+	var pending bool
+	err := row.Scan(&pending)
+	return pending, err
+}
+
 const markUndone = `-- name: MarkUndone :exec
 UPDATE project_copies SET undone_at = ?1, updated_at = ?1 WHERE id = ?2
 `
@@ -466,20 +485,22 @@ func (q *Queries) SetDeploySource(ctx context.Context, arg SetDeploySourceParams
 }
 
 const setHandedOver = `-- name: SetHandedOver :exec
-UPDATE project_copies SET handed_over = ?, handed_over_at = ?, updated_at = ? WHERE id = ?
+UPDATE project_copies SET handed_over = ?, handed_over_at = ?, forced_default_subdomain = ?, updated_at = ? WHERE id = ?
 `
 
 type SetHandedOverParams struct {
-	HandedOver   Names
-	HandedOverAt sql.NullTime
-	UpdatedAt    time.Time
-	ID           int64
+	HandedOver             Names
+	HandedOverAt           sql.NullTime
+	ForcedDefaultSubdomain bool
+	UpdatedAt              time.Time
+	ID                     int64
 }
 
 func (q *Queries) SetHandedOver(ctx context.Context, arg SetHandedOverParams) error {
 	_, err := q.db.ExecContext(ctx, setHandedOver,
 		arg.HandedOver,
 		arg.HandedOverAt,
+		arg.ForcedDefaultSubdomain,
 		arg.UpdatedAt,
 		arg.ID,
 	)

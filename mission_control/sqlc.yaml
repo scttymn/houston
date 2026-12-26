@@ -30,6 +30,12 @@ sql:
             go_type: { type: Names }
           - column: projects.domains
             go_type: { type: Names }
+          - column: projects.default_subdomain
+            go_type: bool
+          - column: projects.cloudflare_auto_config
+            go_type: bool
+          - column: projects.dns_initialized
+            go_type: bool
           - column: projects.domain_states
             go_type: { type: DomainStates }
           - column: projects.variables
@@ -52,3 +58,5 @@ sql:
             go_type: github.com/scttymn/gantry/crypt.String
           - column: project_copies.handed_over
             go_type: { type: Names }
+          - column: project_copies.forced_default_subdomain
+            go_type: bool

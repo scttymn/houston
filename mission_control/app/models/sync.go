@@ -40,6 +40,7 @@ type Sync struct {
 	AppService                   string
 	Services                     []string
 	Domains                      []string
+	DefaultSubdomain             *bool
 	Variables                    []Variable
 	Health                       string
 	Port                         int
@@ -125,12 +126,23 @@ func ParseSync(p map[string]json.RawMessage) (Sync, map[string][]string) {
 
 	domains, ok := strs(p["domains"])
 	for _, d := range domains {
-		ok = ok && domain(d)
+		ok = ok && ValidDomain(d)
 	}
 	if !ok {
 		add("domains", "must be a list of lowercase hostnames")
 	}
 	s.Domains = domains
+
+	if raw := p["default_subdomain"]; !null(raw) {
+		if b, ok := boolean(raw); ok {
+			s.DefaultSubdomain = &b
+		} else {
+			add("default_subdomain", "must be true or false")
+		}
+	}
+	if s.DefaultSubdomain != nil && !*s.DefaultSubdomain && len(s.Domains) == 0 {
+		add("default_subdomain", "requires at least one custom domain when false")
+	}
 
 	port, ok := integer(p["port"])
 	if !ok || port < 1 || port > 65535 {
@@ -320,20 +332,15 @@ func integer(raw json.RawMessage) (int64, bool) {
 	return n, err == nil
 }
 
-func domain(d string) bool {
-	if len(d) > 253 {
-		return false
+func boolean(raw json.RawMessage) (bool, bool) {
+	switch string(raw) {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
 	}
-	labels := strings.Split(d, ".")
-	if len(labels) < 2 {
-		return false
-	}
-	for _, l := range labels {
-		if !labelFormat.MatchString(l) {
-			return false
-		}
-	}
-	return true
 }
 
 func mountPath(p string) bool {

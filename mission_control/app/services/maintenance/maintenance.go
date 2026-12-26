@@ -26,6 +26,14 @@ type Switch struct {
 	DB         *db.DB
 	Services   dns.Services
 	Cloudflare string
+	Provider   func(models.Installation) dns.Provider
+}
+
+func (s Switch) provider(inst models.Installation) dns.Provider {
+	if s.Provider != nil {
+		return s.Provider(inst)
+	}
+	return dns.DNS{Installation: inst, API: s.Cloudflare}
 }
 
 func (s Switch) On(ctx context.Context, p models.Project, by, message string, now time.Time) (models.Project, error) {
@@ -46,7 +54,8 @@ func (s Switch) toggle(ctx context.Context, p models.Project, change models.SetM
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return p, err
 	}
-	if !inst.CloudflareConnectedAt.Valid || inst.TunnelID == "" {
+	prov := s.provider(inst)
+	if !prov.Configured() {
 		return p, Failed("Cloudflare isn't connected, so there's no tunnel to route through")
 	}
 	toggles.Lock()
@@ -63,7 +72,7 @@ func (s Switch) toggle(ctx context.Context, p models.Project, change models.SetM
 	if err := write.SetMaintenance(ctx, change); err != nil {
 		return p, err
 	}
-	if err := (dns.DNS{Installation: inst, API: s.Cloudflare}).PushRoutes(ctx, q, s.Services); err != nil {
+	if err := prov.PushRoutes(ctx, q, s.Services); err != nil {
 		if rollback := write.SetMaintenance(ctx, before); rollback != nil {
 			return p, rollback
 		}

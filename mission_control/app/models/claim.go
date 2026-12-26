@@ -28,6 +28,7 @@ func ClaimNext(ctx context.Context, tx *db.Tx, runner string, now time.Time) (*S
 	}
 	tookOver := map[int64]int64{}
 	var cleanUp []int64
+	var abandonedGo []int64
 	for _, d := range stale {
 		n, err := q.ReturnToQueue(ctx, ReturnToQueueParams{Now: now, ID: d.ID})
 		if err != nil {
@@ -36,7 +37,7 @@ func ClaimNext(ctx context.Context, tx *db.Tx, runner string, now time.Time) (*S
 		if n == 1 {
 			continue
 		}
-		id, err := abandon(ctx, q, d, now)
+		id, finishedGo, err := abandon(ctx, q, d, now)
 		if err != nil {
 			return nil, err
 		}
@@ -44,11 +45,14 @@ func ClaimNext(ctx context.Context, tx *db.Tx, runner string, now time.Time) (*S
 		if id != 0 {
 			cleanUp = append(cleanUp, id)
 		}
+		if finishedGo {
+			abandonedGo = append(abandonedGo, d.ProjectID)
+		}
 	}
-	candidate, err := q.NextQueued(ctx)
+	candidate, err := q.NextQueued(ctx, sql.NullTime{Time: now.UTC(), Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
-		if cleanUp != nil {
-			return &Started{CleanUp: cleanUp}, nil
+		if cleanUp != nil || abandonedGo != nil {
+			return &Started{CleanUp: cleanUp, AbandonedGo: abandonedGo}, nil
 		}
 		return nil, nil
 	}
@@ -79,7 +83,7 @@ func ClaimNext(ctx context.Context, tx *db.Tx, runner string, now time.Time) (*S
 	if took == 0 && hasRequeueMarker(d.Log) {
 		took = d.Number
 	}
-	return &Started{Deploy: d, Token: token, TookOver: took, CleanUp: cleanUp}, nil
+	return &Started{Deploy: d, Project: project, Token: token, TookOver: took, CleanUp: cleanUp, AbandonedGo: abandonedGo}, nil
 }
 
 const requeuedLogPrefix = "requeued: "

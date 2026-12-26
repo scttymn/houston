@@ -41,9 +41,9 @@ templ runningSha(row Row) {
 	}
 }
 
-templ domains(row Row) {
+templ rowDomains(row Row) {
 	for _, host := range row.Hostnames {
-		{{ state := row.Project.DomainStates.V[host] }}
+		{{ state := rowHostState(row.Project, host) }}
 		<a target="_blank" rel="noopener noreferrer" class={ "flight__host host-chip--" + chipState(state.State) } href={ templ.SafeURL("https://" + host) }>
 			<span class="flight__dot"></span><span class="flight__hostname">{ host }</span>
 			if state.State != "" && state.State != "DNS OK" {

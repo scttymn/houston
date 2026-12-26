@@ -124,7 +124,8 @@ A static site deploys as `init` writes it. For anything else, **edit the default
   - `app_port`: the port production listens on, when it isn't the one in `expose`
   - `commands.console`, `commands.test`
   - `hooks.release` (migrations, run before traffic switches)
-  - `domains`, `deploy` (which branch or tag deploys), `backups`
+  - `deploy` (which branch or tag deploys), `backups`
+  - Manage custom domains on the project page in Mission Control or with `houston domains`.
 - **Service hostnames:** write `${DB_HOST:-db}` wherever the app names a service. Plain Compose uses `db`; on the server, Houston sets it to that service's container.
 - **Resource limits:** `deploy: { resources: { limits: { cpus: "2", memory: 2g } } }` on any service (the app or a database) caps it on the server, so apps sharing a server can't starve each other. `houston dev --production` runs the app under them too. `houston dev` and `houston test` leave the app's out: there its container also compiles and runs the tests, which needs more than the built app does. A database keeps its limits everywhere. Changing a database's limits restarts its container once at the next deploy; its data is kept.
 - **What each app uses:** the flight board's RESOURCES column shows each app's CPU, memory and disk right now (the app and its databases together), read from Docker every 30 seconds. They're amounts, and CPU and memory also get a small donut showing the share used when every one of the app's containers has a limit. `houston status <project>` prints the same.
@@ -201,19 +202,30 @@ houston deploy --server --follow --project app
 
 ## Custom domains
 
-Every app is served at `<name>.<base>`. To serve it on its own domain too, list it in the compose file:
+Every new project starts with `<name>.<base>` as its default subdomain. Manage custom domains, the default subdomain, and Cloudflare DNS auto-config on the project page under **Domains**, or with `houston domains`:
 
-```yaml
-x-houston:
-  domains: [example.com, www.example.com]
+```sh
+houston domains --project app
+houston domains list --project app
+houston domains add example.com --project app
+houston domains remove example.com --project app
+houston domains default-subdomain off --project app
+houston domains cloudflare off --project app
 ```
 
-On the next deploy, Houston points each one at its tunnel with a proxied CNAME (an apex works through Cloudflare's CNAME flattening), commented `managed-by:houston project:<name>`. For that:
-- **The domain's zone must be in the same Cloudflare account.**
-- **Houston's Cloudflare token needs Zone › DNS › Edit on that zone,** not only on the base domain. With a token scoped to the base domain alone, Houston can see the zone but not change it, and the domain shows CAN'T CHECK. Widen the token in Cloudflare, or give Houston a new one in **Settings › Cloudflare** (or `houston cloudflare token`, from stdin): it's checked against every zone before it replaces the old one.
-- **An existing record for the name** (the old host's) is never overwritten: the domain shows NO-GO until you delete that record in Cloudflare, then deploy again. So you choose the moment it switches.
+Pass `on` or `off` to `default-subdomain` and `cloudflare`. Pass `--json` to any `houston domains` subcommand to print JSON.
 
-`houston status --project app` shows each domain's state: DNS OK, DNS PENDING (the nameservers aren't on Cloudflare yet), ZONE NOT IN CLOUDFLARE YET, or NO-GO with the reason. Redirecting `www` to the apex is up to the app.
+Domain changes apply live without rebuilding or redeploying the app. Houston updates `kamal-proxy`, Cloudflare DNS when auto-config is on, the saved project settings, and active maintenance routes. If any step fails, Houston rolls back every earlier step so the running domains stay unchanged. Houston refuses domain changes while a deploy, restore, or deletion is in flight.
+
+- **Default subdomain.** Turn `<name>.<base>` off once the project has at least one custom domain. You cannot remove the last custom domain while the default subdomain is off.
+- **Cloudflare auto-config.** With auto-config on, Houston creates and deletes proxied CNAME records commented `managed-by:houston project:<name>`. Apex domains work through Cloudflare CNAME flattening. Turn auto-config off with `houston domains cloudflare off` or in **Domains** to manage DNS yourself. Turning auto-config off leaves existing DNS records untouched. While it is off, Houston skips DNS changes for that project during domain changes, copies, deletes, and `houston cloudflare repair`. Turning auto-config back on points every active hostname in Cloudflare.
+- **Cloudflare requirements for auto-config:**
+  - The domain's zone must be in the same Cloudflare account.
+  - Houston's Cloudflare token needs **Zone › DNS › Edit** on that zone, not only on the base domain. A token scoped to the base domain alone can see the zone but cannot change it, so the domain shows `CAN'T CHECK`. Widen the token in Cloudflare, or replace it in **Settings › Cloudflare** or with `houston cloudflare token` from stdin. Houston checks the new token against every active zone before replacing the old one.
+  - Houston never overwrites a DNS record that it did not create. Adding that domain fails with `NO-GO` until you delete the existing record in Cloudflare and try again.
+- **Initial seed in `compose.yml`.** `x-houston.domains` and `x-houston.default_subdomain` only seed a brand-new project on its first link or first deploy. Later deploys ignore both keys and log a warning if either appears in `compose.yml`.
+
+`houston domains` and `houston status --project app` show each domain's state: `DNS OK`, `DNS PENDING`, `WILDCARD`, `AFTER FIRST GO`, `MANUAL`, `ZONE NOT IN CLOUDFLARE YET`, `CAN'T CHECK`, or `NO-GO` with a reason. `MANUAL` means Cloudflare auto-config is off or Cloudflare is not connected. Redirecting `www` to the apex is up to the app.
 
 ## Backups and restore
 

@@ -414,22 +414,6 @@ func (q *Queries) DeploySummaries(ctx context.Context, arg DeploySummariesParams
 	return items, nil
 }
 
-const firstGo = `-- name: FirstGo :one
-SELECT NOT EXISTS (SELECT 1 FROM deploys WHERE project_id = ? AND id != ? AND (status = 'go' OR switched_at IS NOT NULL)) AS is_first
-`
-
-type FirstGoParams struct {
-	ProjectID int64
-	ID        int64
-}
-
-func (q *Queries) FirstGo(ctx context.Context, arg FirstGoParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, firstGo, arg.ProjectID, arg.ID)
-	var is_first bool
-	err := row.Scan(&is_first)
-	return is_first, err
-}
-
 const keepRestoreSync = `-- name: KeepRestoreSync :execrows
 UPDATE deploys SET sync_payload = ? WHERE id = ? AND status = 'in_flight'
 `
@@ -523,11 +507,18 @@ SELECT id, project_id, number, kind, status, sha, ref, fresh, generation, step, 
   AND project_id NOT IN (SELECT project_id FROM deploys WHERE status = 'in_flight')
   AND project_id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL
     AND (status IN ('queued', 'running') OR (status = 'no_go' AND removing_at IS NOT NULL)))
+  AND project_id NOT IN (SELECT p.id FROM projects p WHERE p.domain_lease_token != '' AND p.domain_lease_expires_at IS NOT NULL AND p.domain_lease_expires_at > ?1)
+  AND project_id NOT IN (
+    SELECT pc.project_id FROM project_copies pc
+    JOIN projects src ON src.id = pc.from_project_id
+    WHERE pc.project_id IS NOT NULL AND pc.status IN ('queued', 'running')
+      AND src.domain_lease_token != '' AND src.domain_lease_expires_at IS NOT NULL AND src.domain_lease_expires_at > ?1
+  )
 ORDER BY created_at, id LIMIT 1
 `
 
-func (q *Queries) NextQueued(ctx context.Context) (Deploy, error) {
-	row := q.db.QueryRowContext(ctx, nextQueued)
+func (q *Queries) NextQueued(ctx context.Context, now sql.NullTime) (Deploy, error) {
+	row := q.db.QueryRowContext(ctx, nextQueued, now)
 	var i Deploy
 	err := row.Scan(
 		&i.ID,

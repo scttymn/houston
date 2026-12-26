@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,11 @@ import (
 	"github.com/scttymn/houston/mission_control/app/api"
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/backup"
+	"github.com/scttymn/houston/mission_control/app/services/dns"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd"
+	"github.com/scttymn/houston/mission_control/app/services/domains"
 	"github.com/scttymn/houston/mission_control/app/services/gitremote"
+	"github.com/scttymn/houston/mission_control/app/services/kamalproxy"
 	"github.com/scttymn/houston/mission_control/app/services/removal"
 )
 
@@ -57,6 +61,103 @@ func (a *App) DefineJobs() error {
 	a.ServerUpdate.Every(time.Minute, models.UpdateArgs{})
 	a.LatestRelease = jobs.Define(a.Jobs, "check_latest_release", a.checkLatestRelease, jobs.Opts[struct{}]{})
 	a.LatestRelease.Every(6*time.Hour, struct{}{})
+	a.InitDNS = jobs.Define(a.Jobs, "init_project_dns", a.initProjectDNS, jobs.Opts[models.InitDNSArgs]{
+		Retry: jobs.Retry{Attempts: 10, Wait: 30 * time.Second},
+	})
+	a.SweepDNS = jobs.Define(a.Jobs, "sweep_uninitialized_dns", a.sweepUninitializedDNS, jobs.Opts[struct{}]{})
+	a.SweepDNS.Every(time.Minute, struct{}{})
+	return nil
+}
+
+func (a *App) domainsManager() domains.Manager {
+	return domains.Manager{DB: a.DB, Docker: a.DockerCLI, Cloudflare: a.Cloudflare, Services: a.Services, Live: a.Live, Board: api.FlightBoard, Log: a.Log}
+}
+
+func (a *App) initProjectDNS(ctx context.Context, args models.InitDNSArgs) error {
+	q := models.New(a.DB.Read)
+	inst, err := q.CurrentInstallation(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p, err := q.ProjectByID(ctx, args.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !p.DnsInitialized {
+		return a.domainsManager().PointFirstServe(ctx, inst, p)
+	}
+	if p.HasNotLiveDefault(inst.BaseDomain) {
+		return a.domainsManager().ActivateNotLiveDefault(ctx, inst, p)
+	}
+	return nil
+}
+
+func (a *App) sweepUninitializedDNS(ctx context.Context, _ struct{}) error {
+	q := models.New(a.DB.Read)
+	inst, err := q.CurrentInstallation(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	mgr := a.domainsManager()
+	if (dns.DNS{Installation: inst, API: a.Cloudflare}).Configured() {
+		projects, err := q.ProjectsNeedingDNSInit(ctx)
+		if err != nil {
+			return err
+		}
+		for _, p := range projects {
+			if err := mgr.PointFirstServe(ctx, inst, p); err != nil {
+				a.Log.Warn("deferred initial DNS setup didn't finish", "project", p.Name, "err", err)
+			}
+		}
+	}
+	return a.sweepStaleNotLiveDefaults(ctx, q, inst, mgr)
+}
+
+func (a *App) sweepStaleNotLiveDefaults(ctx context.Context, q *models.Queries, inst models.Installation, mgr domains.Manager) error {
+	if inst.BaseDomain == "" || a.DockerCLI == nil {
+		return nil
+	}
+	all, err := q.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	var candidates []models.Project
+	for _, p := range all {
+		if p.DnsInitialized && p.HasNotLiveDefault(inst.BaseDomain) {
+			candidates = append(candidates, p)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	services, err := (kamalproxy.Proxy{Docker: a.DockerCLI}).ReadState(ctx)
+	if err != nil {
+		a.Log.Warn("couldn't read kamal-proxy state to sweep NOT LIVE defaults", "err", err)
+		return nil
+	}
+	for _, p := range candidates {
+		if _, err := q.BusyDeploy(ctx, p.ID); err == nil {
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		svc, ok := services[p.Name+"-web"]
+		if !ok || !slices.Contains(svc.Hosts, p.Host(inst.BaseDomain)) {
+			continue
+		}
+		if err := mgr.ActivateNotLiveDefault(ctx, inst, p); err != nil {
+			a.Log.Warn("deferred activation of NOT LIVE default subdomain didn't finish", "project", p.Name, "err", err)
+		}
+	}
 	return nil
 }
 

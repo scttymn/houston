@@ -14,6 +14,7 @@ import (
 
 	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/backup"
+	"github.com/scttymn/houston/mission_control/app/services/domains"
 	"github.com/scttymn/houston/mission_control/app/services/removal"
 	"github.com/scttymn/houston/mission_control/app/shared/layout"
 )
@@ -173,12 +174,28 @@ func backupWords(b models.BackupRun) string {
 	return b.Kind
 }
 
-func hostState(s Show, host string) string {
-	if state := s.P.DomainStates.V[host].State; state != "" {
-		return state
+const manualAutoConfigReason = "Cloudflare auto-config is off; manage DNS yourself"
+
+func entryReason(entry domains.Entry) string {
+	if entry.Reason == nil {
+		return ""
 	}
-	if host == s.P.Host(s.Inst.BaseDomain) && s.Inst.DnsMode != "per_host" {
-		return "WILDCARD"
+	return *entry.Reason
+}
+
+func rowHostState(p models.Project, host string) models.DomainState {
+	if st := p.DomainStates.V[host]; st.State == models.DomainStateNotLive {
+		return st
+	}
+	if !p.CloudflareAutoConfig {
+		return models.DomainState{State: "MANUAL", Reason: manualAutoConfigReason}
+	}
+	return p.DomainStates.V[host]
+}
+
+func domainRemoveTitle(last bool) string {
+	if last {
+		return "Add another domain or turn default subdomain on before removing the last domain"
 	}
 	return ""
 }
@@ -197,7 +214,7 @@ func sections(s Show) [][2]string {
 	if s.P.RepoUrl != "" {
 		out = append(out, [2]string{"Connect pushes", "webhook"})
 	}
-	out = append(out, [2]string{"Deploy history", "history"})
+	out = append(out, [2]string{"Deploy history", "history"}, [2]string{"Domains", "domains"})
 	if !s.P.MaintenanceSince.Valid {
 		out = append(out, [2]string{"Maintenance page", "maintenance"})
 	}

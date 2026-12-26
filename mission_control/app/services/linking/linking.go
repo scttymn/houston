@@ -165,12 +165,17 @@ func Save(ctx context.Context, d *db.DB, l models.RepoLink, secrets map[string]s
 	if secret == "" {
 		secret = models.NewToken()
 	}
+	inst, err := q.CurrentInstallation(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return models.Project{}, err
+	}
 	var p models.Project
 	err = d.Tx(ctx, func(tx *db.Tx) error {
-		saved, _, err := s.Save(ctx, tx, now)
+		res, err := s.Save(ctx, tx, inst.BaseDomain, now)
 		if err != nil {
 			return err
 		}
+		saved := res.Project
 		q := models.New(tx)
 		if err := q.SetRepo(ctx, models.SetRepoParams{RepoUrl: l.RepoUrl, Branch: l.Branch, ComposePath: l.ComposePath, DeployKeyPrivate: l.DeployKeyPrivate,
 			DeployKeyPublic: l.DeployKeyPublic, WebhookSecret: crypt.Of(secret), UpdatedAt: now, ID: saved.ID}); err != nil {

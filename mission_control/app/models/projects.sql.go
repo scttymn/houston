@@ -57,6 +57,25 @@ func (q *Queries) DeleteSecret(ctx context.Context, arg DeleteSecretParams) erro
 	return err
 }
 
+const hasActiveDomainLease = `-- name: HasActiveDomainLease :one
+SELECT EXISTS (
+  SELECT 1 FROM projects
+  WHERE id = ?1 AND domain_lease_token != '' AND domain_lease_expires_at IS NOT NULL AND domain_lease_expires_at > ?2
+) AS leased
+`
+
+type HasActiveDomainLeaseParams struct {
+	ID  int64
+	Now sql.NullTime
+}
+
+func (q *Queries) HasActiveDomainLease(ctx context.Context, arg HasActiveDomainLeaseParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasActiveDomainLease, arg.ID, arg.Now)
+	var leased bool
+	err := row.Scan(&leased)
+	return leased, err
+}
+
 const makeDefaultLocation = `-- name: MakeDefaultLocation :exec
 UPDATE storage_locations SET is_default = (id = ?1), updated_at = ?2
 `
@@ -68,6 +87,20 @@ type MakeDefaultLocationParams struct {
 
 func (q *Queries) MakeDefaultLocation(ctx context.Context, arg MakeDefaultLocationParams) error {
 	_, err := q.db.ExecContext(ctx, makeDefaultLocation, arg.ID, arg.Now)
+	return err
+}
+
+const markDNSInitialized = `-- name: MarkDNSInitialized :exec
+UPDATE projects SET dns_initialized = 1, updated_at = ? WHERE id = ?
+`
+
+type MarkDNSInitializedParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) MarkDNSInitialized(ctx context.Context, arg MarkDNSInitializedParams) error {
+	_, err := q.db.ExecContext(ctx, markDNSInitialized, arg.UpdatedAt, arg.ID)
 	return err
 }
 
@@ -146,7 +179,7 @@ func (q *Queries) PolledProjects(ctx context.Context) ([]int64, error) {
 }
 
 const projectByID = `-- name: ProjectByID :one
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects WHERE id = ?
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized FROM projects WHERE id = ?
 `
 
 func (q *Queries) ProjectByID(ctx context.Context, id int64) (Project, error) {
@@ -188,12 +221,17 @@ func (q *Queries) ProjectByID(ctx context.Context, id int64) (Project, error) {
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.CloudflareAutoConfig,
+		&i.DomainLeaseToken,
+		&i.DomainLeaseExpiresAt,
+		&i.DnsInitialized,
 	)
 	return i, err
 }
 
 const projectByName = `-- name: ProjectByName :one
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects WHERE name = ?
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized FROM projects WHERE name = ?
 `
 
 func (q *Queries) ProjectByName(ctx context.Context, name string) (Project, error) {
@@ -235,6 +273,11 @@ func (q *Queries) ProjectByName(ctx context.Context, name string) (Project, erro
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.CloudflareAutoConfig,
+		&i.DomainLeaseToken,
+		&i.DomainLeaseExpiresAt,
+		&i.DnsInitialized,
 	)
 	return i, err
 }
@@ -411,7 +454,7 @@ func (q *Queries) ProjectVolumeRows(ctx context.Context, projectID int64) ([]Pro
 }
 
 const projects = `-- name: Projects :many
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects ORDER BY name
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized FROM projects ORDER BY name
 `
 
 func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
@@ -459,6 +502,11 @@ func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
 			&i.SyncedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.CloudflareAutoConfig,
+			&i.DomainLeaseToken,
+			&i.DomainLeaseExpiresAt,
+			&i.DnsInitialized,
 		); err != nil {
 			return nil, err
 		}
@@ -474,7 +522,7 @@ func (q *Queries) Projects(ctx context.Context) ([]Project, error) {
 }
 
 const projectsInMaintenance = `-- name: ProjectsInMaintenance :many
-SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at FROM projects WHERE maintenance_since IS NOT NULL
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized FROM projects WHERE maintenance_since IS NOT NULL
   AND id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL AND removing_at IS NOT NULL AND status != 'go')
 ORDER BY name
 `
@@ -524,6 +572,11 @@ func (q *Queries) ProjectsInMaintenance(ctx context.Context) ([]Project, error) 
 			&i.SyncedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.CloudflareAutoConfig,
+			&i.DomainLeaseToken,
+			&i.DomainLeaseExpiresAt,
+			&i.DnsInitialized,
 		); err != nil {
 			return nil, err
 		}
@@ -536,6 +589,97 @@ func (q *Queries) ProjectsInMaintenance(ctx context.Context) ([]Project, error) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const projectsNeedingDNSInit = `-- name: ProjectsNeedingDNSInit :many
+SELECT id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized FROM projects
+WHERE dns_initialized = 0
+  AND id IN (SELECT project_id FROM deploys WHERE status = 'go' OR switched_at IS NOT NULL)
+  AND id NOT IN (SELECT project_id FROM project_deletions WHERE project_id IS NOT NULL
+    AND (status IN ('queued', 'running') OR (status = 'no_go' AND removing_at IS NOT NULL)))
+  AND id NOT IN (SELECT project_id FROM project_copies WHERE project_id IS NOT NULL
+    AND status != 'go' AND handed_over_at IS NULL)
+ORDER BY id
+`
+
+func (q *Queries) ProjectsNeedingDNSInit(ctx context.Context) ([]Project, error) {
+	rows, err := q.db.QueryContext(ctx, projectsNeedingDNSInit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.AppService,
+			&i.Services,
+			&i.Domains,
+			&i.DomainStates,
+			&i.Variables,
+			&i.Volumes,
+			&i.Databases,
+			&i.Details,
+			&i.DeployRule,
+			&i.Health,
+			&i.Port,
+			&i.DataGeneration,
+			&i.KeepAuto,
+			&i.KeepDeploy,
+			&i.BackupSchedule,
+			&i.BackupLocationID,
+			&i.RepoUrl,
+			&i.Branch,
+			&i.ComposePath,
+			&i.DeployKeyPrivate,
+			&i.DeployKeyPublic,
+			&i.WebhookSecret,
+			&i.WebhookVerifiedAt,
+			&i.SeenRefs,
+			&i.LastCheckedAt,
+			&i.LastCheckError,
+			&i.MaintenanceSince,
+			&i.MaintenanceBy,
+			&i.MaintenanceMessage,
+			&i.MaintenancePage,
+			&i.SyncedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DefaultSubdomain,
+			&i.CloudflareAutoConfig,
+			&i.DomainLeaseToken,
+			&i.DomainLeaseExpiresAt,
+			&i.DnsInitialized,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const releaseDomainLease = `-- name: ReleaseDomainLease :exec
+UPDATE projects
+SET domain_lease_token = '', domain_lease_expires_at = NULL
+WHERE id = ?1 AND domain_lease_token = ?2
+`
+
+type ReleaseDomainLeaseParams struct {
+	ID    int64
+	Token string
+}
+
+func (q *Queries) ReleaseDomainLease(ctx context.Context, arg ReleaseDomainLeaseParams) error {
+	_, err := q.db.ExecContext(ctx, releaseDomainLease, arg.ID, arg.Token)
+	return err
 }
 
 const releaseProjectHosts = `-- name: ReleaseProjectHosts :exec
@@ -564,7 +708,7 @@ func (q *Queries) ReleaseProjectHosts(ctx context.Context, arg ReleaseProjectHos
 }
 
 const rotateWebhookSecret = `-- name: RotateWebhookSecret :one
-UPDATE projects SET webhook_secret = ?, webhook_verified_at = NULL, updated_at = ? WHERE id = ? RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at
+UPDATE projects SET webhook_secret = ?, webhook_verified_at = NULL, updated_at = ? WHERE id = ? RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized
 `
 
 type RotateWebhookSecretParams struct {
@@ -612,6 +756,11 @@ func (q *Queries) RotateWebhookSecret(ctx context.Context, arg RotateWebhookSecr
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.CloudflareAutoConfig,
+		&i.DomainLeaseToken,
+		&i.DomainLeaseExpiresAt,
+		&i.DnsInitialized,
 	)
 	return i, err
 }
@@ -639,36 +788,38 @@ func (q *Queries) SaveSecret(ctx context.Context, arg SaveSecretParams) error {
 }
 
 const saveSynced = `-- name: SaveSynced :one
-INSERT INTO projects (name, app_service, services, domains, variables, health, port, deploy_rule, volumes, databases,
+INSERT INTO projects (name, app_service, services, domains, default_subdomain, cloudflare_auto_config, variables, health, port, deploy_rule, volumes, databases,
   keep_auto, keep_deploy, backup_schedule, maintenance_page, details, synced_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-  ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+  ?13, ?14, ?15, ?16, ?17, ?18, ?18)
 ON CONFLICT (name) DO UPDATE SET app_service = excluded.app_service, services = excluded.services,
-  domains = excluded.domains, variables = excluded.variables, health = excluded.health, port = excluded.port,
+  variables = excluded.variables, health = excluded.health, port = excluded.port,
   deploy_rule = excluded.deploy_rule, volumes = excluded.volumes, databases = excluded.databases,
   keep_auto = excluded.keep_auto, keep_deploy = excluded.keep_deploy, backup_schedule = excluded.backup_schedule,
   maintenance_page = excluded.maintenance_page, details = excluded.details, synced_at = excluded.synced_at,
   updated_at = excluded.updated_at
-RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at
+RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized
 `
 
 type SaveSyncedParams struct {
-	Name            string
-	AppService      string
-	Services        Names
-	Domains         Names
-	Variables       Variables
-	Health          string
-	Port            int64
-	DeployRule      Object
-	Volumes         Volumes
-	Databases       Databases
-	KeepAuto        int64
-	KeepDeploy      int64
-	BackupSchedule  string
-	MaintenancePage string
-	Details         ProjectDetails
-	Now             sql.NullTime
+	Name                 string
+	AppService           string
+	Services             Names
+	Domains              Names
+	DefaultSubdomain     bool
+	CloudflareAutoConfig bool
+	Variables            Variables
+	Health               string
+	Port                 int64
+	DeployRule           Object
+	Volumes              Volumes
+	Databases            Databases
+	KeepAuto             int64
+	KeepDeploy           int64
+	BackupSchedule       string
+	MaintenancePage      string
+	Details              ProjectDetails
+	Now                  sql.NullTime
 }
 
 func (q *Queries) SaveSynced(ctx context.Context, arg SaveSyncedParams) (Project, error) {
@@ -677,6 +828,8 @@ func (q *Queries) SaveSynced(ctx context.Context, arg SaveSyncedParams) (Project
 		arg.AppService,
 		arg.Services,
 		arg.Domains,
+		arg.DefaultSubdomain,
+		arg.CloudflareAutoConfig,
 		arg.Variables,
 		arg.Health,
 		arg.Port,
@@ -727,6 +880,11 @@ func (q *Queries) SaveSynced(ctx context.Context, arg SaveSyncedParams) (Project
 		&i.SyncedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.CloudflareAutoConfig,
+		&i.DomainLeaseToken,
+		&i.DomainLeaseExpiresAt,
+		&i.DnsInitialized,
 	)
 	return i, err
 }
@@ -803,6 +961,95 @@ type SetDomainStatesParams struct {
 func (q *Queries) SetDomainStates(ctx context.Context, arg SetDomainStatesParams) error {
 	_, err := q.db.ExecContext(ctx, setDomainStates, arg.DomainStates, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const setDomainStatesAndInitialized = `-- name: SetDomainStatesAndInitialized :exec
+UPDATE projects SET domain_states = ?, dns_initialized = ?, updated_at = ? WHERE id = ?
+`
+
+type SetDomainStatesAndInitializedParams struct {
+	DomainStates   DomainStates
+	DnsInitialized bool
+	UpdatedAt      time.Time
+	ID             int64
+}
+
+func (q *Queries) SetDomainStatesAndInitialized(ctx context.Context, arg SetDomainStatesAndInitializedParams) error {
+	_, err := q.db.ExecContext(ctx, setDomainStatesAndInitialized,
+		arg.DomainStates,
+		arg.DnsInitialized,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const setDomains = `-- name: SetDomains :one
+UPDATE projects SET domains = ?, default_subdomain = ?, cloudflare_auto_config = ?, domain_states = ?, updated_at = ? WHERE id = ? RETURNING id, name, app_service, services, domains, domain_states, variables, volumes, databases, details, deploy_rule, health, port, data_generation, keep_auto, keep_deploy, backup_schedule, backup_location_id, repo_url, branch, compose_path, deploy_key_private, deploy_key_public, webhook_secret, webhook_verified_at, seen_refs, last_checked_at, last_check_error, maintenance_since, maintenance_by, maintenance_message, maintenance_page, synced_at, created_at, updated_at, default_subdomain, cloudflare_auto_config, domain_lease_token, domain_lease_expires_at, dns_initialized
+`
+
+type SetDomainsParams struct {
+	Domains              Names
+	DefaultSubdomain     bool
+	CloudflareAutoConfig bool
+	DomainStates         DomainStates
+	UpdatedAt            time.Time
+	ID                   int64
+}
+
+func (q *Queries) SetDomains(ctx context.Context, arg SetDomainsParams) (Project, error) {
+	row := q.db.QueryRowContext(ctx, setDomains,
+		arg.Domains,
+		arg.DefaultSubdomain,
+		arg.CloudflareAutoConfig,
+		arg.DomainStates,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.AppService,
+		&i.Services,
+		&i.Domains,
+		&i.DomainStates,
+		&i.Variables,
+		&i.Volumes,
+		&i.Databases,
+		&i.Details,
+		&i.DeployRule,
+		&i.Health,
+		&i.Port,
+		&i.DataGeneration,
+		&i.KeepAuto,
+		&i.KeepDeploy,
+		&i.BackupSchedule,
+		&i.BackupLocationID,
+		&i.RepoUrl,
+		&i.Branch,
+		&i.ComposePath,
+		&i.DeployKeyPrivate,
+		&i.DeployKeyPublic,
+		&i.WebhookSecret,
+		&i.WebhookVerifiedAt,
+		&i.SeenRefs,
+		&i.LastCheckedAt,
+		&i.LastCheckError,
+		&i.MaintenanceSince,
+		&i.MaintenanceBy,
+		&i.MaintenanceMessage,
+		&i.MaintenancePage,
+		&i.SyncedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DefaultSubdomain,
+		&i.CloudflareAutoConfig,
+		&i.DomainLeaseToken,
+		&i.DomainLeaseExpiresAt,
+		&i.DnsInitialized,
+	)
+	return i, err
 }
 
 const setMaintenance = `-- name: SetMaintenance :exec
@@ -910,4 +1157,30 @@ func (q *Queries) StorageLocationByName(ctx context.Context, name string) (Stora
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const takeDomainLease = `-- name: TakeDomainLease :execrows
+UPDATE projects
+SET domain_lease_token = ?1, domain_lease_expires_at = ?2
+WHERE id = ?3 AND (domain_lease_token = '' OR domain_lease_expires_at IS NULL OR domain_lease_expires_at <= ?4)
+`
+
+type TakeDomainLeaseParams struct {
+	Token     string
+	ExpiresAt sql.NullTime
+	ID        int64
+	Now       sql.NullTime
+}
+
+func (q *Queries) TakeDomainLease(ctx context.Context, arg TakeDomainLeaseParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeDomainLease,
+		arg.Token,
+		arg.ExpiresAt,
+		arg.ID,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

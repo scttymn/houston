@@ -2,12 +2,14 @@ package backup_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/scttymn/gantry/db"
 
+	"github.com/scttymn/houston/mission_control/app/models"
 	"github.com/scttymn/houston/mission_control/app/services/backup"
 	"github.com/scttymn/houston/mission_control/app/services/dockercmd/dockercmdtest"
 )
@@ -181,5 +183,60 @@ func TestRestoreCopyData(t *testing.T) {
 	r.Do(context.Background(), id)
 	if run := runRow(t, d, id); run.Error != "refusing to restore into generation 1: generation 1 is the one serving" {
 		t.Errorf("into the serving one: %q", run.Error)
+	}
+}
+
+func TestRequestRestoreRespectsDomainLease(t *testing.T) {
+	ctx := context.Background()
+	d, docker, _, _ := setUp(t, "manual")
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := d.Write.Exec(`UPDATE projects SET repo_url = 'git@example:shop.git' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Write.Exec(`INSERT INTO backup_runs (project_id, location_id, kind, reason, status, sha, snapshot_id, heartbeat_at) VALUES (1, 1, 'auto', 'manual', 'go', ?, 'abcd1234', CURRENT_TIMESTAMP)`, sha); err != nil {
+		t.Fatal(err)
+	}
+	docker.On(dockercmdtest.OK(`[{"id":"abcd1234567890","short_id":"abcd1234","time":"2026-09-01T00:00:00Z","tags":["project:shop","kind:auto","reason:manual","sha:`+sha+`"]}]`), "run")
+	q := models.New(d.Read)
+	p, err := q.ProjectByID(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := q.StorageLocationByID(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := &backup.Snapshots{Docker: docker}
+
+	var lease models.DomainLease
+	if err := d.Tx(ctx, func(tx *db.Tx) error {
+		var ok bool
+		var err error
+		lease, ok, err = models.AcquireDomainLease(ctx, models.New(tx), 1, now)
+		if err != nil || !ok {
+			t.Fatalf("acquire = %v, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = backup.RequestRestore(ctx, d, snaps, func(context.Context, models.Project, string) string { return "" }, p, "abcd1234", &loc, "shop", now.Add(time.Second))
+	var refused models.Refused
+	if !errors.As(err, &refused) || !strings.Contains(refused.Msg, "domains are being updated") {
+		t.Fatalf("RequestRestore while leased = %v, want Refused", err)
+	}
+	if err := models.ReleaseDomainLease(d, lease); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = backup.RequestRestore(ctx, d, snaps, func(context.Context, models.Project, string) string {
+		_ = d.Tx(ctx, func(tx *db.Tx) error {
+			lease, _, _ = models.AcquireDomainLease(ctx, models.New(tx), 1, now.Add(2*time.Second))
+			return nil
+		})
+		return ""
+	}, p, "abcd1234", &loc, "shop", now.Add(2*time.Second))
+	if !errors.As(err, &refused) || !strings.Contains(refused.Msg, "domains are being updated") {
+		t.Fatalf("RequestRestore when leased mid-check = %v, want Refused", err)
 	}
 }

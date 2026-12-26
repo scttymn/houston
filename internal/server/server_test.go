@@ -219,3 +219,166 @@ func TestDownloadSnapshot(t *testing.T) {
 		t.Errorf("refused: %v", err)
 	}
 }
+
+func TestProjectHostsHelpers(t *testing.T) {
+	if got := (Project{Host: "shop.svnmns.com", Hosts: []string{"app.example.com", "shop.svnmns.com"}}).PrimaryHost(); got != "app.example.com" {
+		t.Errorf("PrimaryHost with Hosts = %q, want app.example.com", got)
+	}
+	if got := (Project{Host: "shop.svnmns.com"}).PrimaryHost(); got != "shop.svnmns.com" {
+		t.Errorf("PrimaryHost fallback = %q, want shop.svnmns.com", got)
+	}
+	if got := (Project{}).PrimaryHost(); got != "" {
+		t.Errorf("PrimaryHost empty = %q, want empty", got)
+	}
+
+	got := (Project{Host: "shop.svnmns.com", Hosts: []string{"a.example.com", "b.example.com"}}).ActiveHosts()
+	if strings.Join(got, ",") != "a.example.com,b.example.com" {
+		t.Errorf("ActiveHosts with Hosts = %v", got)
+	}
+	got = (Project{Host: "shop.svnmns.com"}).ActiveHosts()
+	if strings.Join(got, ",") != "shop.svnmns.com" {
+		t.Errorf("ActiveHosts fallback = %v", got)
+	}
+	if got := (Project{}).ActiveHosts(); got != nil {
+		t.Errorf("ActiveHosts empty = %v, want nil", got)
+	}
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/custom":
+			io.WriteString(w, `{"name":"custom","status":"go","host":"app.example.com","hosts":["app.example.com"],"default_subdomain":false,"cloudflare_auto_config":false,"domains":{}}`)
+		case "/api/v1/projects/legacy":
+			io.WriteString(w, `{"name":"legacy","status":"go","host":"legacy.svnmns.com","domains":{}}`)
+		}
+	}))
+	defer s.Close()
+	c := New(Config{URL: s.URL, Token: "hou_x"})
+	p, err := c.Project(context.Background(), "custom")
+	if err != nil || p.PrimaryHost() != "app.example.com" || p.DefaultSubdomain == nil || *p.DefaultSubdomain || p.CloudflareAutoConfig == nil || *p.CloudflareAutoConfig {
+		t.Errorf("custom Project = %+v, %v", p, err)
+	}
+	legacy, err := c.Project(context.Background(), "legacy")
+	if err != nil || legacy.PrimaryHost() != "legacy.svnmns.com" || legacy.DefaultSubdomain != nil || legacy.CloudflareAutoConfig != nil {
+		t.Errorf("legacy Project = %+v, %v", legacy, err)
+	}
+}
+
+func TestDomainsClient(t *testing.T) {
+	var seenMethod, seenPath, seenBody string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		seenMethod, seenPath, seenBody = r.Method, r.URL.Path, strings.TrimSpace(string(raw))
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/projects/shop/domains":
+			io.WriteString(w, `{"default_subdomain":true,"default_host":"shop.svnmns.com","cloudflare_auto_config":true,"cloudflare_connected":true,"hosts":["shop.svnmns.com","app.example.com"],"domains":[{"host":"shop.svnmns.com","default":true,"state":"WILDCARD","reason":null},{"host":"app.example.com","default":false,"state":"DNS OK","reason":null}]}`)
+		case "POST /api/v1/projects/shop/domains":
+			io.WriteString(w, `{"default_subdomain":true,"default_host":"shop.svnmns.com","cloudflare_auto_config":true,"cloudflare_connected":true,"hosts":["shop.svnmns.com","new.example.com"],"domains":[{"host":"shop.svnmns.com","default":true,"state":"WILDCARD","reason":null},{"host":"new.example.com","default":false,"state":"DNS PENDING","reason":"nameservers"}]}`)
+		case "DELETE /api/v1/projects/shop/domains/new.example.com":
+			io.WriteString(w, `{"default_subdomain":true,"default_host":"shop.svnmns.com","cloudflare_auto_config":true,"cloudflare_connected":true,"hosts":["shop.svnmns.com"],"domains":[{"host":"shop.svnmns.com","default":true,"state":"WILDCARD","reason":null}]}`)
+		case "PATCH /api/v1/projects/shop/domains":
+			if strings.Contains(seenBody, "default_subdomain") {
+				io.WriteString(w, `{"default_subdomain":false,"default_host":"shop.svnmns.com","cloudflare_auto_config":true,"cloudflare_connected":true,"hosts":["app.example.com"],"domains":[{"host":"app.example.com","default":false,"state":"DNS OK","reason":null}]}`)
+				return
+			}
+			io.WriteString(w, `{"default_subdomain":false,"default_host":"shop.svnmns.com","cloudflare_auto_config":false,"cloudflare_connected":true,"hosts":["app.example.com"],"domains":[{"host":"app.example.com","default":false,"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"}]}`)
+		case "POST /api/v1/projects/busy/domains":
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"error":"deploy #4 is in flight; wait for #4"}`)
+		case "DELETE /api/v1/projects/shop/domains/missing.example.com":
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":"missing.example.com isn't on shop"}`)
+		case "GET /api/v1/projects/refused/domains":
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"error":"revoked"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":"no project nope"}`)
+		}
+	}))
+	defer s.Close()
+
+	c := New(Config{URL: s.URL, Token: "hou_x"})
+	ctx := context.Background()
+
+	got, err := c.Domains(ctx, "shop")
+	if err != nil || !got.DefaultSubdomain || got.DefaultHost != "shop.svnmns.com" || !got.CloudflareAutoConfig || !got.CloudflareConnected || len(got.Domains) != 2 || got.Domains[0].Reason != "" || !got.Domains[0].Default {
+		t.Fatalf("Domains = %+v, %v", got, err)
+	}
+
+	got, err = c.AddDomain(ctx, "shop", "new.example.com")
+	if err != nil || seenMethod != http.MethodPost || seenPath != "/api/v1/projects/shop/domains" || seenBody != `{"domain":"new.example.com"}` || got.Domains[1].Reason != "nameservers" {
+		t.Fatalf("AddDomain = %+v, %v (req %s %s %s)", got, err, seenMethod, seenPath, seenBody)
+	}
+
+	got, err = c.RemoveDomain(ctx, "shop", "new.example.com")
+	if err != nil || seenMethod != http.MethodDelete || seenPath != "/api/v1/projects/shop/domains/new.example.com" || len(got.Hosts) != 1 {
+		t.Fatalf("RemoveDomain = %+v, %v (req %s %s)", got, err, seenMethod, seenPath)
+	}
+
+	got, err = c.SetDefaultSubdomain(ctx, "shop", false)
+	if err != nil || seenMethod != http.MethodPatch || seenPath != "/api/v1/projects/shop/domains" || seenBody != `{"default_subdomain":false}` || got.DefaultSubdomain {
+		t.Fatalf("SetDefaultSubdomain = %+v, %v (req %s %s %s)", got, err, seenMethod, seenPath, seenBody)
+	}
+
+	got, err = c.SetCloudflareAutoConfig(ctx, "shop", false)
+	if err != nil || seenMethod != http.MethodPatch || seenPath != "/api/v1/projects/shop/domains" || seenBody != `{"cloudflare_auto_config":false}` || got.CloudflareAutoConfig || got.Domains[0].State != "MANUAL" {
+		t.Fatalf("SetCloudflareAutoConfig = %+v, %v (req %s %s %s)", got, err, seenMethod, seenPath, seenBody)
+	}
+
+	if _, err := c.AddDomain(ctx, "busy", "x.example.com"); err == nil || !strings.Contains(err.Error(), "deploy #4 is in flight") {
+		t.Errorf("busy AddDomain: %v", err)
+	}
+	if _, err := c.RemoveDomain(ctx, "shop", "missing.example.com"); err == nil || !strings.Contains(err.Error(), "missing.example.com isn't on shop") {
+		t.Errorf("missing RemoveDomain: %v", err)
+	}
+	if _, err := c.Domains(ctx, "refused"); !errors.Is(err, ErrRefused) {
+		t.Errorf("refused Domains: %v", err)
+	}
+}
+
+func TestDomainMutationsUseExtendedTimeout(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(60 * time.Millisecond)
+		io.WriteString(w, `{"default_subdomain":true,"default_host":"shop.svnmns.com","cloudflare_auto_config":true,"cloudflare_connected":true,"hosts":["shop.svnmns.com"],"domains":[]}`)
+	}))
+	defer s.Close()
+
+	c := New(Config{URL: s.URL, Token: "hou_x"})
+	if c.domainHTTP == nil || c.domainHTTP.Timeout < 3*time.Minute {
+		t.Fatalf("domainHTTP timeout = %v, want >= 3m", c.domainHTTP)
+	}
+	c.http.Timeout = 20 * time.Millisecond
+
+	ctx := context.Background()
+	if _, err := c.AddDomain(ctx, "shop", "slow.example.com"); err != nil {
+		t.Errorf("AddDomain timed out on default client timeout: %v", err)
+	}
+	if _, err := c.RemoveDomain(ctx, "shop", "slow.example.com"); err != nil {
+		t.Errorf("RemoveDomain timed out on default client timeout: %v", err)
+	}
+	if _, err := c.SetDefaultSubdomain(ctx, "shop", false); err != nil {
+		t.Errorf("SetDefaultSubdomain timed out on default client timeout: %v", err)
+	}
+	if _, err := c.SetCloudflareAutoConfig(ctx, "shop", false); err != nil {
+		t.Errorf("SetCloudflareAutoConfig timed out on default client timeout: %v", err)
+	}
+}
+
+func TestUndoCopyUsesExtendedTimeout(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(60 * time.Millisecond)
+		io.WriteString(w, `{"copy":{"id":1,"from":"equip-go","to":"equip","status":"go"},"deletion":{"id":4,"name":"equip","status":"queued"}}`)
+	}))
+	defer s.Close()
+
+	c := New(Config{URL: s.URL, Token: "hou_x"})
+	if c.domainHTTP == nil || c.domainHTTP.Timeout < 4*time.Minute {
+		t.Fatalf("domainHTTP timeout = %v, want >= 4m", c.domainHTTP)
+	}
+	c.http.Timeout = 20 * time.Millisecond
+
+	cp, del, err := c.UndoCopy(context.Background(), "equip", "equip")
+	if err != nil || cp.To != "equip" || del.ID != 4 {
+		t.Fatalf("UndoCopy = %+v, %+v, %v", cp, del, err)
+	}
+}
