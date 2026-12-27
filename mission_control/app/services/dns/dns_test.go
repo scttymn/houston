@@ -321,9 +321,12 @@ func TestTransferDomainOutcomesAndRollback(t *testing.T) {
 	ctx := context.Background()
 	f, d := cloudflareFor(t, false)
 	f.Zone("zcom", "example.com", "active")
-	f.Record("zcom", cloudflare.Record{Name: "move.example.com", Comment: "managed-by:houston project:shop"})
+	f.Record("zcom", cloudflare.Record{Name: "move.example.com", Type: "CNAME", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:shop"})
 	f.Record("zcom", cloudflare.Record{Name: "foreign.example.com", Comment: "made by hand"})
-	f.Record("zcom", cloudflare.Record{Name: "uncertain.example.com", Comment: "managed-by:houston project:shop"})
+	f.Record("zcom", cloudflare.Record{Name: "uncertain.example.com", Type: "CNAME", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:shop"})
+	f.Record("zcom", cloudflare.Record{Name: "owned.example.com", Type: "CNAME", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:store"})
+	f.Record("zcom", cloudflare.Record{Name: "drifted-move.example.com", Type: "CNAME", Content: "other.example.net", Proxied: true, Comment: "managed-by:houston project:shop"})
+	f.Record("zcom", cloudflare.Record{Name: "drifted-owned.example.com", Type: "CNAME", Content: "tun.cfargotunnel.com", Proxied: false, Comment: "managed-by:houston project:store"})
 
 	missing, err := d.TransferDomain(ctx, "shop", "store", "absent.example.com")
 	if err != nil || missing.Action != dns.TransferMissing || missing.NeedsRollback() {
@@ -331,7 +334,7 @@ func TestTransferDomainOutcomesAndRollback(t *testing.T) {
 	}
 
 	noZone, err := d.TransferDomain(ctx, "shop", "store", "absent.nozone.org")
-	if err != nil || noZone.Action != dns.TransferMissing || noZone.NeedsRollback() {
+	if err != nil || noZone.Action != dns.TransferNoZone || noZone.NeedsRollback() {
 		t.Fatalf("noZone = %+v, %v", noZone, err)
 	}
 
@@ -340,8 +343,24 @@ func TestTransferDomainOutcomesAndRollback(t *testing.T) {
 		t.Fatalf("foreign = %+v, %v", foreign, err)
 	}
 
+	callsBeforeOwned := len(f.Calls())
+	owned, err := d.TransferDomain(ctx, "shop", "store", "owned.example.com")
+	if err != nil || owned.Action != dns.TransferAlreadyOwned || owned.Drifted || owned.NeedsRollback() {
+		t.Fatalf("owned = %+v, %v", owned, err)
+	}
+	for _, call := range f.Calls()[callsBeforeOwned:] {
+		if strings.HasPrefix(call, "PATCH ") {
+			t.Errorf("TransferDomain patched an already-owned record: %s", call)
+		}
+	}
+
+	driftedOwned, err := d.TransferDomain(ctx, "shop", "store", "drifted-owned.example.com")
+	if err != nil || driftedOwned.Action != dns.TransferAlreadyOwned || !driftedOwned.Drifted || driftedOwned.NeedsRollback() {
+		t.Fatalf("driftedOwned = %+v, %v", driftedOwned, err)
+	}
+
 	moved, err := d.TransferDomain(ctx, "shop", "store", "move.example.com")
-	if err != nil || moved.Action != dns.TransferMoved || !moved.NeedsRollback() {
+	if err != nil || moved.Action != dns.TransferMoved || moved.Drifted || !moved.NeedsRollback() {
 		t.Fatalf("moved = %+v, %v", moved, err)
 	}
 	if err := moved.Rollback(ctx, d, "shop", "store", "move.example.com"); err != nil {
@@ -349,6 +368,11 @@ func TestTransferDomainOutcomesAndRollback(t *testing.T) {
 	}
 	if got := f.Records("zcom")[0].Comment; got != "managed-by:houston project:shop" {
 		t.Errorf("after Rollback move.example.com comment = %q", got)
+	}
+
+	driftedMoved, err := d.TransferDomain(ctx, "shop", "store", "drifted-move.example.com")
+	if err != nil || driftedMoved.Action != dns.TransferMoved || !driftedMoved.Drifted || !driftedMoved.NeedsRollback() {
+		t.Fatalf("driftedMoved = %+v, %v", driftedMoved, err)
 	}
 
 	f.FailCall("PATCH /zones/zcom/dns_records/rec3", "gateway timeout")
