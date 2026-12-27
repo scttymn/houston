@@ -75,14 +75,17 @@ func (r RemoveResult) Rollback(ctx context.Context, prov Provider, p models.Proj
 type TransferAction string
 
 const (
-	TransferUnchanged TransferAction = ""
-	TransferMissing   TransferAction = "missing"
-	TransferMoved     TransferAction = "moved"
-	TransferUncertain TransferAction = "uncertain"
+	TransferUnchanged    TransferAction = ""
+	TransferAlreadyOwned TransferAction = "already_owned"
+	TransferMissing      TransferAction = "missing"
+	TransferNoZone       TransferAction = "no_zone"
+	TransferMoved        TransferAction = "moved"
+	TransferUncertain    TransferAction = "uncertain"
 )
 
 type TransferResult struct {
-	Action TransferAction
+	Action  TransferAction
+	Drifted bool
 }
 
 func (r TransferResult) NeedsRollback() bool {
@@ -279,7 +282,7 @@ func (d DNS) TransferDomain(ctx context.Context, fromProject, toProject, domain 
 		return TransferResult{Action: TransferUnchanged}, err
 	}
 	if zone == "" {
-		return TransferResult{Action: TransferMissing}, nil
+		return TransferResult{Action: TransferNoZone}, nil
 	}
 	records := cloudflare.Records{Client: d.client(), Zone: zone}
 	existing, err := records.Find(ctx, domain)
@@ -289,13 +292,17 @@ func (d DNS) TransferDomain(ctx context.Context, fromProject, toProject, domain 
 	if existing == nil {
 		return TransferResult{Action: TransferMissing}, nil
 	}
+	drifted := recordDiffers(*existing, d.Installation.TunnelID, existing.Comment)
+	if existing.Comment == projectComment(toProject) {
+		return TransferResult{Action: TransferAlreadyOwned, Drifted: drifted}, nil
+	}
 	if existing.Comment != projectComment(fromProject) {
 		return TransferResult{Action: TransferUnchanged}, nil
 	}
 	if err := d.client().Patch(ctx, "/zones/"+zone+"/dns_records/"+existing.ID, map[string]string{"comment": projectComment(toProject)}, nil); err != nil {
 		return TransferResult{Action: TransferUncertain}, err
 	}
-	return TransferResult{Action: TransferMoved}, nil
+	return TransferResult{Action: TransferMoved, Drifted: drifted}, nil
 }
 
 func (d DNS) RemoveProjectRecords(ctx context.Context, q *models.Queries, p models.Project) ([]RemovalEvent, error) {

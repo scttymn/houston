@@ -404,15 +404,13 @@ func (h Handover) back(ctx context.Context, c models.ProjectCopy, clearHandedOve
 	defer cancel()
 
 	q := models.New(h.DB.Read)
-	autoConfig := true
+	fromAuto, toAuto := true, true
 	var from, to models.Project
 	var fromPresent, toPresent bool
 	if c.FromProjectID.Valid {
 		if p, err := q.ProjectByID(applyCtx, c.FromProjectID.Int64); err == nil {
 			from, fromPresent = p, true
-			if !p.CloudflareAutoConfig {
-				autoConfig = false
-			}
+			fromAuto = p.CloudflareAutoConfig
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -420,9 +418,7 @@ func (h Handover) back(ctx context.Context, c models.ProjectCopy, clearHandedOve
 	if c.ProjectID.Valid {
 		if p, err := q.ProjectByID(applyCtx, c.ProjectID.Int64); err == nil {
 			to, toPresent = p, true
-			if !p.CloudflareAutoConfig {
-				autoConfig = false
-			}
+			toAuto = p.CloudflareAutoConfig
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -489,8 +485,9 @@ func (h Handover) back(ctx context.Context, c models.ProjectCopy, clearHandedOve
 	rb.restoreProxy = func(rbCtx context.Context) error {
 		return h.moveBack(rbCtx, services, c.FromName)
 	}
+	reconcileDNS := fromAuto && prov.Configured()
 	ensuredStates := map[string]models.DomainState{}
-	if autoConfig && prov.Configured() && len(returning) > 0 {
+	if reconcileDNS && len(returning) > 0 {
 		for _, host := range returning {
 			tr, err := prov.TransferDomain(applyCtx, c.ToName, c.FromName, host)
 			rb.recordTransfer(prov, c.ToName, c.FromName, host, tr)
@@ -502,22 +499,55 @@ func (h Handover) back(ctx context.Context, c models.ProjectCopy, clearHandedOve
 				}
 				return withRollbackErrors(err, rbErrs)
 			}
-			if tr.Action == dns.TransferMissing && fromPresent {
-				res := prov.EnsureDomain(applyCtx, from, host)
-				if res.NeedsRollback() {
-					hName, ensureRes := host, res
-					rb.addDNS("rollback DNS "+hName, func(rbCtx context.Context) error {
-						return ensureRes.Rollback(rbCtx, prov, from, hName)
-					})
-				}
-				if !dnsOK(res.State.State) && res.State.State != "ZONE NOT IN CLOUDFLARE YET" {
-					msg := res.State.State
-					if res.State.Reason != "" {
-						msg += ": " + res.State.Reason
+			switch tr.Action {
+			case dns.TransferMissing, dns.TransferNoZone:
+				if toAuto && fromPresent {
+					res := prov.EnsureDomain(applyCtx, from, host)
+					if res.NeedsRollback() {
+						hName, ensureRes := host, res
+						rb.addDNS("rollback DNS "+hName, func(rbCtx context.Context) error {
+							return ensureRes.Rollback(rbCtx, prov, from, hName)
+						})
 					}
-					return withRollbackErrors(Failed("Cloudflare said no while restoring "+host+": "+msg), rb.run())
+					if !dnsOK(res.State.State) && res.State.State != "ZONE NOT IN CLOUDFLARE YET" {
+						msg := res.State.State
+						if res.State.Reason != "" {
+							msg += ": " + res.State.Reason
+						}
+						return withRollbackErrors(Failed("Cloudflare said no while restoring "+host+": "+msg), rb.run())
+					}
+					ensuredStates[host] = res.State
+				} else if !toAuto {
+					if tr.Action == dns.TransferNoZone {
+						labels := strings.Split(host, ".")
+						apex := strings.Join(labels[max(len(labels)-2, 0):], ".")
+						ensuredStates[host] = models.DomainState{
+							State:  "ZONE NOT IN CLOUDFLARE YET",
+							Reason: "Add " + apex + " to Cloudflare (adding a zone is manual), then run houston cloudflare repair",
+						}
+					} else if base != "" && strings.HasSuffix(host, "."+base) && h.Installation.DnsMode != "per_host" {
+						ensuredStates[host] = models.DomainState{State: "WILDCARD"}
+					} else {
+						ensuredStates[host] = models.DomainState{
+							State:  "MANUAL",
+							Reason: c.ToName + " had Cloudflare auto-config off; no DNS record exists in Cloudflare (run houston cloudflare repair to create it)",
+						}
+					}
 				}
-				ensuredStates[host] = res.State
+			case dns.TransferMoved, dns.TransferAlreadyOwned:
+				if !toAuto && tr.Drifted {
+					ensuredStates[host] = models.DomainState{
+						State:  "MANUAL",
+						Reason: c.ToName + " had Cloudflare auto-config off; existing DNS record doesn't point to this server's tunnel (run houston cloudflare repair to update it)",
+					}
+				}
+			case dns.TransferUnchanged:
+				if !toAuto {
+					ensuredStates[host] = models.DomainState{
+						State:  "MANUAL",
+						Reason: c.ToName + " had Cloudflare auto-config off; existing DNS record wasn't changed (run houston cloudflare repair to check it)",
+					}
+				}
 			}
 		}
 	}
@@ -538,7 +568,7 @@ func (h Handover) back(ctx context.Context, c models.ProjectCopy, clearHandedOve
 	err = h.DB.Tx(applyCtx, func(tx *db.Tx) error {
 		tq := models.New(tx)
 		if fromPresent && len(returning) > 0 {
-			nextDomains, nextDefault, nextStates := restoreHosts(from, to, toPresent, base, returning, ensuredStates, autoConfig && prov.Configured(), restoreForcedDefault)
+			nextDomains, nextDefault, nextStates := restoreHosts(from, to, toPresent, base, returning, ensuredStates, reconcileDNS, restoreForcedDefault)
 			updatedFrom, err := tq.SetDomains(applyCtx, models.SetDomainsParams{
 				Domains:              models.Names{V: nextDomains},
 				DefaultSubdomain:     nextDefault,
@@ -699,6 +729,11 @@ func restoreHosts(from, to models.Project, toPresent bool, base string, hosts []
 	for _, h := range hosts {
 		if own != "" && h == own {
 			defaultSub = true
+			if st, ok := ensured[h]; ok && !dnsOK(st.State) {
+				states[h] = st
+			} else {
+				delete(states, h)
+			}
 			continue
 		}
 		if !slices.Contains(custom, h) {
@@ -706,10 +741,14 @@ func restoreHosts(from, to models.Project, toPresent bool, base string, hosts []
 		}
 		if st, ok := ensured[h]; ok {
 			states[h] = st
-		} else if toPresent && to.DomainStates.V[h].State != "" {
+		} else if !from.CloudflareAutoConfig {
+			states[h] = models.DomainState{State: "MANUAL", Reason: "Cloudflare auto-config is off; manage DNS yourself"}
+		} else if toPresent && to.CloudflareAutoConfig && to.DomainStates.V[h].State != "" {
 			states[h] = to.DomainStates.V[h]
 		} else if managed {
 			states[h] = models.DomainState{State: "DNS OK"}
+		} else {
+			states[h] = models.DomainState{State: "MANUAL", Reason: "Cloudflare isn't connected"}
 		}
 	}
 	if restoreForcedDefault && len(custom) > 0 {

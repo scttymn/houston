@@ -81,8 +81,8 @@ func setUp(t *testing.T, state []map[string]any, refused bool) *world {
 		VALUES (1, 2, 1, 'equip-go', 'equip', 'aaa', 'admin', 'running')`)
 	w.cf.Zone("zbase", "svnmns.com", "active")
 	w.cf.Zone("zeq", "equipping.com", "active")
-	w.cf.Record("zbase", cloudflare.Record{Name: "equip.svnmns.com", Type: "CNAME", Comment: "managed-by:houston project:equip-go"})
-	w.cf.Record("zeq", cloudflare.Record{Name: "equipping.com", Type: "CNAME", Comment: "managed-by:houston project:equip-go"})
+	w.cf.Record("zbase", cloudflare.Record{Name: "equip.svnmns.com", Type: "CNAME", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:equip-go"})
+	w.cf.Record("zeq", cloudflare.Record{Name: "equipping.com", Type: "CNAME", Content: "tun.cfargotunnel.com", Proxied: true, Comment: "managed-by:houston project:equip-go"})
 	raw, _ := json.Marshal(state)
 	w.docker.On(dockercmdtest.OK(string(raw)), "exec", "kamal-proxy", "cat")
 	if refused {
@@ -338,36 +338,85 @@ func TestForwardSkipsRecordsWhenAutoConfigOff(t *testing.T) {
 }
 
 func TestBackSkipsRecordsWhenAutoConfigOff(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		disableID int
-	}{
-		{"copy project auto-config off", 2},
-		{"source project auto-config off", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := setUp(t, []map[string]any{
-				service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
-				service("equip-web", []string{"equip.svnmns.com", "equipping.com"}, newTarget, "/up"),
-			}, false)
-			w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip.svnmns.com","equipping.com"]', handed_over_at = CURRENT_TIMESTAMP`)
-			w.db.Write.Exec(`UPDATE projects SET cloudflare_auto_config = 0 WHERE id = ?`, tc.disableID)
-			w.load(t)
+	ctx := context.Background()
 
-			if err := w.h.Back(context.Background(), w.copy); err != nil {
+	t.Run("copy project auto-config off reconciles returned records to source", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equipping.com"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE projects SET domains = '[]', cloudflare_auto_config = 1 WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET cloudflare_auto_config = 0, domain_states = '{"equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"}}' WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip.svnmns.com","equipping.com"]', handed_over_at = CURRENT_TIMESTAMP`)
+		for _, zone := range []string{"zbase", "zeq"} {
+			rec := w.cf.Records(zone)[0]
+			if err := w.cf.Client().Patch(ctx, "/zones/"+zone+"/dns_records/"+rec.ID, map[string]string{"comment": "managed-by:houston project:equip"}, nil); err != nil {
 				t.Fatal(err)
 			}
-			moves := strings.Split(w.scripts()[0], " && ")
-			matches(t, `^kamal-proxy deploy equip-go-web --target `+oldTarget+` --host equip-go\.svnmns\.com --host equip\.svnmns\.com --host equipping\.com `, moves[2])
-			if calls := w.cf.Calls(); len(calls) != 0 {
-				t.Errorf("Cloudflare called with auto-config off: %v", calls)
+		}
+		w.load(t)
+
+		if err := w.h.Back(ctx, w.copy); err != nil {
+			t.Fatal(err)
+		}
+		moves := strings.Split(w.scripts()[0], " && ")
+		matches(t, `^kamal-proxy deploy equip-go-web --target `+oldTarget+` --host equip-go\.svnmns\.com --host equip\.svnmns\.com --host equipping\.com `, moves[2])
+		if w.comment("zbase") != "managed-by:houston project:equip-go" || w.comment("zeq") != "managed-by:houston project:equip-go" {
+			t.Errorf("records not reconciled to source: zbase=%+v zeq=%+v", w.cf.Records("zbase"), w.cf.Records("zeq"))
+		}
+		from, err := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := from.DomainStates.V["equipping.com"]; st.State != "DNS OK" {
+			t.Errorf("source domain_states[equipping.com] = %+v, want DNS OK", st)
+		}
+		w.load(t)
+		if len(w.copy.HandedOver.V) != 0 || w.copy.HandedOverAt.Valid {
+			t.Errorf("copy not cleared: %+v", w.copy)
+		}
+	})
+
+	t.Run("source project auto-config off", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equipping.com"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip.svnmns.com","equipping.com"]', handed_over_at = CURRENT_TIMESTAMP`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '[]', cloudflare_auto_config = 0 WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET cloudflare_auto_config = 1, domain_states = '{"equipping.com":{"state":"DNS OK"}}' WHERE id = 2`)
+		for _, zone := range []string{"zbase", "zeq"} {
+			rec := w.cf.Records(zone)[0]
+			if err := w.cf.Client().Patch(ctx, "/zones/"+zone+"/dns_records/"+rec.ID, map[string]string{"comment": "managed-by:houston project:equip"}, nil); err != nil {
+				t.Fatal(err)
 			}
-			w.load(t)
-			if len(w.copy.HandedOver.V) != 0 || w.copy.HandedOverAt.Valid {
-				t.Errorf("copy not cleared: %+v", w.copy)
-			}
-		})
-	}
+		}
+		w.load(t)
+		callsBefore := len(w.cf.Calls())
+
+		if err := w.h.Back(ctx, w.copy); err != nil {
+			t.Fatal(err)
+		}
+		moves := strings.Split(w.scripts()[0], " && ")
+		matches(t, `^kamal-proxy deploy equip-go-web --target `+oldTarget+` --host equip-go\.svnmns\.com --host equip\.svnmns\.com --host equipping\.com `, moves[2])
+		if calls := w.cf.Calls()[callsBefore:]; len(calls) != 0 {
+			t.Errorf("Cloudflare called with source auto-config off: %v", calls)
+		}
+		from, err := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := from.DomainStates.V["equipping.com"]; st.State != "MANUAL" || !strings.Contains(st.Reason, "auto-config is off") {
+			t.Errorf("source domain_states[equipping.com] = %+v, want MANUAL with auto-config off reason", st)
+		}
+		if st := from.DomainStates.V["equip.svnmns.com"]; st.State != "MANUAL" || !strings.Contains(st.Reason, "auto-config is off") {
+			t.Errorf("source domain_states[equip.svnmns.com] = %+v, want MANUAL with auto-config off reason", st)
+		}
+		w.load(t)
+		if len(w.copy.HandedOver.V) != 0 || w.copy.HandedOverAt.Valid {
+			t.Errorf("copy not cleared: %+v", w.copy)
+		}
+	})
 }
 
 func TestCopyHandoverDomainOwnershipScenarios(t *testing.T) {
@@ -1480,6 +1529,293 @@ func TestCopyDeletionPreservesOtherProjectRecords(t *testing.T) {
 			t.Errorf("equipping.com comment = %q, want managed-by:houston project:equip-go", rec.Comment)
 		}
 	})
+
+	t.Run("Undo with copy auto-config off and source auto-config on reconciles returned records before copy deletion", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equipping.com", "copy-only.equipping.com"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE projects SET domains = '[]', cloudflare_auto_config = 1 WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["equipping.com","copy-only.equipping.com"]', cloudflare_auto_config = 0, domain_states = '{"equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"copy-only.equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"}}' WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip.svnmns.com","equipping.com"]', handed_over_at = CURRENT_TIMESTAMP WHERE id = 1`)
+		for _, z := range []string{"zbase", "zeq"} {
+			rec := w.cf.Records(z)[0]
+			if err := w.cf.Client().Patch(ctx, "/zones/"+z+"/dns_records/"+rec.ID, map[string]any{
+				"content": "tun.cfargotunnel.com",
+				"proxied": true,
+				"comment": "managed-by:houston project:equip",
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.cf.Record("zbase", cloudflare.Record{
+			Name:    "copy-only.svnmns.com",
+			Type:    "CNAME",
+			Content: "tun.cfargotunnel.com",
+			Proxied: true,
+			Comment: "managed-by:houston project:equip",
+		})
+		w.cf.Record("zeq", cloudflare.Record{
+			Name:    "copy-only.equipping.com",
+			Type:    "CNAME",
+			Content: "tun.cfargotunnel.com",
+			Proxied: true,
+			Comment: "managed-by:houston project:equip",
+		})
+		w.load(t)
+
+		deletion, err := w.h.Undo(ctx, w.copy, "equip", "admin", time.Now())
+		if err != nil {
+			t.Fatalf("Undo: %v", err)
+		}
+
+		zbase := recordByName(w.cf.Records("zbase"))
+		if rec, ok := zbase["equip.svnmns.com"]; !ok || rec.Comment != "managed-by:houston project:equip-go" {
+			t.Errorf("equip.svnmns.com right after Undo = %+v (ok=%v), want project:equip-go", rec, ok)
+		}
+		if rec, ok := zbase["copy-only.svnmns.com"]; !ok || rec.Comment != "managed-by:houston project:equip" {
+			t.Errorf("copy-only.svnmns.com right after Undo = %+v (ok=%v), want preserved project:equip", rec, ok)
+		}
+		zeq := recordByName(w.cf.Records("zeq"))
+		if rec, ok := zeq["equipping.com"]; !ok || rec.Comment != "managed-by:houston project:equip-go" {
+			t.Errorf("equipping.com right after Undo = %+v (ok=%v), want project:equip-go", rec, ok)
+		}
+		if rec, ok := zeq["copy-only.equipping.com"]; !ok || rec.Comment != "managed-by:houston project:equip" {
+			t.Errorf("copy-only.equipping.com right after Undo = %+v (ok=%v), want preserved project:equip", rec, ok)
+		}
+		from, err := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := from.DomainStates.V["equipping.com"]; st.State != "DNS OK" {
+			t.Errorf("source domain_states[equipping.com] = %+v, want DNS OK", st)
+		}
+
+		runCopyDeletion(t, w, deletion.ID)
+
+		zbase = recordByName(w.cf.Records("zbase"))
+		if rec, ok := zbase["equip.svnmns.com"]; !ok || rec.Comment != "managed-by:houston project:equip-go" {
+			t.Errorf("equip.svnmns.com after copy deletion = %+v (ok=%v), want project:equip-go", rec, ok)
+		}
+		if _, ok := zbase["copy-only.svnmns.com"]; !ok {
+			t.Errorf("copy-only.svnmns.com was deleted despite copy auto-config off: %+v", zbase)
+		}
+		zeq = recordByName(w.cf.Records("zeq"))
+		if rec, ok := zeq["equipping.com"]; !ok || rec.Comment != "managed-by:houston project:equip-go" {
+			t.Errorf("equipping.com after copy deletion = %+v (ok=%v), want project:equip-go", rec, ok)
+		}
+		if _, ok := zeq["copy-only.equipping.com"]; !ok {
+			t.Errorf("copy-only.equipping.com was deleted despite copy auto-config off: %+v", zeq)
+		}
+
+		d := dns.DNS{Installation: w.h.Installation, API: w.cf.URL}
+		if res := d.EnsureDomain(ctx, from, "equipping.com"); res.State.State != "DNS OK" {
+			t.Errorf("EnsureDomain on source after copy deletion = %+v, want DNS OK", res.State)
+		}
+	})
+
+	t.Run("Undo with copy auto-config off skips missing record creation, preserves foreign records, and keeps domain states truthful", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "wildcard-sub.svnmns.com", "equipping.com", "already.equipping.com", "drifted-moved.equipping.com", "drifted-owned.equipping.com", "missing.equipping.com", "other.equipping.com", "unmanaged.nozone.org"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE projects SET domains = '[]', cloudflare_auto_config = 1 WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["wildcard-sub.svnmns.com","equipping.com","already.equipping.com","drifted-moved.equipping.com","drifted-owned.equipping.com","missing.equipping.com","other.equipping.com","unmanaged.nozone.org"]', cloudflare_auto_config = 0, domain_states = '{"wildcard-sub.svnmns.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"already.equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"drifted-moved.equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"drifted-owned.equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"missing.equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"other.equipping.com":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"},"unmanaged.nozone.org":{"state":"MANUAL","reason":"Cloudflare auto-config is off; manage DNS yourself"}}' WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["wildcard-sub.svnmns.com","equipping.com","already.equipping.com","drifted-moved.equipping.com","drifted-owned.equipping.com","missing.equipping.com","other.equipping.com","unmanaged.nozone.org"]', handed_over_at = CURRENT_TIMESTAMP WHERE id = 1`)
+		rec := w.cf.Records("zeq")[0]
+		if err := w.cf.Client().Patch(ctx, "/zones/zeq/dns_records/"+rec.ID, map[string]any{
+			"content": "tun.cfargotunnel.com",
+			"proxied": true,
+			"comment": "managed-by:houston project:equip",
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		w.cf.Record("zeq", cloudflare.Record{
+			Name:    "already.equipping.com",
+			Type:    "CNAME",
+			Content: "tun.cfargotunnel.com",
+			Proxied: true,
+			Comment: "managed-by:houston project:equip-go",
+		})
+		w.cf.Record("zeq", cloudflare.Record{
+			Name:    "drifted-moved.equipping.com",
+			Type:    "CNAME",
+			Content: "other.example.net",
+			Proxied: true,
+			Comment: "managed-by:houston project:equip",
+		})
+		w.cf.Record("zeq", cloudflare.Record{
+			Name:    "drifted-owned.equipping.com",
+			Type:    "CNAME",
+			Content: "tun.cfargotunnel.com",
+			Proxied: false,
+			Comment: "managed-by:houston project:equip-go",
+		})
+		w.cf.Record("zeq", cloudflare.Record{
+			Name:    "other.equipping.com",
+			Type:    "CNAME",
+			Content: "tun.cfargotunnel.com",
+			Proxied: true,
+			Comment: "managed-by:houston project:other",
+		})
+		w.load(t)
+		callsBefore := len(w.cf.Calls())
+
+		if _, err := w.h.Undo(ctx, w.copy, "equip", "admin", time.Now()); err != nil {
+			t.Fatalf("Undo: %v", err)
+		}
+
+		for _, call := range w.cf.Calls()[callsBefore:] {
+			if strings.HasPrefix(call, "POST ") || strings.HasPrefix(call, "DELETE ") {
+				t.Errorf("Undo created or deleted a Cloudflare record with copy auto-config off: %s", call)
+			}
+		}
+		zeq := recordByName(w.cf.Records("zeq"))
+		if r, ok := zeq["equipping.com"]; !ok || r.Comment != "managed-by:houston project:equip-go" {
+			t.Errorf("equipping.com = %+v (ok=%v), want project:equip-go", r, ok)
+		}
+		if r, ok := zeq["already.equipping.com"]; !ok || r.Comment != "managed-by:houston project:equip-go" {
+			t.Errorf("already.equipping.com = %+v (ok=%v), want project:equip-go", r, ok)
+		}
+		if r, ok := zeq["drifted-moved.equipping.com"]; !ok || r.Comment != "managed-by:houston project:equip-go" || r.Content != "other.example.net" {
+			t.Errorf("drifted-moved.equipping.com = %+v (ok=%v), want comment moved and content preserved", r, ok)
+		}
+		if r, ok := zeq["drifted-owned.equipping.com"]; !ok || r.Comment != "managed-by:houston project:equip-go" || r.Proxied {
+			t.Errorf("drifted-owned.equipping.com = %+v (ok=%v), want preserved unproxied record", r, ok)
+		}
+		if _, created := zeq["missing.equipping.com"]; created {
+			t.Errorf("Undo created missing.equipping.com despite copy auto-config off: %+v", zeq)
+		}
+		if r, ok := zeq["other.equipping.com"]; !ok || r.Comment != "managed-by:houston project:other" {
+			t.Errorf("other.equipping.com = %+v (ok=%v), want preserved project:other", r, ok)
+		}
+		if _, created := recordByName(w.cf.Records("zbase"))["wildcard-sub.svnmns.com"]; created {
+			t.Errorf("Undo created wildcard-sub.svnmns.com: %+v", w.cf.Records("zbase"))
+		}
+
+		from, err := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := from.DomainStates.V["equipping.com"]; st.State != "DNS OK" {
+			t.Errorf("equipping.com state = %+v, want DNS OK", st)
+		}
+		if st := from.DomainStates.V["already.equipping.com"]; st.State != "DNS OK" {
+			t.Errorf("already.equipping.com state = %+v, want DNS OK", st)
+		}
+		if st := from.DomainStates.V["drifted-moved.equipping.com"]; st.State != "MANUAL" || !strings.Contains(st.Reason, "tunnel") {
+			t.Errorf("drifted-moved.equipping.com state = %+v, want MANUAL mentioning tunnel", st)
+		}
+		if st := from.DomainStates.V["drifted-owned.equipping.com"]; st.State != "MANUAL" || !strings.Contains(st.Reason, "tunnel") {
+			t.Errorf("drifted-owned.equipping.com state = %+v, want MANUAL mentioning tunnel", st)
+		}
+		if st := from.DomainStates.V["wildcard-sub.svnmns.com"]; st.State != "WILDCARD" {
+			t.Errorf("wildcard-sub.svnmns.com state = %+v, want WILDCARD", st)
+		}
+		if st := from.DomainStates.V["missing.equipping.com"]; st.State != "MANUAL" || strings.Contains(st.Reason, "manage DNS yourself") {
+			t.Errorf("missing.equipping.com state = %+v, want truthful MANUAL state", st)
+		}
+		if st := from.DomainStates.V["other.equipping.com"]; st.State != "MANUAL" || strings.Contains(st.Reason, "manage DNS yourself") {
+			t.Errorf("other.equipping.com state = %+v, want truthful MANUAL state", st)
+		}
+		if st := from.DomainStates.V["unmanaged.nozone.org"]; st.State != "ZONE NOT IN CLOUDFLARE YET" || !strings.Contains(st.Reason, "Add nozone.org to Cloudflare") {
+			t.Errorf("unmanaged.nozone.org state = %+v, want ZONE NOT IN CLOUDFLARE YET mentioning nozone.org", st)
+		}
+	})
+
+	t.Run("Undo with copy auto-config off rolls back rewritten comment when a later host fails", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equipping.com"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE projects SET domains = '[]', cloudflare_auto_config = 1 WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["equipping.com"]', cloudflare_auto_config = 0 WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip.svnmns.com","equipping.com"]', handed_over_at = CURRENT_TIMESTAMP WHERE id = 1`)
+		for _, z := range []string{"zbase", "zeq"} {
+			rec := w.cf.Records(z)[0]
+			if err := w.cf.Client().Patch(ctx, "/zones/"+z+"/dns_records/"+rec.ID, map[string]string{"comment": "managed-by:houston project:equip"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.load(t)
+		callsBefore := len(w.cf.Calls())
+		w.cf.FailCall("PATCH /zones/zeq/dns_records/rec2", "temporary outage")
+
+		_, err := w.h.Undo(ctx, w.copy, "equip", "admin", time.Now())
+		var refused models.Refused
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "temporary outage") {
+			t.Fatalf("Undo = %v, want Refused mentioning temporary outage", err)
+		}
+		var zbasePatches int
+		for _, call := range w.cf.Calls()[callsBefore:] {
+			if call == "PATCH /zones/zbase/dns_records/rec1" {
+				zbasePatches++
+			}
+		}
+		if zbasePatches != 2 {
+			t.Errorf("zbase PATCH count = %d, want 2 (forward + rollback); calls=%v", zbasePatches, w.cf.Calls()[callsBefore:])
+		}
+		if got := w.comment("zbase"); got != "managed-by:houston project:equip" {
+			t.Errorf("zbase comment after rollback = %q, want managed-by:houston project:equip", got)
+		}
+		if got := w.comment("zeq"); got != "managed-by:houston project:equip" {
+			t.Errorf("zeq comment after rollback = %q, want managed-by:houston project:equip", got)
+		}
+		if len(w.scripts()) != 2 {
+			t.Errorf("kamal-proxy not rolled back: scripts=%q", w.scripts())
+		}
+	})
+
+	t.Run("Undo with copy auto-config off rolls back rewritten comments when maintenance routes push fails", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"equip-go.svnmns.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equipping.com"}, newTarget, "/up"),
+		}, false)
+		w.h.Services = dns.Services{MissionControl: "http://mc:8080", Apps: "http://proxy:80"}
+		w.db.Write.Exec(`UPDATE projects SET domains = '[]', cloudflare_auto_config = 1, maintenance_since = CURRENT_TIMESTAMP WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["equipping.com"]', cloudflare_auto_config = 0 WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip.svnmns.com","equipping.com"]', handed_over_at = CURRENT_TIMESTAMP WHERE id = 1`)
+		for _, z := range []string{"zbase", "zeq"} {
+			rec := w.cf.Records(z)[0]
+			if err := w.cf.Client().Patch(ctx, "/zones/"+z+"/dns_records/"+rec.ID, map[string]string{"comment": "managed-by:houston project:equip"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.load(t)
+		callsBefore := len(w.cf.Calls())
+		w.cf.FailCall("PUT /accounts/acct/cfd_tunnel/tun/configurations", "tunnel down")
+
+		_, err := w.h.Undo(ctx, w.copy, "equip", "admin", time.Now())
+		var refused models.Refused
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "maintenance routes") {
+			t.Fatalf("Undo = %v, want Refused mentioning maintenance routes", err)
+		}
+		var zbasePatches, zeqPatches int
+		for _, call := range w.cf.Calls()[callsBefore:] {
+			if call == "PATCH /zones/zbase/dns_records/rec1" {
+				zbasePatches++
+			}
+			if call == "PATCH /zones/zeq/dns_records/rec2" {
+				zeqPatches++
+			}
+		}
+		if zbasePatches != 2 || zeqPatches != 2 {
+			t.Errorf("PATCH counts = zbase:%d zeq:%d, want 2 each (forward + rollback); calls=%v", zbasePatches, zeqPatches, w.cf.Calls()[callsBefore:])
+		}
+		if got := w.comment("zbase"); got != "managed-by:houston project:equip" {
+			t.Errorf("zbase comment after rollback = %q, want managed-by:houston project:equip", got)
+		}
+		if got := w.comment("zeq"); got != "managed-by:houston project:equip" {
+			t.Errorf("zeq comment after rollback = %q, want managed-by:houston project:equip", got)
+		}
+		from, _ := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if len(from.Domains.V) != 0 {
+			t.Errorf("source domains not rolled back: %v", from.Domains.V)
+		}
+		if len(w.scripts()) != 2 {
+			t.Errorf("kamal-proxy not rolled back: scripts=%q", w.scripts())
+		}
+	})
 }
 
 func TestForwardWaitsBrieflyForSourceDeploy(t *testing.T) {
@@ -1636,6 +1972,88 @@ func TestUndoChainedCopyWithFailedChildCopy(t *testing.T) {
 		runCopyDeletion(t, w, deletion.ID)
 		if rec, ok := recordByName(w.cf.Records("zeq"))["equipping.com"]; !ok || rec.Comment != "managed-by:houston project:shop" {
 			t.Errorf("equipping.com after store deletion = %+v (ok=%v), want managed-by:houston project:shop", rec, ok)
+		}
+	})
+}
+
+func TestBackReturnsSourceOwnDefaultSubdomain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("re-enables default_subdomain without duplicating custom domains and clears stale state when DNS is OK", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"keep.equipping.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equip-go.svnmns.com"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE installations SET dns_mode = 'per_host' WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["keep.equipping.com"]', default_subdomain = 0, cloudflare_auto_config = 1, domain_states = '{"equip-go.svnmns.com":{"state":"MANUAL","reason":"stale"}}' WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["equip-go.svnmns.com"]', default_subdomain = 1, cloudflare_auto_config = 1 WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip-go.svnmns.com"]', handed_over_at = CURRENT_TIMESTAMP WHERE id = 1`)
+		w.cf.Record("zbase", cloudflare.Record{
+			Name:    "equip-go.svnmns.com",
+			Type:    "CNAME",
+			Content: "tun.cfargotunnel.com",
+			Proxied: true,
+			Comment: "managed-by:houston project:equip",
+		})
+		inst, _ := models.New(w.db.Read).CurrentInstallation(ctx)
+		w.h.Installation = inst
+		w.load(t)
+
+		if err := w.h.Back(ctx, w.copy); err != nil {
+			t.Fatalf("Back: %v", err)
+		}
+		from, err := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !from.DefaultSubdomain {
+			t.Errorf("from.DefaultSubdomain = false, want true")
+		}
+		if !slices.Equal(from.Domains.V, []string{"keep.equipping.com"}) {
+			t.Errorf("from.Domains = %v, want [keep.equipping.com]", from.Domains.V)
+		}
+		if _, has := from.DomainStates.V["equip-go.svnmns.com"]; has {
+			t.Errorf("from.DomainStates still has equip-go.svnmns.com: %+v", from.DomainStates.V)
+		}
+		if got := recordByName(w.cf.Records("zbase"))["equip-go.svnmns.com"].Comment; got != "managed-by:houston project:equip-go" {
+			t.Errorf("equip-go.svnmns.com comment = %q, want managed-by:houston project:equip-go", got)
+		}
+	})
+
+	t.Run("records non-OK state on returned default host in per_host mode when copy had auto-config off", func(t *testing.T) {
+		w := setUp(t, []map[string]any{
+			service("equip-go-web", []string{"keep.equipping.com"}, oldTarget, "/up"),
+			service("equip-web", []string{"equip.svnmns.com", "equip-go.svnmns.com"}, newTarget, "/up"),
+		}, false)
+		w.db.Write.Exec(`UPDATE installations SET dns_mode = 'per_host' WHERE id = 1`)
+		w.db.Write.Exec(`INSERT INTO deploys (project_id, number, status, sha, ref, heartbeat_at) VALUES (1, 1, 'go', 'aaa', 'main', CURRENT_TIMESTAMP)`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["keep.equipping.com"]', default_subdomain = 0, cloudflare_auto_config = 1 WHERE id = 1`)
+		w.db.Write.Exec(`UPDATE projects SET domains = '["equip-go.svnmns.com"]', default_subdomain = 1, cloudflare_auto_config = 0 WHERE id = 2`)
+		w.db.Write.Exec(`UPDATE project_copies SET status = 'go', handed_over = '["equip-go.svnmns.com"]', handed_over_at = CURRENT_TIMESTAMP WHERE id = 1`)
+		inst, _ := models.New(w.db.Read).CurrentInstallation(ctx)
+		w.h.Installation = inst
+		w.load(t)
+
+		if err := w.h.Back(ctx, w.copy); err != nil {
+			t.Fatalf("Back: %v", err)
+		}
+		from, err := models.New(w.db.Read).ProjectByID(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !from.DefaultSubdomain || !slices.Equal(from.Domains.V, []string{"keep.equipping.com"}) {
+			t.Errorf("from after Back = default:%v domains:%v", from.DefaultSubdomain, from.Domains.V)
+		}
+		if st := from.DomainStates.V["equip-go.svnmns.com"]; st.State != "MANUAL" {
+			t.Errorf("from.DomainStates[equip-go.svnmns.com] = %+v, want MANUAL", st)
+		}
+		mgr := domains.Manager{DB: w.db, Docker: w.docker, Cloudflare: w.cf.URL}
+		sum, err := mgr.Summary(ctx, inst, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sum.Domains) == 0 || sum.Domains[0].Host != "equip-go.svnmns.com" || sum.Domains[0].State != "MANUAL" {
+			t.Errorf("Summary domains = %+v, want equip-go.svnmns.com MANUAL", sum.Domains)
 		}
 	})
 }
