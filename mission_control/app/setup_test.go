@@ -48,7 +48,7 @@ func TestSetupCode(t *testing.T) {
 	if err == nil {
 		t.Error("the replaced code still works")
 	}
-	must(t, a, `INSERT INTO users (email_address, password_digest) VALUES ('one@example.com', 'x')`)
+	must(t, a, `INSERT INTO users DEFAULT VALUES`)
 	if _, err := models.IssueSetupCode(context.Background(), a.DB); !errors.Is(err, models.ErrSetUp) {
 		t.Errorf("a code once set up: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestTasks(t *testing.T) {
 	if got := run("setup-code"); !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}\n$`).MatchString(got) {
 		t.Errorf("code %q", got)
 	}
-	must(t, a, `INSERT INTO users (email_address, password_digest) VALUES ('one@example.com', 'x')`)
+	must(t, a, `INSERT INTO users DEFAULT VALUES`)
 	if got := run("setup"); got != "cloudflare\n" {
 		t.Errorf("setup after the admin: %q", got)
 	}

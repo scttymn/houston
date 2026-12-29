@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/scttymn/gantry/auth"
-	"github.com/scttymn/gantry/token"
 	"github.com/scttymn/gantry/web"
 
 	"github.com/scttymn/houston/mission_control/app/models"
@@ -31,34 +30,18 @@ const (
 func throughTunnel(r *http.Request) bool { return r.Header.Get("Cf-Ray") != "" }
 
 func (a *App) sessionValidator(r *http.Request) (projects.SessionCheck, error) {
-	c, err := r.Cookie("session_id")
-	if err != nil || c.Value == "" {
+	signIn := a.signIn()
+	_, session, err := signIn.Session(r)
+	if errors.Is(err, auth.ErrNoSession) {
 		return nil, nil
 	}
-	digest := token.Digest(c.Value)
-	bound := "direct"
-	if throughTunnel(r) {
-		bound = "tunnel"
-	}
-	check := func(ctx context.Context) (bool, error) {
-		s, err := models.New(a.DB.Read).SessionByDigest(ctx, digest)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if s.BoundTo != bound {
-			return false, nil
-		}
-		now := time.Now()
-		return now.Before(s.CreatedAt.Add(SessionLifetime)) && now.Before(s.LastSeenAt.Add(SessionIdle)), nil
-	}
-	valid, err := check(r.Context())
-	if err != nil || !valid {
+	if err != nil {
 		return nil, err
 	}
-	return check, nil
+	return func(ctx context.Context) (bool, error) {
+		live, err := signIn.LiveSessions(ctx, []int64{session.ID})
+		return live[session.ID], err
+	}, nil
 }
 
 func (a *App) signIn() *auth.Auth {
