@@ -30,7 +30,7 @@ func TestSchemaIsCurrent(t *testing.T) {
 func TestMigration00012BackfillsDNSInitialized(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
-	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+	if _, err := migrations.Rollback(ctx, d, 2); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -62,7 +62,7 @@ func TestMigration00012BackfillsDNSInitialized(t *testing.T) {
 func TestMigration00012BackfillsHandedOverDomains(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
-	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+	if _, err := migrations.Rollback(ctx, d, 2); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -103,7 +103,7 @@ func TestMigration00012BackfillsHandedOverDomains(t *testing.T) {
 func TestMigration00012KeepsDomainsOfDeletedCopy(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
-	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+	if _, err := migrations.Rollback(ctx, d, 2); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -147,7 +147,7 @@ func TestMigration00012KeepsDomainsOfDeletedCopy(t *testing.T) {
 func TestMigration00012KeepsReclaimedDomainOfLiveCopy(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
-	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+	if _, err := migrations.Rollback(ctx, d, 2); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -204,7 +204,7 @@ func TestMigration00012KeepsReclaimedDomainOfLiveCopy(t *testing.T) {
 func TestMigration00012BackfillsChainedCopyWithDeletedMiddle(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
-	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+	if _, err := migrations.Rollback(ctx, d, 2); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -267,7 +267,7 @@ func TestMigration00012BackfillsChainedCopyWithDeletedMiddle(t *testing.T) {
 func TestMigration00012UsesSourceDeployEvidence(t *testing.T) {
 	ctx := context.Background()
 	d := test.DB(t)
-	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+	if _, err := migrations.Rollback(ctx, d, 2); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -481,4 +481,49 @@ func TestMigration00012UsesSourceDeployEvidence(t *testing.T) {
 	check(44, `["keep-co.com"]`, `{"keep-co.com":{"state":"DNS OK"}}`)
 	check(45, `["mid-keep.com"]`, `{"mid-keep.com":{"state":"DNS OK"}}`)
 	check(46, `["chain-ok.com"]`, "")
+}
+
+func TestMigration00013MovesEmailsToIdentities(t *testing.T) {
+	ctx := context.Background()
+	d := test.DB(t)
+	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := d.Write.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	signIn := func(table string) (got string) {
+		t.Helper()
+		if err := d.Read.QueryRow(`SELECT group_concat(email_address || ':' || password_digest) FROM ` + table).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	exec(`INSERT INTO users (id, email_address, password_digest) VALUES (1, 'one@example.com', 'first')`)
+	exec(`INSERT INTO sessions (user_id, token_digest, created_at, last_seen_at) VALUES (1, 'digest', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	if err := migrations.Up(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if got := signIn("auth_identities"); got != "one@example.com:first" {
+		t.Errorf("after the move: %q", got)
+	}
+	signedIn := func(when string) {
+		t.Helper()
+		var sessions int
+		if err := d.Read.QueryRow(`SELECT count(*) FROM sessions WHERE user_id = 1 AND token_digest = 'digest'`).Scan(&sessions); err != nil || sessions != 1 {
+			t.Errorf("%s: %d sessions kept, want 1 (%v)", when, sessions, err)
+		}
+	}
+	signedIn("after the move")
+	exec(`UPDATE users SET password_digest = 'second' WHERE id = 1`)
+	if _, err := migrations.Rollback(ctx, d, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := signIn("users"); got != "one@example.com:second" {
+		t.Errorf("after going back: %q", got)
+	}
+	signedIn("after going back")
 }

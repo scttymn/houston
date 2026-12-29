@@ -17,6 +17,7 @@ import (
 	"github.com/scttymn/houston/mission_control/app"
 	"github.com/scttymn/houston/mission_control/app/services/cloudflare/cloudflaretest"
 	"github.com/scttymn/houston/mission_control/app/services/systemstatus"
+	"github.com/scttymn/houston/mission_control/test"
 )
 
 const password = "correct horse battery"
@@ -44,9 +45,7 @@ func admin(t *testing.T) (*app.App, *browser) {
 	t.Helper()
 	a := newApp(t)
 	digest, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
-	if _, err := a.DB.Write.Exec(`INSERT INTO users (email_address, password_digest) VALUES ('one@example.com', ?)`, string(digest)); err != nil {
-		t.Fatal(err)
-	}
+	test.SignInUser(t, a.DB, "one@example.com", string(digest))
 	return a, &browser{t: t, h: a.Handler(), addr: "192.168.0.20"}
 }
 

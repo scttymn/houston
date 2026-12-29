@@ -141,8 +141,10 @@ func (a Admin) Save(ctx context.Context, d *db.DB, now time.Time) (int64, error)
 		case used != 1:
 			return FieldErrors{"base": {"Setup was already completed. Sign in instead."}}
 		}
-		user, err = q.AddUser(ctx, AddUserParams{EmailAddress: auth.Normalize(a.EmailAddress), PasswordDigest: digest, CreatedAt: now, UpdatedAt: now})
-		return err
+		if user, err = q.AddUser(ctx, now); err != nil {
+			return err
+		}
+		return (&auth.Auth{DB: d}).AddEmail(ctx, tx, user, a.EmailAddress, digest)
 	})
 	return user, err
 }

@@ -20,10 +20,4 @@ INSERT INTO setup_codes (code_digest) VALUES (?);
 DELETE FROM setup_codes WHERE id = ?;
 
 -- name: AddUser :one
-INSERT INTO users (email_address, password_digest, created_at, updated_at) VALUES (?, ?, ?, ?) RETURNING id;
-
--- name: SessionByDigest :one
-SELECT s.bound_to, s.created_at, s.last_seen_at
-FROM sessions s
-JOIN users u ON u.id = s.user_id
-WHERE s.token_digest = ?;
+INSERT INTO users (created_at, updated_at) VALUES (sqlc.arg(now), sqlc.arg(now)) RETURNING id;

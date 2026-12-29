@@ -7,14 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	_ "github.com/scttymn/gantry/db"
 )
 
 func makeDB(t *testing.T, path, value string) {
 	t.Helper()
 	os.MkdirAll(filepath.Dir(path), 0o755)
-	d, err := sql.Open("sqlite", fileURI(path)+"?_pragma=journal_mode(WAL)")
+	d, err := sql.Open("sqlite3", fileURI(path)+"?_journal_mode=WAL")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +27,7 @@ func makeDB(t *testing.T, path, value string) {
 
 func value(t *testing.T, path string) string {
 	t.Helper()
-	d, err := sql.Open("sqlite", fileURI(path)+"?mode=ro")
+	d, err := sql.Open("sqlite3", fileURI(path)+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,5 +91,54 @@ func TestCopySQLiteTroubles(t *testing.T) {
 	}
 	if len(report.SQLite) != 1 || len(report.Warnings) != 1 || report.Warnings[0] != "app/line\nbreak.db: its name has a line break, so its live file is backed up as well" {
 		t.Errorf("copied %+v, warnings %q", report.SQLite, report.Warnings)
+	}
+}
+
+func TestCopySQLiteWhileTheAppWrites(t *testing.T) {
+	data, out := t.TempDir(), t.TempDir()
+	path := filepath.Join(data, "app", "live.db")
+	makeDB(t, path, "committed")
+	app, err := sql.Open("sqlite3", fileURI(path)+"?_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	for _, stmt := range []string{
+		`CREATE VIRTUAL TABLE search USING fts5(body)`,
+		`INSERT INTO search VALUES ('grain valley')`,
+		`CREATE VIRTUAL TABLE places USING rtree(id, west, east)`,
+		`INSERT INTO places VALUES (1, 0, 10)`,
+	} {
+		if _, err := app.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	tx, err := app.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE t SET v = 'half done'`); err != nil {
+		t.Fatal(err)
+	}
+	if report := CopySQLite(data, out); len(report.Errors) > 0 || len(report.SQLite) != 1 {
+		t.Fatalf("report %+v", report)
+	}
+	copied := filepath.Join(out, "sqlite", "1.sqlite3")
+	if v := value(t, copied); v != "committed" {
+		t.Errorf("the copy has %q", v)
+	}
+	d, err := sql.Open("sqlite3", fileURI(copied)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var found, near int
+	var sound string
+	if err := d.QueryRow(`SELECT (SELECT count(*) FROM search WHERE search MATCH 'valley'), (SELECT count(*) FROM places WHERE west < 5)`).Scan(&found, &near); err != nil || found != 1 || near != 1 {
+		t.Errorf("search finds %d, places %d (%v)", found, near, err)
+	}
+	if err := d.QueryRow(`PRAGMA integrity_check`).Scan(&sound); err != nil || sound != "ok" {
+		t.Errorf("the copy: %q %v", sound, err)
 	}
 }

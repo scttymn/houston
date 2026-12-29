@@ -20,23 +20,11 @@ func (q *Queries) AddSetupCode(ctx context.Context, codeDigest string) error {
 }
 
 const addUser = `-- name: AddUser :one
-INSERT INTO users (email_address, password_digest, created_at, updated_at) VALUES (?, ?, ?, ?) RETURNING id
+INSERT INTO users (created_at, updated_at) VALUES (?1, ?1) RETURNING id
 `
 
-type AddUserParams struct {
-	EmailAddress   string
-	PasswordDigest string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-}
-
-func (q *Queries) AddUser(ctx context.Context, arg AddUserParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, addUser,
-		arg.EmailAddress,
-		arg.PasswordDigest,
-		arg.CreatedAt,
-		arg.UpdatedAt,
-	)
+func (q *Queries) AddUser(ctx context.Context, now time.Time) (int64, error) {
+	row := q.db.QueryRowContext(ctx, addUser, now)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -71,26 +59,6 @@ func (q *Queries) LiveRunners(ctx context.Context, lastSeenAt time.Time) (int64,
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const sessionByDigest = `-- name: SessionByDigest :one
-SELECT s.bound_to, s.created_at, s.last_seen_at
-FROM sessions s
-JOIN users u ON u.id = s.user_id
-WHERE s.token_digest = ?
-`
-
-type SessionByDigestRow struct {
-	BoundTo    string
-	CreatedAt  time.Time
-	LastSeenAt time.Time
-}
-
-func (q *Queries) SessionByDigest(ctx context.Context, tokenDigest string) (SessionByDigestRow, error) {
-	row := q.db.QueryRowContext(ctx, sessionByDigest, tokenDigest)
-	var i SessionByDigestRow
-	err := row.Scan(&i.BoundTo, &i.CreatedAt, &i.LastSeenAt)
-	return i, err
 }
 
 const setupCodes = `-- name: SetupCodes :many

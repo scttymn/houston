@@ -20,6 +20,15 @@ type ApiToken struct {
 	UpdatedAt   time.Time
 }
 
+type AuthIdentity struct {
+	Provider       string
+	Subject        string
+	UserID         int64
+	EmailAddress   string
+	PasswordDigest string
+	VerifiedAt     int64
+}
+
 type BackupRun struct {
 	ID               int64
 	ProjectID        int64
@@ -273,8 +282,8 @@ type StorageLocation struct {
 
 type User struct {
 	ID             int64
-	EmailAddress   string
-	PasswordDigest string
+	EmailAddress   sql.NullString
+	PasswordDigest sql.NullString
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/scttymn/houston/mission_control/config"
 	"github.com/scttymn/houston/mission_control/db/migrations"
+	"github.com/scttymn/houston/mission_control/test"
 )
 
 func TestTaskReadsEncrypted(t *testing.T) {
@@ -68,10 +69,7 @@ func TestServeClosesResourceWebSocket(t *testing.T) {
 		d.Close()
 		t.Fatal(err)
 	}
-	if _, err := d.Write.Exec(`INSERT INTO users (email_address, password_digest) VALUES ('one@example.com', ?)`, string(digest)); err != nil {
-		d.Close()
-		t.Fatal(err)
-	}
+	test.SignInUser(t, d, "one@example.com", string(digest))
 	if _, err := d.Write.Exec(`INSERT INTO projects (name, app_service, services, domains, domain_states, volumes, health, port, backup_schedule, details) VALUES ('shop', 'web', '["web"]', '[]', '{}', '[]', '/', 80, 'daily 03:00', '{}')`); err != nil {
 		d.Close()
 		t.Fatal(err)

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ $# -eq 3 ] || { echo "usage: bin/build-cli OS ARCH OUT" >&2; exit 2; }
+version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+exec docker compose --progress quiet run --rm -e CGO_ENABLED=0 -e GOOS="$1" -e GOARCH="$2" cli \
+  go build -trimpath -ldflags "-X github.com/scttymn/houston/internal/cli.version=$version" -o "$3" ./cmd/houston

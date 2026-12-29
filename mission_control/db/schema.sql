@@ -6,6 +6,18 @@ CREATE TABLE api_tokens (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE auth_identities (
+  provider text NOT NULL,
+  subject text NOT NULL,
+  user_id bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  email_address text NOT NULL DEFAULT '',
+  password_digest text NOT NULL DEFAULT '',
+  verified_at bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (provider, subject),
+  UNIQUE (provider, user_id),
+  CHECK (provider <> 'email' OR subject = email_address),
+  CHECK (provider = 'email' OR password_digest = '')
+);
 CREATE TABLE backup_runs (
   id INTEGER PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES projects (id),
@@ -241,8 +253,8 @@ CREATE TABLE storage_locations (
 );
 CREATE TABLE users (
   id INTEGER PRIMARY KEY,
-  email_address TEXT NOT NULL UNIQUE,
-  password_digest TEXT NOT NULL,
+  email_address TEXT UNIQUE,
+  password_digest TEXT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -265,3 +277,16 @@ CREATE INDEX project_deletions_project ON project_deletions (project_id);
 CREATE INDEX project_hosts_project_id ON project_hosts (project_id);
 CREATE UNIQUE INDEX server_updates_one_running ON server_updates (status) WHERE status = 'running';
 CREATE INDEX sessions_user ON sessions (user_id);
+CREATE TRIGGER users_email_added_by_old_version AFTER INSERT ON users WHEN NEW.email_address IS NOT NULL
+BEGIN
+  INSERT INTO auth_identities (provider, subject, user_id, email_address, password_digest, verified_at)
+  VALUES ('email', NEW.email_address, NEW.id, NEW.email_address, COALESCE(NEW.password_digest, ''), unixepoch());
+END;
+CREATE TRIGGER users_email_changed_by_old_version AFTER UPDATE OF email_address, password_digest ON users WHEN NEW.email_address IS NOT NULL
+BEGIN
+  UPDATE auth_identities SET
+    subject = CASE WHEN NEW.email_address IS NOT OLD.email_address THEN NEW.email_address ELSE subject END,
+    email_address = CASE WHEN NEW.email_address IS NOT OLD.email_address THEN NEW.email_address ELSE email_address END,
+    password_digest = CASE WHEN NEW.password_digest IS NOT OLD.password_digest THEN COALESCE(NEW.password_digest, '') ELSE password_digest END
+  WHERE provider = 'email' AND user_id = NEW.id;
+END;

@@ -11,7 +11,7 @@ vm() { orb -m "$machine" -u root "$@"; }
 
 arch=$(uname -m); [ "$arch" = x86_64 ] && arch=amd64
 [ -x "$repo/.houston/houston-mac" ] ||
-  (cd "$repo" && docker compose --progress quiet run --rm -e GOOS=darwin -e GOARCH="$arch" cli go build -o .houston/houston-mac ./cmd/houston) || { bad "building the Mac CLI"; exit 1; }
+  "$repo/bin/build-cli" darwin "$arch" .houston/houston-mac || { bad "building the Mac CLI"; exit 1; }
 tmp_home=$(mktemp -d)
 trap 'rm -rf "$tmp_home"' EXIT
 houston() { (cd "$tmp_home" && HOME="$tmp_home" "$repo/.houston/houston-mac" "$@"); }

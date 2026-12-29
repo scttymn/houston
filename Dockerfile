@@ -4,6 +4,8 @@ COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libe
 ENV CGO_ENABLED=0
 
 FROM base AS dev
+ENV CGO_ENABLED=1 CGO_CFLAGS="-O2 -g -DSQLITE_SOUNDEX -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_ENABLE_OFFSET_SQL_FUNC -DSQLITE_ENABLE_DBPAGE_VTAB -DSQLITE_ENABLE_GEOPOLY" \
+    GOFLAGS="-tags=nodynamic,timetzdata,netgo,osusergo,sqlite_omit_load_extension,sqlite_fts5,sqlite_math_functions,sqlite_dbstat,sqlite_stat4"
 CMD ["bash"]
 
 FROM base AS release-build

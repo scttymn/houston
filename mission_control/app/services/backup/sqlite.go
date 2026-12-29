@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 const (
@@ -126,7 +128,7 @@ func CopySQLite(data, out string) Report {
 var globEscape = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
 func copyDatabase(from, to string) error {
-	d, err := sql.Open("sqlite", fileURI(from)+"?mode=ro&_pragma=busy_timeout(10000)")
+	d, err := sql.Open("sqlite3", fileURI(from)+"?mode=ro&_busy_timeout=10000")
 	if err != nil {
 		return err
 	}
