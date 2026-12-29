@@ -20,7 +20,7 @@ install/test/install-bind.sh                        # where port 3000 listens, i
 install/test/install-ssh-key.sh                     # houston's SSH key, in a container
 ```
 - Don't install Go on the host.
-- `bin/release` builds the CLI for all four platforms into `dist/`, and `bin/install` puts this machine's in `~/.local/bin`.
+- `bin/release` builds the CLI for all four platforms into `dist/`, and `bin/install` puts this machine's in `~/.local/bin`. Scripts build it with `bin/build-cli OS ARCH OUT`.
 
 ## How changes are made
 - **Tests first.** Write the failing tests for the plan's rows, see them fail for the right reason, then implement until they pass. Then break the code on purpose (mutation check) to prove the tests catch it. A behaviour without a test that fails when it breaks isn't done.

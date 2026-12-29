@@ -83,6 +83,27 @@ func TestHoustonPassesStrict(t *testing.T) {
 	})
 }
 
+func TestOnlyBuildCLIBuildsTheCLI(t *testing.T) {
+	for _, dir := range []string{"bin", "install", ".github", "mission_control/bin"} {
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || p == "bin/build-cli" {
+				return err
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(data), "./cmd/houston") {
+				t.Errorf("%s builds the CLI itself; call bin/build-cli, which builds it without cgo for any OS", p)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func reportHashComments(t *testing.T, file, text string, isDockerfile bool) {
 	t.Helper()
 	for i, line := range strings.Split(text, "\n") {

@@ -16,7 +16,7 @@ got=$(code_of "https://$app.$base/")
 
 echo "== the Mac's houston, and a token the admin would make in Settings › API tokens"
 arch=$(uname -m); [ "$arch" = x86_64 ] && arch=amd64
-(cd "$repo" && docker compose --progress quiet run --rm -e GOOS=darwin -e GOARCH="$arch" cli go build -o .houston/houston-mac ./cmd/houston) || { bad "building the Mac CLI"; exit 1; }
+"$repo/bin/build-cli" darwin "$arch" .houston/houston-mac || { bad "building the Mac CLI"; exit 1; }
 houston() { (cd "$tmp_home" && HOME="$tmp_home" "$repo/.houston/houston-mac" "$@"); }
 tmp_home=$(mktemp -d)
 trap 'rm -rf "$tmp_home"' EXIT
