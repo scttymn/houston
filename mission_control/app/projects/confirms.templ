@@ -33,7 +33,7 @@ templ SnapshotsFrame(s Snapshots) {
 			<p class="panel__row panel__row--muted">No backup storage yet. Set a default in Settings › Storage.</p>
 		} else {
 			<nav class="tabs" role="tablist" aria-label="Snapshots">
-				for _, tab := range [][2]string{{"auto", "Scheduled"}, {"deploy", "Pre-deploy"}, {"settings", "Settings"}} {
+				for _, tab := range [][2]string{{backup.Scheduled, "Scheduled"}, {backup.ByHand, "By hand"}, {backup.PreDeploy, "Pre-deploy"}, {"settings", "Settings"}} {
 					<a role="tab" aria-selected={ strconv.FormatBool(s.Kind == tab[0]) } class="tabs__tab" href={ templ.SafeURL(snapshotsTab(p, tab[0])) }><span class="tabs__label" data-label={ tab[1] }>{ tab[1] }</span></a>
 				}
 			</nav>
@@ -43,10 +43,13 @@ templ SnapshotsFrame(s Snapshots) {
 				<p class="panel__row"><span class="field__error">{ "Can't read snapshots: " + s.Error }</span></p>
 			} else {
 				<p class="snapshots__rule">
-					if s.Kind == "auto" {
-						{ fmt.Sprintf("%s, plus any you create. One per day is kept for %d days · kept %d / %d.", s.Schedule, p.KeepAuto, s.Counts["auto"], p.KeepAuto) }
-					} else {
-						{ fmt.Sprintf("Taken right before every deploy and restore, of the version that was running. The last %d are kept · kept %d / %d.", p.KeepDeploy, s.Counts["deploy"], p.KeepDeploy) }
+					switch s.Kind {
+						case backup.Scheduled:
+							{ fmt.Sprintf("%s. One per day is kept for %d days · kept %d / %d.", s.Schedule, p.KeepAuto, s.Counts[s.Kind], p.KeepAuto) }
+						case backup.ByHand:
+							{ fmt.Sprintf("Taken when you ask for one. The last %d are kept · kept %d / %d.", p.KeepDeploy, s.Counts[s.Kind], p.KeepDeploy) }
+						default:
+							{ fmt.Sprintf("Taken right before every deploy and restore, of the version that was running. The last %d are kept · kept %d / %d.", p.KeepDeploy, s.Counts[s.Kind], p.KeepDeploy) }
 					}
 				</p>
 				if len(s.List) == 0 {
@@ -98,7 +101,7 @@ templ snapshotSettings(s Snapshots) {
 				</form>
 				<small class="muted">Backing up to <span class="mono">{ s.Location.Name }</span>. Earlier snapshots stay where they were written.</small>
 			</dd>
-			<dt class="mono">KEEP</dt><dd>{ fmt.Sprintf("%d scheduled · %d pre-deploy", p.KeepAuto, p.KeepDeploy) }</dd>
+			<dt class="mono">KEEP</dt><dd>{ fmt.Sprintf("%d scheduled · %d by hand · %d pre-deploy", p.KeepAuto, p.KeepDeploy, p.KeepDeploy) }</dd>
 			<dt class="mono">VOLUMES</dt>
 			<dd class="plan__list">
 				if len(p.Volumes.V) == 0 {

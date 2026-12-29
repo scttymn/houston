@@ -242,6 +242,8 @@ houston snapshots --project app
 houston restore <snapshot> --confirm app --follow
 ```
 
+- **How many are kept:** one scheduled snapshot a day for 14 days (`backups.keep.auto`), the last 10 taken before a deploy or restore, and the last 10 you took by hand (`backups.keep.deploy` sets both). Each kind is counted by itself, so a deploy or the daily backup never pushes out one you took by hand.
+
 - **A restore puts back code and data together, with no downtime:**
   1. the snapshot's commit and data are prepared beside the running version
   2. a safety snapshot of the running version is taken (the way back)

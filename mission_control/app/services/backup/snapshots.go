@@ -27,6 +27,22 @@ type Snapshot struct {
 	Location string    `json:"-"`
 }
 
+const (
+	Scheduled = "auto"
+	ByHand    = "manual"
+	PreDeploy = "deploy"
+)
+
+func (s Snapshot) Group() string {
+	switch {
+	case s.Kind == "auto" && s.Reason == "manual":
+		return ByHand
+	case s.Kind == "final":
+		return PreDeploy
+	}
+	return s.Kind
+}
+
 type Unavailable string
 
 func (u Unavailable) Error() string { return string(u) }

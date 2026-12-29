@@ -14,6 +14,7 @@ import (
 	"github.com/scttymn/gantry/web"
 
 	"github.com/scttymn/houston/mission_control/app/models"
+	"github.com/scttymn/houston/mission_control/app/services/backup"
 	"github.com/scttymn/houston/mission_control/app/services/linking"
 	"github.com/scttymn/houston/mission_control/app/services/maintenance"
 )
@@ -95,7 +96,7 @@ func (c Controller) BackUp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	c.Live.Refresh(FlightBoard, "")
-	return c.back(w, r, p, "notice", "Backing up "+p.Name+".", "")
+	return c.back(w, r, p, "notice", "Backing up "+p.Name+".", "?snapshots="+backup.ByHand+"#snapshots")
 }
 
 func (c Controller) location(r *http.Request) (*models.StorageLocation, error) {

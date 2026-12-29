@@ -516,3 +516,21 @@ The snapshot goes **after Build and before Accessories**, not just before Releas
   - The equip copy and key were staged in macOS's temp dir, which the machine can't see. They're under `.houston/` now, as `deploy-through-tunnel.sh` does.
   - The first wait for the `-wal` was too short for the NFS grace period.
 - **Ready:** Mission Control 213 runs; the Go suite. rubocop, gofmt and shellcheck are clean on touched files.
+
+## Change: snapshots taken by hand are kept by themselves
+
+**Why:** `forget` went by `kind`, and a snapshot taken by hand is `kind:auto` like a scheduled one. So both shared "one per day", and a second one by hand on the same day removed the first, which could be the only good one.
+
+- `kind:auto` is now thinned by its `reason` tag, which every Houston has written, so older snapshots are covered:
+  - `reason:schedule`: `--keep-daily <keep_auto>`
+  - `reason:manual`: `--keep-last <keep_deploy>`, the rule pre-deploy snapshots have. There's no new key in `x-houston`.
+- The Snapshots panel has a tab for them, **By hand**, and **Create** opens it.
+- **Restic keeps the oldest snapshot too** while `--keep-daily` isn't filled up, so on the first days two scheduled ones from one day can stay.
+
+| # | Criterion | Test |
+|---|---|---|
+| 1 | Scheduled, by hand and pre-deploy are each forgotten by their own rule | `services/backup/run_test.go` `TestEachSortOfSnapshotIsKeptByItsOwnRule` |
+| 2 | Each tab lists and counts only its own snapshots | `app/confirms_test.go` `TestSnapshotsFrame` |
+| 3 | Create opens the By hand tab | `app/project_page_test.go` `TestProjectPageForms` |
+
+**The real run** (Docker machine, local disk, `keep` 2 / 3): four by hand on one day left the last three; three scheduled ones, a deploy and a restore removed none of them; the oldest one by hand was restored and served.

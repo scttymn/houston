@@ -203,6 +203,10 @@ func TestProjectPageForms(t *testing.T) {
 	contains(t, say("POST", "/projects/shop/backup_target", url.Values{"_method": {"patch"}, "location": {""}}), "shop backs up to nas (the default).")
 	contains(t, say("POST", "/projects/shop/backups", url.Values{}), "Backing up shop.")
 	contains(t, say("POST", "/projects/shop/backups", url.Values{}), "Backing up shop.")
+	contains(t, b.do("GET", "/projects/shop?snapshots=manual", nil).Body.String(), `src="/projects/shop/snapshots?kind=manual"`)
+	if w := b.do("POST", "/projects/shop/backups", url.Values{}); location(w) != "/projects/shop?snapshots=manual#snapshots" {
+		t.Errorf("after a backup by hand = %q", location(w))
+	}
 	var manual int
 	a.DB.Read.QueryRow(`SELECT count(*) FROM backup_runs WHERE reason = 'manual'`).Scan(&manual)
 	if manual != 1 {

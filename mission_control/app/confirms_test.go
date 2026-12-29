@@ -19,6 +19,8 @@ func withSnapshots(t *testing.T) (*app.App, *browser, *dockercmdtest.Fake) {
 	a, b := shop(t)
 	fake := a.DockerCLI.(*dockercmdtest.Fake)
 	fake.On(dockercmdtest.OK(`[{"id":"aaaa1111bbbb","short_id":"aaaa1111","time":"2026-09-29T03:00:12Z","tags":["project:shop","kind:auto","reason:schedule","sha:`+snapshotSha+`"],"summary":{"total_bytes_processed":2048}},
+		{"id":"bbbb1111aaaa","short_id":"bbbb1111","time":"2026-09-29T09:00:00Z","tags":["project:shop","kind:auto","reason:manual","sha:`+snapshotSha+`"]},
+		{"id":"bbbb2222aaaa","short_id":"bbbb2222","time":"2026-09-29T09:30:00Z","tags":["project:shop","kind:auto","reason:manual","sha:`+snapshotSha+`"]},
 		{"id":"cccc2222dddd","short_id":"cccc2222","time":"2026-09-30T10:00:00Z","tags":["project:shop","kind:deploy","reason:deploy","deploy:7","sha:`+snapshotSha+`"]},
 		{"id":"eeee3333ffff","short_id":"eeee3333","time":"2026-08-01T10:00:00Z","tags":["project:shop","kind:final","reason:delete","sha:`+snapshotSha+`"]}]`), "run")
 	return a, b, fake
@@ -34,12 +36,18 @@ func TestSnapshotsFrame(t *testing.T) {
 	}
 	contains(t, page, `<turbo-frame id="snapshots-list">`, `<a role="tab" aria-selected="true" class="tabs__tab" href="/projects/shop/snapshots">`,
 		`href="/projects/shop/snapshots?kind=deploy"><span class="tabs__label" data-label="Pre-deploy">`,
-		"Daily at 03:00 (UTC), plus any you create. One per day is kept for 14 days · kept 1 / 14.",
+		"Daily at 03:00 (UTC). One per day is kept for 14 days · kept 1 / 14.",
+		`href="/projects/shop/snapshots?kind=manual"><span class="tabs__label" data-label="By hand">`,
 		`<div class="snapshots__row" data-snapshot="aaaa1111">`, `<span>29 Sep 03:00</span>`, `<small>daily</small>`, `<span class="mono">5ade5ad</span>`,
 		`<span class="mono muted">2 KB</span>`, `href="/projects/shop/snapshots/aaaa1111/download?location=nas">Download</a>`,
 		`data-turbo-frame="_top" href="/projects/shop/restores/new?snapshot=aaaa1111&amp;location=nas">Restore</a>`)
-	if strings.Contains(page, "cccc2222") {
-		t.Error("a pre-deploy snapshot on the scheduled tab")
+	if strings.Contains(page, "cccc2222") || strings.Contains(page, "bbbb1111") {
+		t.Error("a pre-deploy or hand-made snapshot on the scheduled tab")
+	}
+	page = b.do("GET", "/projects/shop/snapshots?kind=manual", nil).Body.String()
+	contains(t, page, "The last 10 are kept · kept 2 / 10.", `data-snapshot="bbbb1111"`, `data-snapshot="bbbb2222"`, `<small>created by hand</small>`)
+	if strings.Contains(page, "aaaa1111") {
+		t.Error("a scheduled snapshot on the by-hand tab")
 	}
 	page = b.do("GET", "/projects/shop/snapshots?kind=deploy", nil).Body.String()
 	contains(t, page, "The last 10 are kept · kept 1 / 10.", `<small>before deploy #7</small>`, `data-snapshot="eeee3333"`, `<small>before it was deleted</small>`)
@@ -55,7 +63,7 @@ func TestSnapshotsFrame(t *testing.T) {
 	a2, b2 := shop(t)
 	a2.DockerCLI.(*dockercmdtest.Fake).On(dockercmdtest.Fail(1, "Fatal: unable to open repository"), "run")
 	contains(t, b2.do("GET", "/projects/shop/snapshots", nil).Body.String(), `<span class="field__error">Can&#39;t read snapshots: `)
-	contains(t, b2.do("GET", "/projects/shop/snapshots?kind=settings", nil).Body.String(), `<dt class="mono">KEEP</dt><dd>14 scheduled · 10 pre-deploy</dd>`)
+	contains(t, b2.do("GET", "/projects/shop/snapshots?kind=settings", nil).Body.String(), `<dt class="mono">KEEP</dt><dd>14 scheduled · 10 by hand · 10 pre-deploy</dd>`)
 
 	must(t, a2, `UPDATE storage_locations SET is_default = FALSE`)
 	if w := b2.do("GET", "/projects/shop/snapshots", nil); location(w) != "/setup/storage" {

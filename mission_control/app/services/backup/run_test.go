@@ -88,7 +88,7 @@ func TestBackup(t *testing.T) {
 		write + "houston.json",
 		restic,
 		"run --rm -e RESTIC_PASSWORD -e RESTIC_REPOSITORY -v houston-restic-cache:/root/.cache/restic -v houston-storage-nas:/repo " + backup.ResticImage +
-			" forget --retry-lock 10m --host houston --tag project:shop,kind:auto --group-by  --json --keep-daily 14",
+			" forget --retry-lock 10m --host houston --tag project:shop,kind:auto,reason:manual --group-by  --json --keep-last 10",
 		"volume rm -f houston-backup.shop",
 	}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
@@ -103,6 +103,33 @@ func TestBackup(t *testing.T) {
 		}
 		if strings.HasSuffix(c.String(), "/out/houston.json") && !strings.Contains(string(c.Stdin), `"project": "shop"`) {
 			t.Errorf("the manifest %s", c.Stdin)
+		}
+	}
+}
+
+func TestEachSortOfSnapshotIsKeptByItsOwnRule(t *testing.T) {
+	for _, c := range []struct{ kind, reason, want string }{
+		{"auto", "schedule", "--tag project:shop,kind:auto,reason:schedule --group-by  --json --keep-daily 5"},
+		{"auto", "manual", "--tag project:shop,kind:auto,reason:manual --group-by  --json --keep-last 3"},
+		{"deploy", "deploy", "--tag project:shop,kind:deploy --group-by  --json --keep-last 3"},
+		{"deploy", "restore", "--tag project:shop,kind:deploy --group-by  --json --keep-last 3"},
+	} {
+		d, docker, r, id := setUp(t, c.reason)
+		d.Write.Exec(`UPDATE projects SET databases = '[]', keep_auto = 5, keep_deploy = 3`)
+		d.Write.Exec(`UPDATE backup_runs SET kind = ?`, c.kind)
+		docker.On(dockercmdtest.OK(`{"sqlite":[],"warnings":[],"errors":[]}`), "run", "--rm", "--name", "houston-backup.shop.sqlite")
+		docker.On(dockercmdtest.OK(`{"message_type":"summary","snapshot_id":"5eed","total_bytes_processed":1}`), "run", "--rm", "--name", "houston-backup.shop.restic")
+		if err := r.Do(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+		var forgets []string
+		for _, ran := range docker.Ran() {
+			if _, rule, ok := strings.Cut(ran, " forget --retry-lock 10m --host houston "); ok {
+				forgets = append(forgets, rule)
+			}
+		}
+		if len(forgets) != 1 || forgets[0] != c.want {
+			t.Errorf("%s/%s: forgets %q, want %q", c.kind, c.reason, forgets, c.want)
 		}
 	}
 }
