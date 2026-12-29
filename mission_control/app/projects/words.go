@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -341,9 +342,11 @@ func nfsWords(s Show, row VolumeRow) string {
 	return words + "."
 }
 
+var otherSnapshotTabs = []string{backup.ByHand, backup.PreDeploy, "settings"}
+
 func snapshotsSrc(s Show) string {
 	src := "/projects/" + s.P.Name + "/snapshots"
-	if s.SnapshotsKind == "deploy" || s.SnapshotsKind == "settings" {
+	if slices.Contains(otherSnapshotTabs, s.SnapshotsKind) {
 		src += "?kind=" + s.SnapshotsKind
 	}
 	return src
@@ -396,7 +399,7 @@ func zoneOf(page layout.Page) *time.Location {
 
 func snapshotsTab(p models.Project, kind string) string {
 	path := "/projects/" + p.Name + "/snapshots"
-	if kind != "auto" {
+	if kind != backup.Scheduled {
 		path += "?kind=" + kind
 	}
 	return path

@@ -37,8 +37,8 @@ func (c Controller) ShowSnapshots(w http.ResponseWriter, r *http.Request) error 
 	ctx := r.Context()
 	q := models.New(c.DB.Read)
 	s := Snapshots{P: p, Kind: r.URL.Query().Get("kind"), Counts: map[string]int{}, Zone: web.Zone(r)}
-	if s.Kind != "deploy" && s.Kind != "settings" {
-		s.Kind = "auto"
+	if !slices.Contains(otherSnapshotTabs, s.Kind) {
+		s.Kind = backup.Scheduled
 	}
 	if l, err := q.BackupLocationFor(ctx, p.BackupLocationID.Int64); err == nil {
 		s.Location = &l
@@ -84,8 +84,10 @@ func (c Controller) ShowSnapshots(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 		for _, snap := range all {
-			s.Counts[snap.Kind]++
-			if snap.Kind == s.Kind || (s.Kind == "deploy" && snap.Kind == "final") {
+			if snap.Kind != "final" {
+				s.Counts[snap.Group()]++
+			}
+			if snap.Group() == s.Kind {
 				s.List = append(s.List, snap)
 			}
 		}

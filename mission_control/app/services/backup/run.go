@@ -494,12 +494,15 @@ func (w *run) forget(ctx context.Context) {
 	if w.run.Kind == "final" {
 		return
 	}
-	keep := []string{"--keep-daily", strconv.FormatInt(w.project.KeepAuto, 10)}
-	if w.run.Kind == "deploy" {
-		keep = []string{"--keep-last", strconv.FormatInt(w.project.KeepDeploy, 10)}
+	group, rule, count := "kind:"+w.run.Kind, "--keep-last", w.project.KeepDeploy
+	if w.run.Kind == "auto" {
+		group += ",reason:" + w.run.Reason
+		if w.run.Reason != "manual" {
+			rule, count = "--keep-daily", w.project.KeepAuto
+		}
 	}
-	command := append([]string{"forget", "--retry-lock", "10m", "--host", "houston", "--tag", "project:" + w.project.Name + ",kind:" + w.run.Kind,
-		"--group-by", "", "--json"}, keep...)
+	command := []string{"forget", "--retry-lock", "10m", "--host", "houston", "--tag", "project:" + w.project.Name + "," + group,
+		"--group-by", "", "--json", rule, strconv.FormatInt(count, 10)}
 	env := ResticEnv(w.location)
 	ran, err := w.docker(ctx, ResticArgs(w.location, env, command, "", nil), env, nil)
 	if err == nil && !ran.OK {
